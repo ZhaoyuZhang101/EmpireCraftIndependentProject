@@ -748,6 +748,537 @@ internal static class WallPortalRegression
         }
     }
 
+    // The last seven metres used to follow the diagonal lane even when a
+    // continuous street inside the curtain could give the landing a square tee.
+    // Exercise both windings, both directions of travel and a reserved plot.
+    static void QuayApproach()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(int side in new[]{-1,1})
+        foreach(bool main in new[]{false,true})
+        foreach(bool split in new[]{false,true})
+        foreach(bool blocked in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new Channel(),HalfExtent=200}){Era=2};
+            var g=city.Graph;g.PlanEra=2;
+            Ring(city,0,46,2,reverse);
+            var centre=new CityPoint(46,0);
+            var inside=new CityPoint(39,-5.7*side);
+            var tip=CityPoint.Lerp(inside,centre,1.05);
+            g.Insert(new CityPoint(39,-32),new CityPoint(39,32),main?StreetClass.Arterial:StreetClass.Street,2);
+            g.Generation=7;
+            g.Insert(reverse?tip:inside,reverse?inside:tip,StreetClass.Lane,1);
+            if(split)
+            {
+                var arm=g.Edges.Single(e=>e.Alive && e.Class==StreetClass.Lane);
+                g.Split(arm.Id,CityPoint.Lerp(inside,centre,.87));
+            }
+            g.Generation++;
+            var layout=new CityLayout();
+            if(blocked)
+                layout.Facilities.Add(new CityBuilding{Kind=CityBuildingKind.Watchtower,
+                    Footprint=CityGeometry.Quad(new CityPoint(42,1.65*side),new CityPoint(1,0),.47,.42)});
+            var before=g.Encode();
+            var first=CityStreetWallPlan.Build(city).Single().Portals.Single();
+            Check(first.WaterGate && (first.Centre-centre).Length<.01,"wrong shoreline fixture");
+            layout.FinishApproaches(city);
+            if(blocked)
+            {
+                Check(g.Encode().SequenceEqual(before),"relocated a quay road through a reserved plot");
+                continue;
+            }
+            var ring=CityStreetWallPlan.Build(city).Single();
+            var gate=ring.Portals.Single();
+            var last=g.Edges.SingleOrDefault(e=>e.Alive && e.Class==StreetClass.Lane && (g.Degree(e.A)==1 || g.Degree(e.B)==1));
+            Check(last!=null && (!split || g.Edges.Count(e=>e.Alive && e.Class==StreetClass.Lane)==1),"split survey lane not aligned to the quay");
+            if(last==null)continue;
+            var a=g.PA(last);var b=g.PB(last);
+            Check(gate.WaterGate && (gate.Centre-centre).Length<.01 &&
+                Math.Abs(CityPoint.Dot(gate.Along,(b-a).Normalized))<1e-6 &&
+                CityGeometry.SegmentDistance(gate.Centre,a,b,out _)<.01,
+                $"diagonal stone threshold {a}..{b} at {gate.Centre}");
+            int junction=g.FindNode(new CityPoint(39,0),.01);
+            Check(last.Born==7 && last.Era==1 && junction>=0 && g.Degree(junction)==3,
+                "lost the original street age or inner intersection");
+            Check(!ring.Blocks(a,b,0,null) && ring.Blocks(a,b,15,null),"gate bypass at the quay");
+            var delivered=g.Encode();
+            Check(layout.FinishApproaches(city)==0 && delivered.SequenceEqual(g.Encode()),
+                "shore road drifted on second print");
+            foreach(bool detail in new[]{false,true})
+                Check(CityStreetInk.Trace(g,detail,layout).Any(s=>s.Edge==last.Id)==(main || detail),
+                    "quay should follow the visibility of the receiving street");
+        }
+    }
+
+    static bool CanWalk(CityStreetGraph g,int start,CityPoint target)
+    {
+        int destination=g.FindNode(target,.01);
+        if(start<0 || destination<0)return false;
+        var seen=new bool[g.Nodes.Count];
+        var visit=new Queue<int>();
+        seen[start]=true;
+        visit.Enqueue(start);
+        while(visit.Count>0)
+        {
+            int node=visit.Dequeue();
+            if(node==destination)return true;
+            foreach(var k in g.Nodes[node].Edges)
+            {
+                var e=g.Edges[k];
+                if(!e.Alive || e.Class>=StreetClass.Expressway)continue;
+                int other=e.A==node?e.B:e.A;
+                if(seen[other])continue;
+                seen[other]=true;
+                visit.Enqueue(other);
+            }
+        }
+        return false;
+    }
+
+    // A junction opposite the wall can consist of several connected
+    // fragments. The street behind it is still the same public frontage.
+    static void InterruptedQuay()
+    {
+        foreach(int kind in new[]{0,1,2,3,4,5})
+        foreach(bool reverse in new[]{false,true})
+        foreach(int sign in new[]{-1,1})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new Channel(),HalfExtent=200}){Era=2};
+            var g=city.Graph;g.PlanEra=2;
+            Ring(city,0,46,2,reverse);
+            CityPoint P(double x,double y)=>new CityPoint(46+x,y*sign);
+            void Road(CityPoint a,CityPoint b,StreetClass cls)
+                =>g.Insert(reverse?b:a,reverse?a:b,cls,1);
+            var centre=P(0,0);
+            var source=P(-7,-10);
+            var end=P(2,20d/7);
+            var cls=StreetClass.Lane;
+            if(kind==5)
+            {
+                var belt=new[]{P(-7,-30),P(-7,-5),P(-6.9,-2.8),P(-7,2.4),P(-7,30)};
+                for(int i=1;i<belt.Length;i++)Road(belt[i-1],belt[i],StreetClass.Street);
+            }
+            else Road(P(-7,-30),P(-7,30),StreetClass.Street);
+            switch(kind)
+            {
+                case 0: // A side alley splits the ring between the old tee and the perpendicular.
+                    Road(P(-20,9),P(-7,-3.2),StreetClass.Lane);
+                    break;
+                case 1: // Staggered intersection with a second, sub-metre split.
+                    source=P(-6.6,-5.6);
+                    end=P(1.32,1.12);
+                    cls=StreetClass.Trunk;
+                    Road(P(-25,-24),source,cls);
+                    Road(P(-7,-6.5),P(-7,-5.2),StreetClass.Street);
+                    Road(P(-4,-25),source,StreetClass.Lane);
+                    break;
+                case 2: // The last fork ends only one metre behind the sill.
+                    source=P(-1,1.1);
+                    end=P(3,-3.3);
+                    Road(P(-7,-1.6),source,StreetClass.Lane);
+                    Road(P(-7,7.7),source,StreetClass.Lane);
+                    break;
+                case 3: // A nearly coincident old cut must not pull the sill sideways.
+                    Road(P(-18,-.04),P(-7,-.04),StreetClass.Lane);
+                    break;
+                case 4: // A second junction before the turn is wider than the verge.
+                    source=P(-8,6.2);
+                    end=P(2,-1.55);
+                    Road(P(-10,9),source,StreetClass.Lane);
+                    Road(P(-7,5.3),source,StreetClass.Lane);
+                    break;
+                case 5: // A wide inner junction crowds the first fork position.
+                    source=P(-3.45,1.21);
+                    end=P(3,-3*1.21/3.45);
+                    cls=StreetClass.Trunk;
+                    Road(P(-7,-5),source,StreetClass.Street);
+                    Road(P(-7,2.4),source,StreetClass.Trunk);
+                    Road(P(-25,-37),P(-7,-5),StreetClass.Street);
+                    break;
+            }
+            g.Generation=17;
+            Road(source,end,cls);
+            var layout=new CityLayout();
+            var surveyed=CityStreetWallPlan.Build(city).Single();
+            var printed=surveyed.Portals.Single();
+            if(kind==3 || kind==5)
+            {
+                // Once the curtain is built, a later split or a new branch
+                // must fit the original stonework, not rotate the arch.
+                if(kind==5)
+                {
+                    var historic=new CityGrowth(new CitySite{Terrain=new Channel(),HalfExtent=200}){Era=2};
+                    Ring(historic,0,46,2,reverse);
+                    historic.Graph.PlanEra=2;
+                    historic.Graph.Insert(P(-14,0),P(2,0),StreetClass.Trunk,0);
+                    surveyed=CityStreetWallPlan.Build(historic).Single();
+                }
+                city.Walls[0].Streetside=surveyed;
+                city.Walls[0].PublishedAt=g.Generation;
+            }
+            layout.FinishApproaches(city);
+            var ring=CityStreetWallPlan.Build(city).Single();
+            var door=ring.Portals.Single();
+            var route=g.Edges.Where(e=>e.Alive && e.Born==17 &&
+                CityGeometry.SegmentDistance(door.Centre,g.PA(e),g.PB(e),out _)<.001).ToArray();
+            string label=$"quay junction {kind} reverse={reverse} side={sign}";
+            Check(printed.WaterGate && door.WaterGate && route.Length==1 &&
+                Math.Abs(CityPoint.Dot(door.Along,(g.PB(route[0])-g.PA(route[0])).Normalized))<1e-6,
+                label+" skew approach");
+            if(route.Length!=1)continue;
+            var lane=route[0];var a=g.PA(lane);var b=g.PB(lane);
+            int tip=g.Degree(lane.A)==1 ? lane.A:lane.B;
+            Check(!ring.Blocks(a,b,0,null) && ring.Blocks(a,b,15,null) &&
+                lane.Class==cls && lane.Era==1 && g.Degree(tip)==1 &&
+                CanWalk(g,tip,P(-7,-30)) && CanWalk(g,tip,P(-7,30)),
+                label+" lost junction or gate");
+            if(kind==3)Check(CanWalk(g,tip,P(-18,-.04)),label+" lost adjacent alley");
+            var bytes=g.Encode();
+            Check(layout.FinishApproaches(city)==0 && g.Encode().SequenceEqual(bytes),label+" unstable survey");
+        }
+    }
+
+    static void QuayTail()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(int side in new[]{-1,1})
+        foreach(bool curve in new[]{false,true})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new Channel(),HalfExtent=220}){Era=2};
+            var g=city.Graph;g.PlanEra=2;
+            Ring(city,0,46,2,reverse);
+            CityPoint P(double x,double y)=>new CityPoint(46+x,side*y);
+            var source=curve ? P(-10.8,-5.4) : P(-45,-38);
+            var end=curve ? P(1.4,.7) : P(2,76d/45);
+            if(curve)
+            {
+                var points=new[]{P(-19,-22),source,P(-7.3,1.6),P(-6.3,1.9),P(-6.4,2.4),P(-7.4,3.6),P(-15,12)};
+                for(int i=1;i<points.Length;i++)
+                    g.Insert(points[i-1],points[i],StreetClass.Street,1);
+                g.Insert(P(-37,-18.5),source,StreetClass.Trunk,1);
+            }
+            else g.Insert(P(-45,-40),P(-45,0),StreetClass.Street,1);
+            g.Generation=31;
+            var cls=curve?StreetClass.Trunk:StreetClass.Lane;
+            g.Insert(reverse?end:source,reverse?source:end,cls,1);
+            var layout=new CityLayout();
+            layout.FinishApproaches(city);
+            var ring=CityStreetWallPlan.Build(city).Single();
+            var door=ring.Portals.Single();
+            string label=$"quay tail curve={curve} reverse={reverse} side={side}";
+            var last=g.Edges.FirstOrDefault(e=>e.Alive && e.Born==31 &&
+                (g.Degree(e.A)==1 || g.Degree(e.B)==1));
+            Check(last!=null && door.WaterGate && last.Class==cls && last.Era==1 &&
+                Math.Abs(CityPoint.Dot(door.Along,(g.PB(last)-g.PA(last)).Normalized))<1e-6 &&
+                CityGeometry.SegmentDistance(door.Centre,g.PA(last),g.PB(last),out _)<.001,
+                label+" road misses the perpendicular");
+            if(!curve)Check(g.Edges.Any(e=>e.Alive && e.Born==31 &&
+                CityGeometry.SegmentDistance(CityPoint.Lerp(source,end,.42),g.PA(e),g.PB(e),out _)<.001),
+                label+" realigned an occupied block");
+            var saved=g.Encode();
+            Check(layout.FinishApproaches(city)==0 && saved.SequenceEqual(g.Encode()),label+" unstable");
+        }
+    }
+
+    // A later ring road can lie inside the original trunk's paving
+    // for a whole block, then turn away a few metres before the gate.
+    static void SharedQuay()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(int side in new[]{-1,1})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new Channel(),HalfExtent=220}){Era=2};
+            var g=city.Graph;g.PlanEra=2;
+            Ring(city,0,46,2,reverse);
+            CityPoint P(double x,double y)=>new CityPoint(46+x,side*y);
+            var origin=P(-39,36);
+            var tip=P(2,-72d/39);
+            g.Generation=2;
+            g.Insert(reverse?tip:origin,reverse?origin:tip,StreetClass.Trunk,0);
+            g.Insert(P(-44,38),origin,StreetClass.Street,1);
+            g.Generation=5;
+            var ring=new[]{origin,P(-40,34.5),P(-14,12.5),P(-10,7),P(-8,3.5),P(-7.5,1.1),P(-7,-3),P(-6,-27)};
+            for(int j=1;j<ring.Length;j++)g.Insert(ring[j-1],ring[j],StreetClass.Street,2);
+            var layout=new CityLayout();
+            layout.FinishApproaches(city);
+            var door=CityStreetWallPlan.Build(city).Single().Portals.Single();
+            var exit=g.Edges.Single(e=>e.Alive && e.Born==2 && e.Class==StreetClass.Trunk &&
+                (g.Degree(e.A)==1 || g.Degree(e.B)==1));
+            Check(door.WaterGate && CityGeometry.SegmentDistance(door.Centre,g.PA(exit),g.PB(exit),out _)<.001 &&
+                Math.Abs(CityPoint.Dot(door.Along,(g.PB(exit)-g.PA(exit)).Normalized))<1e-6,
+                $"overlapping quay trunk reverse={reverse} side={side}");
+            int start=g.FindNode(origin,.01);
+            Check(start>=0 && g.Degree(start)>=2 && exit.Era==0 &&
+                CanWalk(g,start,g.P(g.Degree(exit.A)==1?exit.A:exit.B)),"old quay connection lost");
+            var saved=g.Encode();
+            Check(layout.FinishApproaches(city)==0 && g.Encode().SequenceEqual(saved),"shared quay not stable");
+        }
+    }
+
+    // The last survey can either add a wicket at a corner, or combine
+    // two neighbouring dead ends into a single broad gate. Publish that
+    // masonry before fitting the streets. Reproduce both ring windings.
+    static void QuayWickets()
+    {
+        foreach(bool pair in new[]{false,true})
+        foreach(bool reverse in new[]{false,true})
+        foreach(int sign in new[]{-1,1})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new Channel(),HalfExtent=200}){Era=3};
+            var g=city.Graph;g.PlanEra=3;
+            var wall=Ring(city,0,46,3,reverse);
+            var plan=CityStreetWallPlan.Build(city,true).Single();
+            plan.Portals.Clear();plan.Spans.Clear();
+            CityPoint P(double x,double y)=>new CityPoint(46+x,sign*y);
+            double w=pair?13.875:5.775;
+            var points=new List<CityPoint>{P(0,-30)};
+            if(!pair)points.AddRange(new[]{P(3.1,-6.8),P(1.7,-4.8)});
+            points.AddRange(new[]{P(0,-w),P(0,w),P(0,30),P(-40,30),P(-40,-30)});
+            if(reverse!=(sign<0))points.Reverse();
+            for(int i=0;i<points.Count;i++)
+            {
+                var a=points[i];var b=points[(i+1)%points.Count];
+                var along=(b-a).Normalized;
+                var axis=along.Perp*(reverse?1:-1);
+                bool door=((a+b)*.5-P(0,0)).Length<.001;
+                const int section=0;
+                if(door)plan.Portals.Add(new CityStreetWallPlan.Portal(P(0,0),along,axis,100,section,w*2,w,true,true));
+                plan.Spans.Add(new CityStreetWallPlan.Span(a,b,axis,door?0:-1,section));
+            }
+            g.Insert(P(-7,-20),P(-7,20),StreetClass.Street,2);
+            g.Generation=18;
+            void Road(CityPoint a,CityPoint b)=>g.Insert(reverse?b:a,reverse?a:b,StreetClass.Trunk,1);
+            if(pair)
+            {
+                Road(P(-7,-12),P(2,-5.9));
+                Road(P(-7,-.8),P(2,8.9));
+            }
+            else
+            {
+                Road(P(-7,1.57),P(1.3,.26));
+                plan.UnifyOpenings(g,city.Site.Terrain,new CityParcelIndex());
+            }
+            wall.Streetside=plan;wall.PublishedAt=g.Generation;
+            var layout=new CityLayout();
+            layout.FinishApproaches(city);
+            var ring=CityStreetWallPlan.Build(city).Single();
+            var entry=ring.Portals.Single(e=>e.WaterGate);
+            string mode=$"wickets paired={pair} reverse={reverse} side={sign}";
+            Check(ring.Portals.Count==(pair?1:2),mode+" wrong wicket count");
+            var posts=new CityParcelIndex();
+            CityStreetWallPlan.RoadFrontage(city,posts);
+            int seen=0;
+            foreach(var e in g.Edges)
+            {
+                if(!e.Alive || e.Born!=18)continue;
+                var a=g.PA(e);var b=g.PB(e);
+                int tip=g.Degree(e.A)==1?e.A:e.B;
+                double offset=CityPoint.Dot(g.P(tip)-entry.Centre,entry.Along);
+                Check(e.Class==StreetClass.Trunk && e.Era==1 && g.Degree(tip)==1 &&
+                    Math.Abs(CityPoint.Dot((b-a).Normalized,entry.Along))<1e-6 &&
+                    Math.Abs(Math.Abs(offset)-(pair?w*.5:0))<.001 &&
+                    !posts.Blocked(a,b,g.PavedHalfWidth(e.Class)) && ring.Blocks(a,b,15,null) && !ring.Blocks(a,b,0,null),
+                    mode+$" not square or clipped post {a}..{b} door {entry.Centre}");
+                Check(CanWalk(g,tip,P(-7,-20)) && CanWalk(g,tip,P(-7,20)),mode+" lost frontage");
+                seen|=pair ? offset<0?1:2 : 1;
+            }
+            Check(seen==(pair?3:1),mode+" missing road");
+            var saved=g.Encode();
+            Check(layout.FinishApproaches(city)==0 && saved.SequenceEqual(g.Encode()),mode+" changed on resurvey");
+        }
+    }
+
+    // A later avenue sometimes runs up alongside an older approach and
+    // ends in its paving. The two inbound arms must survive the common Y.
+    static void ConvergingGateLanes()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(int sign in new[]{-1,1})
+        foreach(bool reserved in new[]{false,true})
+        {
+            CityPoint P(double x,double y)=>new CityPoint(46+x,y*sign);
+            var historic=new CityGrowth(new CitySite{Terrain=new Terrain(0),HalfExtent=160}){Era=2};
+            Ring(historic,0,46,2,reverse);
+            historic.Graph.PlanEra=2;
+            historic.Graph.Insert(P(-27,0),P(4,0),StreetClass.Trunk,0);
+            var plan=CityStreetWallPlan.Build(historic,true).Single();
+            var city=new CityGrowth(new CitySite{Terrain=new Terrain(0),HalfExtent=160}){Era=2};
+            var wall=Ring(city,0,46,2,reverse);
+            var g=city.Graph;g.PlanEra=2;
+            var a=P(-7.84,1.77);var b=P(-8.7,-1.6);
+            var lane=P(4.34,-.93);var side=P(-1.9,-3.2);
+            g.Insert(P(-17,-34),b,StreetClass.Street,1);
+            g.Insert(b,a,StreetClass.Street,1);
+            g.Insert(a,P(-4.7,14.3),StreetClass.Street,1);
+            g.Generation=12;
+            g.Insert(reverse?lane:a,reverse?a:lane,StreetClass.Trunk,0);
+            g.Generation=19;
+            g.Insert(reverse?b:side,reverse?side:b,StreetClass.Arterial,2);
+            wall.Streetside=plan;wall.PublishedAt=g.Generation;
+            var feeder=g.Edges.Single(e=>e.Alive && e.Class==StreetClass.Arterial);
+            if(reserved)g.GateApproaches=new HashSet<int>{feeder.Id};
+            var layout=new CityLayout();
+            layout.FinishApproaches(city);
+            var ring=CityStreetWallPlan.Build(city).Single();
+            var door=ring.Portals.Single();
+            string label=$"paired throat reverse={reverse} side={sign}";
+            if(reserved)
+            {
+                Check(feeder.Alive && g.Degree(g.FindNode(side,.01))==1,label+" moved a protected entrance");
+                continue;
+            }
+            var last=g.Edges.Single(e=>e.Alive && e.Class==StreetClass.Trunk &&
+                (g.Degree(e.A)==1 || g.Degree(e.B)==1));
+            int tip=g.Degree(last.A)==1?last.A:last.B;
+            int fork=last.A==tip?last.B:last.A;
+            Check(last.Born==12 && last.Era==0 && g.Degree(fork)==3 &&
+                Math.Abs(CityPoint.Dot((g.P(tip)-g.P(fork)).Normalized,door.Along))<1e-6 &&
+                CityGeometry.SegmentDistance(door.Centre,g.P(tip),g.P(fork),out _)<.001 &&
+                !ring.Blocks(g.P(tip),g.P(fork),0,null) && ring.Blocks(g.P(tip),g.P(fork),15,null),label+" skew");
+            Check(g.Nodes[fork].Edges.Select(id=>g.Edges[id]).Any(e=>e.Alive &&
+                e.Class==StreetClass.Arterial && e.Era==2 && e.Born==19) &&
+                CanWalk(g,tip,a) && CanWalk(g,tip,b),label+" lost branch");
+            var saved=g.Encode();
+            Check(layout.FinishApproaches(city)==0 && saved.SequenceEqual(g.Encode()),label+" unstable");
+        }
+    }
+
+    // Through roads, including an immutable bridge deck, cannot move. The
+    // measured opening can face the road while its two returns meet the ring.
+    static void ThroughApproach()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(int sign in new[]{-1,1})
+        foreach(int angle in new[]{6,24,39,48,60,68})
+        {
+            var city=new CityGrowth(new CitySite{HalfExtent=250,Terrain=new Terrain(0)}){Era=2};
+            var g=city.Graph;g.PlanEra=2;
+            Ring(city,0,52,2,reverse);
+            var threshold=new CityPoint(52,0);
+            var direction=CityPoint.FromAngle(sign*angle*Math.PI/180);
+            var a=threshold-direction*39;
+            var b=threshold+direction*42;
+            g.Insert(reverse?b:a,reverse?a:b,StreetClass.Trunk,0);
+            var before=g.Encode();
+            var ring=CityStreetWallPlan.Build(city).Single();
+            var gate=ring.Portals.Single();
+            string label=$"angle={angle} winding={reverse} sign={sign}";
+            Check(CityPoint.Dot(gate.Outside,direction)>.999999 && (gate.Centre-threshold).Length<.01,
+                $"approach not square {label} axis={gate.Outside}");
+            Check(g.Encode().SequenceEqual(before) && CityStreetWallPlan.OuterPortals(city).SequenceEqual(ring.Portals),
+                "moved a crossing or changed the map "+label);
+            foreach(int shoulder in new[]{-1,0,1})
+            {
+                var offset=direction.Perp*(shoulder*g.PavedHalfWidth(StreetClass.Trunk));
+                Check(!ring.Blocks(a+offset,b+offset,0,null) && ring.Blocks(a+offset,b+offset,15,null),
+                    "ordered gate does not cover both shoulders "+label);
+            }
+        }
+    }
+
+    // A projecting tower can make room for the belt street, but it must
+    // not make a legal exit terminate over the lip of a ravine.
+    sealed class Ravine : ICityGroundLimits
+    {
+        public CityPoint Line;
+        public bool IsWater(double x,double y)=>false;
+        public bool StopRoad(double x,double y)=>false;
+        public bool IsSteep(double x,double y)
+        {
+            var d=new CityPoint(x-52,y);
+            return CityPoint.Dot(d,Line)>19.7 && Math.Abs(CityPoint.Cross(d,Line))<2.6;
+        }
+    }
+
+    static void ProjectingGate()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(int sign in new[]{-1,1})
+        foreach(int angle in new[]{31,42,55,64})
+        {
+            var v=CityPoint.FromAngle(sign*angle*Math.PI/180);
+            var terrain=new Ravine{Line=v};
+            var city=new CityGrowth(new CitySite{HalfExtent=250,Terrain=terrain}){Era=2};
+            var g=city.Graph;g.PlanEra=2;
+            Ring(city,0,52,2,reverse);
+            var centre=new CityPoint(52,0);
+            var a=centre-v*36;var b=centre+v*35;
+            g.Insert(new CityPoint(45,-31),new CityPoint(45,31),StreetClass.Street,1);
+            g.Insert(reverse?b:a,reverse?a:b,StreetClass.Trunk,2);
+            var before=g.Encode();
+            var ring=CityStreetWallPlan.Build(city).Single();
+            var gate=ring.Portals.Single();
+            List<CityBridge> spans=null;
+            Check(!gate.WaterGate && CityStreetWallPlan.LandExit(g,terrain,gate.Centre,v,gate.Outside,ref spans),
+                $"gate projected into a ravine {angle} {gate.Centre}");
+            Check(g.Encode().SequenceEqual(before) && !ring.Blocks(a,b,0,null) && ring.Blocks(a,b,15,null),
+                $"invalid gate by a ravine {angle} {gate.Centre}");
+        }
+    }
+
+    // A spur can leave a busy fork rather than a street parallel to
+    // the curtain. Keep the junction, turning before the gate, not in it.
+    static void ForkedQuay()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(int sign in new[]{-1,1})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new Channel(),HalfExtent=200}){Era=2};
+            var g=city.Graph;g.PlanEra=2;
+            Ring(city,0,46,2,reverse);
+            var centre=new CityPoint(46,0);
+            var origin=new CityPoint(35,-5.1*sign);
+            var tip=CityPoint.Lerp(origin,centre,1.17);
+            g.Insert(new CityPoint(-14,-22*sign),origin,StreetClass.Trunk,0);
+            g.Insert(new CityPoint(12,23*sign),origin,StreetClass.Street,1);
+            int fork=g.FindNode(origin,.01);
+            g.Insert(reverse?tip:origin,reverse?origin:tip,StreetClass.Lane,1);
+            var layout=new CityLayout();
+            layout.FinishApproaches(city);
+            var ring=CityStreetWallPlan.Build(city).Single();
+            var gate=ring.Portals.Single();
+            var e=g.Edges.Single(s=>s.Alive && s.Class==StreetClass.Lane && (g.Degree(s.A)==1 || g.Degree(s.B)==1));
+            var a=g.PA(e);var b=g.PB(e);
+            Check(fork>=0 && g.Degree(fork)==3 && gate.WaterGate &&
+                Math.Abs(CityPoint.Dot((a-b).Normalized,gate.Along))<1e-6 &&
+                CityGeometry.SegmentDistance(gate.Centre,a,b,out _)<.01,
+                $"turn still in the door {gate.Centre} at {a}..{b}");
+            var saved=g.Encode();
+            Check(layout.FinishApproaches(city)==0 && saved.SequenceEqual(g.Encode()),"fork changed on second finish");
+            Check(!ring.Blocks(a,b,0,null) && ring.Blocks(a,b,15,null),"fork door lost collision");
+        }
+    }
+
+    // A road parallel to the outside of the wall leaves no room for
+    // an outward tower. Pull the gateway back on the same clear approach.
+    static void GateBetweenStreets()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(int sign in new[]{-1,1})
+        foreach(int slope in new[]{25,39,52})
+        {
+            var city=new CityGrowth(new CitySite{Terrain=new Terrain(0),HalfExtent=180}){Era=2};
+            var g=city.Graph;g.PlanEra=2;
+            Ring(city,0,52,2,reverse);
+            var centre=new CityPoint(52,0);
+            var axis=CityPoint.FromAngle(sign*slope*Math.PI/180);
+            var left=centre-axis*32;var right=centre+axis*31;
+            g.Insert(new CityPoint(58,-35),new CityPoint(58,35),StreetClass.Street,2);
+            g.Insert(new CityPoint(33,-35),new CityPoint(33,35),StreetClass.Street,2);
+            g.Insert(reverse?right:left,reverse?left:right,StreetClass.Trunk,1);
+            var saved=g.Encode();
+            var ring=CityStreetWallPlan.Build(city).Single();
+            var gate=ring.Portals.Single();
+            string label=$"gateway at outer road slope={slope} side={sign} reverse={reverse}";
+            Check(CityPoint.Dot(gate.Outside,axis)>.999999 && !gate.WaterGate &&
+                CityGeometry.SegmentDistance(gate.Centre,left,right,out _)<.001,
+                $"{label} misaligned {gate.Outside} at {gate.Centre}");
+            Check(g.Encode().SequenceEqual(saved) && ring.Portals.SequenceEqual(CityStreetWallPlan.OuterPortals(city)),
+                label+" inconsistent survey");
+            Check(!ring.Blocks(left,right,0,null) && ring.Blocks(left,right,15,null),label+" broken passage");
+        }
+    }
+
     static void MarketGate()
     {
         foreach(bool reverse in new[]{false,true})
@@ -807,6 +1338,16 @@ internal static class WallPortalRegression
         checks=failures=cities=walls=crossings=bridges=gates=splitNodes=shoulders=0;
         elapsed=0;
         for(int e=1;e<=3;e++)Twins(e);
+        ThroughApproach();
+        GateBetweenStreets();
+        ProjectingGate();
+        QuayApproach();
+        InterruptedQuay();
+        QuayTail();
+        SharedQuay();
+        QuayWickets();
+        ConvergingGateLanes();
+        ForkedQuay();
         MarketGate();
         VillageApproaches();
         PairedVillageGates();
@@ -821,6 +1362,15 @@ internal static class WallPortalRegression
         Shoreline();
         LegacyCurtain66();
         int count=args.Length>1 && int.TryParse(args[1],out int n)?Math.Max(0,n):128;
+        // Include difficult cuts on short runs too. These appeared during
+        // the 65,536-town sweep at headlands, parallel trunks and tight bends.
+        foreach(int seed in new[]
+        {
+            13293,14393,20455,23974,26105,29641,32469,
+            32901,32907,33417,33837,35597,35833,39126,
+            39513,41751,42918,43629,44299,48581,48733,
+            51419,52077,52589,52873,53014,54653,61991,
+        })if(seed>count)Sample(seed);
         for(int i=1;i<=count;i++) Sample(i);
         Console.WriteLine($"Wall portals towns={cities} walls={walls} gates={gates} crossings={crossings} " +
             $"bridge={bridges} junctions={splitNodes} shoulders={shoulders} checks={checks} failures={failures} " +

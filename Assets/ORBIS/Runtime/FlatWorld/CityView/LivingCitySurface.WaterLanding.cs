@@ -106,28 +106,42 @@ namespace Orbis.Flat
                 if(facing<.35 || CityPoint.Dot(inner-gate.Centre,gate.Outside)>.1)continue;
                 double station=CityPoint.Dot(tip-gate.Centre,gate.Outside)/facing;
                 double half=g.PavedHalfWidth(edge.Class);
-                // Dead ends have a flattened six-facet cap. Seat the first
-                // sleeper over stone at both corners, not just at its centre.
+                if(station< -half || station>8)continue;
+                // The berth is always on the gate centreline. Clip that line
+                // to the actual stone pavement, inset by both sleeper corners.
+                // In particular a skew side street never steers the jetty.
+                double lo=0,hi=12;
+                bool Clip(CityPoint point,CityPoint normal)
+                {
+                    double room=CityPoint.Dot(point-gate.Centre,normal)-
+                        1.12*Math.Abs(CityPoint.Dot(gate.Along,normal));
+                    double dot=CityPoint.Dot(gate.Outside,normal);
+                    if(Math.Abs(dot)<1e-9)return room>=0;
+                    if(dot>0)hi=Math.Min(hi,room/dot);else lo=Math.Max(lo,room/dot);
+                    return hi-lo>=.16;
+                }
+                var side=u.Perp;
+                if(!Clip(inner,u*(-1)) || !Clip(tip+side*half,side) ||
+                    !Clip(tip-side*half,side*(-1)))continue;
                 var cap=plan.Era<=1?default:CityStreetPaving.InspectBend(g,edge,forward,half);
-                double advance=0;
-                var corner=u.Perp*1.12;
+                bool seated=true;
                 for(int n=0;n<cap.Count;n++)
                 {
                     var p=cap.Offset(u,cap.Bearing(n))*half;
                     var q=cap.Offset(u,cap.Bearing(n+1))*half;
-                    if(!CityGeometry.Intersect(corner,corner+u*(2*half),p,q,out double t,out _))continue;
-                    advance=2*half*t-.16;
-                    break;
+                    var normal=(q-p).Perp;
+                    if(CityPoint.Dot(u,normal)<0)normal*= -1;
+                    if(!Clip(tip+p,normal)){seated=false;break;}
                 }
-                if(station< -advance || station>8)continue;
+                if(!seated)continue;
                 double offset=Math.Abs(CityPoint.Dot(tip-u*station-gate.Centre,gate.Along));
                 if(offset+WalkClearance/facing>gate.Width*.5)continue;
                 double score=offset+.1*Math.Abs(station);
                 if(score>=best)continue;
                 best=score;
                 found=id;
-                start=tip+u*advance;
-                axis=u;
+                axis=gate.Outside;
+                start=gate.Centre+axis*(hi-.16);
             }
             return found;
         }

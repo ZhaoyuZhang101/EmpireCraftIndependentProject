@@ -122,6 +122,17 @@ namespace Orbis.Flat
                 if(Math.Abs(CityPoint.Cross((At(a.Station+.05)-At(a.Station-.05)).Normalized,a.Axis))<.20 ||
                     Math.Abs(CityPoint.Cross((At(b.Station+.05)-At(b.Station-.05)).Normalized,b.Axis))<.20)continue;
                 double half=Math.Min(arc*.37,3.55);
+                // Both slots must survive the later union. A third street
+                // absorbing just one of the pair leaves a hairpin of masonry
+                // through the lane and a gate hinged to the wrong corner.
+                if(requests.Count>2)
+                {
+                    var before=requests[(i+requests.Count-1)%requests.Count];
+                    var after=requests[(j+1)%requests.Count];
+                    double gap=half+(Timber?.65:1.1);
+                    if(Wrap(a.Station-before.Station)<=before.Radius+gap ||
+                       Wrap(after.Station-b.Station)<=after.Radius+gap)continue;
+                }
                 requests[i]=new Cut(a.Station,half,a.At,a.Axis,a.Paving,a.Edge,a.A,a.B,a.WaterGate);
                 requests[j]=new Cut(b.Station,half,b.At,b.Axis,b.Paving,b.Edge,b.A,b.B,b.WaterGate);
                 (pairs??=new List<Cut>()).Add(requests[i]);

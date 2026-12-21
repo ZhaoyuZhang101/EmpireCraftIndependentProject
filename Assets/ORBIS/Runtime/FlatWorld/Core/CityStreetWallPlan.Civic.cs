@@ -39,7 +39,7 @@ namespace Orbis.Flat
 
         // Where there is less than one footing between two approaches,
         // use a single compact threshold instead of burying a short return.
-        void UnifyOpenings(CityStreetGraph streets,ICityTerrain terrain,CityParcelIndex civic)
+        internal void UnifyOpenings(CityStreetGraph streets,ICityTerrain terrain,CityParcelIndex civic)
         {
             int n=Spans.Count;
             var overlap=new bool[n];
@@ -173,6 +173,75 @@ namespace Orbis.Flat
                 if(span<=44&&Legal(a,b)){AddDoor(a,b,water);continue;}
                 if(FitFrontage(streets,terrain,civic,i,k-begin,stone,AddDoor,next))continue;
                 for(int j=begin;j<k;j++)Keep(Spans[(first+j)%n]);
+            }
+            // A new wicket can replace the last fragment of wall beside a
+            // landing. Seat the common post on both final openings. Reserve
+            // the full width of the straight street while the masonry can
+            // still move, before publication and before the first house.
+            if(!Timber && Wall.PioneerRing<0)
+            for(int i=0;i<next.Count;i++)
+            {
+                var span=next[i];
+                if(span.Gate<0 || !doors[span.Gate].WaterGate || span.Length<8)continue;
+                int left=(i+next.Count-1)%next.Count,right=(i+1)%next.Count;
+                if(next[left].Gate>=0)ClearCorner(i,left,false);
+                if(next[right].Gate>=0)ClearCorner(i,right,true);
+            }
+            void ClearCorner(int i,int j,bool right)
+            {
+                var gate=next[i];var stub=next[j];
+                if(gate.Gate==stub.Gate || !doors[stub.Gate].Compact || stub.Length>gate.Length*.6)return;
+                var away=right?gate.A:gate.B;
+                var post=right?gate.B:gate.A;
+                var other=right?stub.B:stub.A;
+                var along=(post-away).Normalized;
+                double width=0;
+                foreach(int id in streets.EdgesNear(gate.Centre,gate.Centre,2))
+                {
+                    var e=streets.Edges[id];
+                    if(e.Class>=StreetClass.Expressway || e.Bridge ||
+                        CityGeometry.SegmentDistance(gate.Centre,streets.PA(e),streets.PB(e),out _)>1.4)continue;
+                    int tip=streets.Degree(e.A)==1?e.A:streets.Degree(e.B)==1?e.B:-1;
+                    if(tip<0 || (streets.P(tip)-gate.Centre).Length>12)continue;
+                    width=Math.Max(width,streets.PavedHalfWidth(e.Class));
+                }
+                if(width<=0 || width+.4>=gate.Length*.5)return;
+                bool Clear(CityPoint p)
+                {
+                    var line=new Pavement((p+away)*.5-gate.Outside*4,(p+away)*.5+gate.Outside*4,width+.15);
+                    return line.Clearance(p,p+(p-other).Normalized*1.28,1.82,1.82).Length<.001;
+                }
+                if(Clear(post))return;
+                for(double d=.2;d<.81;d+=.2)
+                {
+                    var p=post+along*d;
+                    if(!Clear(p) || (other-p).Length<2.6 || !Open(away,p,true) || !Open(p,other,true) ||
+                        !DryThreshold(p,other,terrain) || !DryThreshold(post,p,terrain) ||
+                        civic.Blocked(p,other,1.8) || civic.Blocked(post,p,1.8))continue;
+                    if(streets.Reserves?.Blocked(post,p,1.8)==true ||
+                       streets.Reserves?.Blocked(other,p,1.8)==true)continue;
+                    bool crossed=false;
+                    for(int s=0;s<next.Count;s++)
+                    {
+                        if(s==i || s==j)continue;
+                        var segment=next[s];
+                        if(CityGeometry.Intersect(post,p,segment.A,segment.B,out _,out _) ||
+                           CityGeometry.Intersect(other,p,segment.A,segment.B,out double t,out _) && t>1e-6)
+                        {crossed=true;break;}
+                    }
+                    if(crossed)continue;
+                    void Put(int k,CityPoint a,CityPoint b)
+                    {
+                        var h=next[k];var prior=doors[h.Gate];
+                        var along=(b-a).Normalized;
+                        next[k]=new Span(a,b,along.Perp*winding,h.Gate,h.Section);
+                        doors[h.Gate]=new Portal((a+b)*.5,along,along.Perp*winding,prior.Station,prior.Section,
+                            (b-a).Length,prior.HalfArc,true,prior.WaterGate);
+                    }
+                    Put(i,right?away:p,right?p:away);
+                    Put(j,right?p:other,right?other:p);
+                    break;
+                }
             }
             Spans.Clear();Spans.AddRange(next);
             Portals.Clear();Portals.AddRange(doors);

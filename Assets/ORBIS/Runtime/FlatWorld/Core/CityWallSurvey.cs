@@ -8,12 +8,17 @@ namespace Orbis.Flat
         // Keep the regional road survey light after the city view is evicted.
         // A separate index is essential: a wall can be breached, whereas a
         // building must still obstruct a local footpath after a siege.
-        public static IReadOnlyList<Portal> RoadFrontage(CityGrowth city,CityParcelIndex curtains)
+        public static IReadOnlyList<Portal> RoadFrontage(CityGrowth city,CityParcelIndex curtains) =>
+            RoadFrontage(city,curtains,null);
+
+        internal static IReadOnlyList<Portal> RoadFrontage(CityGrowth city,CityParcelIndex curtains,
+            List<Portal> inner)
         {
             IReadOnlyList<Portal> entries=Array.Empty<Portal>();
             foreach(var ring in Build(city,true))
             {
                 if(ring.Rank==0)entries=ring.Portals;
+                else if(ring.Rank>0)inner?.AddRange(ring.Portals);
                 double radius=ring.Timber?.32:ring.Wall.Era>=3?2.28:1.88;
                 foreach(var s in ring.Spans)
                 {
@@ -278,6 +283,11 @@ namespace Orbis.Flat
                     double d=Math.Abs(cut.Station-cuts[j].Station);
                     compact=Math.Min(d,Length-d)<radius+cuts[j].Radius+(Timber?3:15);
                 }
+                if(SquareThreshold(streets,terrain,requests,cuts,i,compact,waterGate,ref decks,out var straight))
+                {
+                    Portals.Add(straight);
+                    continue;
+                }
                 // At a fork, two entries can share a throat while one jamb
                 // has no room to turn. Borrow up to a pier and a return from
                 // each side. Reserve half of every free gap for the opposite
@@ -307,6 +317,154 @@ namespace Orbis.Flat
             }
             Portals.Sort((a,b)=>a.Station.CompareTo(b.Station));
             return requests;
+        }
+
+        // Where a skew road needs a projecting gateway, give the wall a
+        // short shoulder. Its two bends share the turn instead of leaving a
+        // sharp corner (or a gap in the parapet) against the straight jamb.
+        static CityPoint Shoulder(CityPoint foot,CityPoint tie,CityPoint tangent)
+        {
+            var v=tie-foot;
+            double length=v.Length;
+            if(length<4.2 || CityPoint.Dot(v,tangent)>.66*length)return foot;
+            return foot+(v.Normalized+tangent).Normalized*Math.Min(3.6,.30*length);
+        }
+
+        // An isolated road or bridge has a fixed bearing. Seat the portal at
+        // its real crossing and ease the adjacent curtain back to the historic
+        // outline. A wide enough oblique opening alone is not a square entry.
+        bool SquareThreshold(CityStreetGraph g,ICityTerrain terrain,List<Cut> roads,List<Cut> openings,
+            int index,bool compact,bool water,ref List<CityBridge> decks,out Portal door)
+        {
+            door=default;
+            var slot=openings[index];
+            if(Wall.PioneerRing>=0 || Wall.Twins.Length!=0)return false;
+            Cut road=default;
+            foreach(var r in roads)
+            {
+                if(r.Paving<=0)continue;
+                double d=Math.Abs(slot.Station-r.Station);
+                if(Math.Min(d,Length-d)>slot.Radius+.001)continue;
+                if(road.Paving>0 && ((road.At-r.At).Length>.02 ||
+                    Math.Abs(CityPoint.Cross(road.Axis,r.Axis))>.01))return false;
+                if(r.Paving>road.Paving)road=r;
+            }
+            if(road.Paving<=0 || road.Edge<0)return false;
+
+            var original=(At(slot.Station+slot.Radius)-At(slot.Station-slot.Radius)).Normalized;
+            var along=road.Axis.Perp;
+            if(CityPoint.Dot(along,original)<0)along*= -1;
+            double sine=Math.Abs(CityPoint.Cross(along,original));
+            if(sine<1e-6 || sine>.978)return false;
+            var axis=along.Perp*winding;
+            var lane=g.Edges[road.Edge];
+            // At a short quay, the shore and masonry stay straight. The
+            // expendable last tee can be squared when the lots are known.
+            if(water && sine>.16 && lane.Class<StreetClass.Arterial && !lane.Bridge &&
+                Math.Max(g.Degree(lane.A),g.Degree(lane.B))>=2 &&
+                (End(lane.A) || End(lane.B)))return false;
+            bool End(int node)=>g.Degree(node)==1 && (g.P(node)-road.At).Length<8 &&
+                CityPoint.Dot(g.P(node)-road.At,axis)>=-.01;
+
+            double depth=Timber?1.30:Wall.Era>=3?2.28:1.88;
+            double half=Math.Max(HalfGate,road.Paving+.44+depth*Math.Min(1,sine+.24));
+            double room=Math.Min(Length*.14,half+6+18*sine+15*sine*sine);
+            foreach(var other in openings)
+            {
+                double d=Math.Abs(other.Station-slot.Station);
+                if(d<.001)continue;
+                double gap=Math.Min(d,Length-d)-slot.Radius-other.Radius;
+                room=Math.Min(room,slot.Radius+(gap-1.1)*.48);
+            }
+            // The ring street often lies just behind the curtain. When
+            // turning a jamb inward would put it on the ring street, test
+            // a short projecting gatehouse along the same through road.
+            // An abutment, a junction or a tidal end must stay put.
+            double run=Math.Max(CityPoint.Dot(road.A-road.At,axis),CityPoint.Dot(road.B-road.At,axis));
+            // A small cliff wicket needs a dry sill but no cart forecourt.
+            // Leave the last two metres of the road beyond its portcullis.
+            bool wicket=water && !lane.Bridge && (End(lane.A) || End(lane.B));
+            double pitch=wicket?.5:2.4;
+            int tries=lane.Bridge || (water && !wicket)?1:
+                Math.Min(wicket?10:sine>.68?8:5,1+(int)(Math.Max(0,run-(wicket?2:3.8))/pitch));
+            // A public street can also run along the outside face. If
+            // the outer bays are blocked, recess the opening on the same
+            // segment, short of its inner junction. Leave decks in place.
+            double inside=Math.Max(CityPoint.Dot(road.At-road.A,axis),CityPoint.Dot(road.At-road.B,axis));
+            int recess=lane.Bridge ? 0 : Math.Min(wicket?6:4,(int)(Math.Max(0,inside-3.8)/pitch));
+            double wide=half;
+            for(int pass=0;pass<(wicket?2:1);pass++)
+            for(int trial=0;trial<tries+recess;trial++)
+            {
+                half=pass==0 ? wide:Math.Max(HalfGate,road.Paving+.72);
+                if(pass!=0 && half>=wide)break;
+                int bay=trial<tries?trial:tries-trial-1;
+                var c=road.At+axis*(bay*pitch);
+                var a=c-along*half;
+                var b=c+along*half;
+                if(!ClearSill(a,-1) || !ClearSill(b,1) || !DryThreshold(a,b,terrain) ||
+                    g.Reserves?.Blocked(a,b,depth+.18)==true)continue;
+                // The exit was surveyed from the original wall. A projection
+                // can bring a cliff or bridge mouth into its 18 m forecourt.
+                // The deck and its gate must remain at the original station.
+                if(bay!=0)
+                {
+                    if(water)
+                    {
+                        var ground=(terrain as ICityRoadSurvey)?.StreetGround??terrain;
+                        if(!DryThreshold(a+axis*depth,b+axis*depth,ground) ||
+                           !DryThreshold(a-axis*depth,b-axis*depth,ground))continue;
+                    }
+                    else if(!LandExit(g,terrain,c,axis,axis,ref decks,out bool onDeck) || onDeck)continue;
+                }
+                for(int attempt=0;attempt<3;attempt++)
+                {
+                    double arc=slot.Radius+(room-slot.Radius)*(1-attempt*.5);
+                    if(arc<half+1.2 || arc>Length*.20)continue;
+                    var left=At(slot.Station-arc);var right=At(slot.Station+arc);
+                    var before=Shoulder(a,left,along*(-1));
+                    var after=Shoulder(b,right,along);
+                    if(!Return(left,before) || !Return(after,right) ||
+                        !before.Equals(a) && !Return(before,a) || !after.Equals(b) && !Return(b,after))continue;
+                    door=new Portal(c,along,axis,slot.Station,SectionAt(c),half*2,arc,compact,water,shoulders:true);
+                    return true;
+                }
+            }
+            return false;
+
+            // At a jamb the inner walk ends on the plane of the door, not
+            // perpendicular to the returning wall. Check that common cap too.
+            bool ClearSill(CityPoint foot,int sign)
+            {
+                foreach(int id in g.Nearby(foot,foot,10))
+                {
+                    var e=g.Edges[id];
+                    if(e.Class>=StreetClass.Expressway)continue;
+                    var laneArea=new Pavement(g.PA(e),g.PB(e),g.PavedHalfWidth(e.Class)+.12);
+                    if(laneArea.Clearance(foot,foot+along*(sign*1.35),depth+.16,depth+.16).Length>.001)
+                        return false;
+                }
+                return true;
+            }
+            bool Return(CityPoint from,CityPoint to)
+            {
+                var v=to-from;
+                if(v.Length<1.2 || CityPoint.Dot(v.Normalized,along)<-.19 ||
+                    CityPoint.Dot(v.Normalized,original)<.28)return false;
+                if(g.Reserves?.Blocked(from,to,depth+.18)==true)return false;
+                foreach(int id in g.Nearby(from,to,depth+7))
+                {
+                    var e=g.Edges[id];
+                    if(e.Class>=StreetClass.Expressway)continue;
+                    var x=g.PA(e);var y=g.PB(e);
+                    if(CityGeometry.Intersect(from,to,x,y,out _,out _))return false;
+                    var paving=new Pavement(x,y,g.PavedHalfWidth(e.Class)+.125);
+                    if(paving.Clearance(from,to,depth+.18,depth+.18).Length>.001)return false;
+                }
+                foreach(var vlg in Wall.VillageRoads)
+                    if(CityGeometry.Intersect(from,to,vlg.A,vlg.B,out _,out _))return false;
+                return DryThreshold(from,to,terrain);
+            }
         }
 
         // A grazing approach would otherwise require a gate tens of metres
@@ -484,7 +642,7 @@ namespace Orbis.Flat
         // A road approaching almost along a curtain can still touch the
         // return behind an otherwise clear threshold. Move only these short
         // returns, preserving each jamb and the order of all survey points.
-        void ClearReturns(ICityTerrain terrain,List<Cut> crossings)
+        void ClearReturns(ICityTerrain terrain,List<Cut> crossings,bool civic)
         {
             int n=Spans.Count;
             if(n<3 || crossings.Count==0)return;
@@ -500,20 +658,36 @@ namespace Orbis.Flat
                 double worst=0;
                 foreach(var road in crossings)
                 {
-                    if(road.Paving<=0 || CityPoint.Distance(p,road.At)>16)continue;
-                    var a=road.A;var b=road.B;
+                    if(road.Paving<=0 || CityPoint.Distance(p,road.At)>(civic?16:22))continue;
+                    // Without a parcel survey allow for the stone road cap
+                    // past the last graph split. In built-up districts the
+                    // joint fit below measures finite pavements and all
+                    // neighbouring roofs, so keep this first pass local.
+                    var cap=Timber || civic ? default : road.Axis*(road.Paving+2.35);
+                    var a=road.A-cap;var b=road.B+cap;
                     double gap=CityGeometry.SegmentDistance(p,a,b,out var t);
                     double need=road.Paving+(Timber?.4:1.4)-gap;
                     if(gap<.02 || need<=worst)continue;
-                    delta=(p-CityPoint.Lerp(a,b,t))*(Math.Min(3,need)/gap);
+                    delta=(p-CityPoint.Lerp(a,b,t))*((civic?Math.Min(3,need):need)/gap);
                     worst=need;
                 }
                 if(worst<.025)continue;
-                var u=p-before.A;var v=here.B-p;
-                double limit=Math.Max(-CityPoint.Dot(delta,u)/CityPoint.Dot(u,u),CityPoint.Dot(delta,v)/CityPoint.Dot(v,v));
-                if(limit>.45)delta*=.45/limit;
+                // Adjacent pieces can move together. Limit the relative
+                // displacement below after both endpoints have been fitted.
                 var q=p+delta;
-                if(terrain!=null && (terrain.IsWater(q.X,q.Y) || terrain.IsSteep(q.X,q.Y)))continue;
+                if(terrain!=null && (terrain.IsWater(q.X,q.Y) || terrain.IsSteep(q.X,q.Y)))
+                {
+                    double lo=0,hi=1;
+                    for(int k=0;k<9;k++)
+                    {
+                        double t=(lo+hi)*.5;
+                        var sample=p+delta*t;
+                        if(terrain.IsWater(sample.X,sample.Y) || terrain.IsSteep(sample.X,sample.Y))hi=t;
+                        else lo=t;
+                    }
+                    if(lo==0)continue;
+                    q=p+delta*lo;
+                }
                 points[i]=q;
                 moved=true;
             }
@@ -531,8 +705,9 @@ namespace Orbis.Flat
                     double d=(da-db).Length;
                     if(d<=.75*s.Length+.00001)continue;
                     double factor=.75*s.Length/d;
-                    points[i]=s.A+da*factor;
-                    points[j]=s.B+db*factor;
+                    var mean=da.Length<.001 || db.Length<.001 ? default : (da+db)*.5;
+                    points[i]=s.A+mean+(da-mean)*factor;
+                    points[j]=s.B+mean+(db-mean)*factor;
                     changed=true;
                 }
                 if(!changed)break;
@@ -651,6 +826,43 @@ namespace Orbis.Flat
                 var s=Spans[i];
                 if(s.Gate>=0){nextSpans.Add(s);continue;}
                 AddArc(i,0,s.Length,knots[i],knots[(i+1)%n],0);
+            }
+            // A clipped corner can leave a microscopic return or even a
+            // short hook just before a jamb. Collapse only redundant solid
+            // knots. Never shorten a door or move a shared wall joint.
+            if(Wall.Twins.Length==0)
+            for(int i=nextSpans.Count-1;i>=0 && nextSpans.Count>3;i--)
+            {
+                if(i>=nextSpans.Count)continue;
+                var a=nextSpans[i];
+                if(a.Gate>=0 || a.Length>.6)continue;
+                int j=(i+1)%nextSpans.Count;
+                var b=nextSpans[j];
+                if(b.Gate<0 && (a.Length<.01 || b.Length<.6 &&
+                    CityPoint.Dot(a.Outside,b.Outside)<.5))Merge(i,j);
+                else if(b.Gate>=0)
+                {
+                    int k=(i+nextSpans.Count-1)%nextSpans.Count;
+                    var before=nextSpans[k];
+                    if(before.Gate<0 && (a.Length<.01 ||
+                        CityPoint.Dot(a.Outside,before.Outside)<.4 ||
+                        CityPoint.Dot(a.Outside,b.Outside)<0))Merge(k,i);
+                }
+            }
+            void Merge(int i,int j)
+            {
+                var a=nextSpans[i];var b=nextSpans[j];
+                var edge=b.B-a.A;
+                if(edge.Length<.001 || !DryThreshold(a.A,b.B,terrain))return;
+                foreach(int id in graph.Nearby(a.A,b.B,.05))
+                {
+                    var e=graph.Edges[id];
+                    if(e.Class<StreetClass.Expressway &&
+                        CityGeometry.Intersect(a.A,b.B,graph.PA(e),graph.PB(e),out _,out _))return;
+                }
+                nextSpans[i]=new Span(a.A,b.B,edge.Normalized.Perp*winding,-1,
+                    a.Length>b.Length?a.Section:b.Section);
+                nextSpans.RemoveAt(j);
             }
             Spans.Clear();
             Spans.AddRange(nextSpans);

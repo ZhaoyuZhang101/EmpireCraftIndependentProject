@@ -16,12 +16,13 @@ namespace Orbis.Flat
             public readonly double Station, Width, HalfArc;
             public readonly int Face, Section;
             public readonly bool Compact,WaterGate;
+            internal readonly bool Shoulders;
             internal Portal(CityPoint p,CityPoint along,CityPoint outside,double s,int section,
-                double width,double halfArc,bool compact,bool waterGate=false)
+                double width,double halfArc,bool compact,bool waterGate=false,bool shoulders=false)
             {
                 Centre=p; Along=along; Outside=outside; Station=s;
                 Face=section/5; Section=section; Width=width; HalfArc=halfArc;
-                Compact=compact || waterGate; WaterGate=waterGate;
+                Compact=compact || waterGate; WaterGate=waterGate; Shoulders=shoulders;
             }
         }
         public readonly struct Span
@@ -272,9 +273,16 @@ namespace Orbis.Flat
                     var prior=Portals[prev];
                     var tie=Shares(prior,door)?prior.Centre+prior.Along*(prior.Width*.5):
                         At(door.Station-door.HalfArc);
-                    Append(tie,door.Centre-half,-1);
-                    Append(door.Centre-half,door.Centre+half,index);
-                    if(!Shares(door,Portals[next]))Append(door.Centre+half,At(door.Station+door.HalfArc),-1);
+                    var left=door.Centre-half;var right=door.Centre+half;
+                    var before=door.Shoulders?Shoulder(left,tie,door.Along*(-1)):left;
+                    Append(tie,before,-1);Append(before,left,-1);
+                    Append(left,right,index);
+                    if(!Shares(door,Portals[next]))
+                    {
+                        var endTie=At(door.Station+door.HalfArc);
+                        var after=door.Shoulders?Shoulder(right,endTie,door.Along):right;
+                        Append(right,after,-1);Append(after,endTie,-1);
+                    }
                 }
                 previous=index;
             }
@@ -292,7 +300,7 @@ namespace Orbis.Flat
                     a=b;
                 }
             }
-            ClearReturns(terrain,crossings);
+            ClearReturns(terrain,crossings,civic!=null);
             RoundReturns(streets,terrain);
             if(civic!=null)FitCivicEdges(streets,terrain,civic);
         }

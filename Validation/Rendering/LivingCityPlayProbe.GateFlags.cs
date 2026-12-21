@@ -482,6 +482,23 @@ namespace Orbis.Flat
                     if(state=="drawn")
                     {
                         landings++;
+                        var street=city.Graph;
+                        double error=Math.Abs(CityPoint.Dot(p.Along,(end-start).Normalized));
+                        double offset=Math.Max(Math.Abs(CityPoint.Dot(start-centre,p.Along)),
+                            Math.Abs(CityPoint.Dot(end-centre,p.Along)));
+                        double entry=1;
+                        foreach(int id in street.EdgesNear(centre,centre,2))
+                        {
+                            var lane=street.Edges[id];
+                            if(!lane.Alive || lane.Bridge || lane.Class>=StreetClass.Expressway)continue;
+                            var a=street.PA(lane);var b=street.PB(lane);
+                            if(CityGeometry.SegmentDistance(centre,a,b,out _)>.015)continue;
+                            entry=Math.Min(entry,Math.Abs(CityPoint.Dot(p.Along,(b-a).Normalized)));
+                        }
+                        Report($"AXIS gate={centre} stone={Math.Asin(entry)*180/Math.PI:F5}deg timber={Math.Asin(error)*180/Math.PI:F5}deg offset={offset:F5}m");
+                        Check(entry<1e-5 && error<1e-6 && offset<.001 &&
+                            CityPoint.Dot(start-centre,p.Outside)>=0 && street.InPaving(start,.01),
+                            "stone street and landing must meet square on the gate centreline");
                         Check(coast.IsWater(end.X,end.Y) && !coast.IsSteep(end.X,end.Y) &&
                             CityPoint.Dot(end-start,p.Outside)>0 && CityPoint.Distance(centre,end)<28,
                             "mooring does not terminate in water beyond the gate");
@@ -493,6 +510,13 @@ namespace Orbis.Flat
                         await Frames(35);
                     }
                     Shot($"gate-nation-shore-{water}");
+                    if(state=="drawn")
+                    {
+                        var focus=CityPoint.Lerp(centre,end,.24);
+                        await CentreOn(site.Offset(new Vector2((float)focus.X,(float)focus.Y)*CityViewTerrain.TownMetresPerCityMetre),ppt*17);
+                        await Frames(28);
+                        Shot($"gate-nation-pier-{water}");
+                    }
                 }
                 // A dead end just outside the curtain may no longer have
                 // the bridge that the early wall drawing was based on.
