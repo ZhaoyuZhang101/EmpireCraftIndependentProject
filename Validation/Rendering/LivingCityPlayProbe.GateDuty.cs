@@ -707,13 +707,21 @@ namespace Orbis.Flat
                                 // check the owning country's flag in the same frame.
                                 var mast=view.ProbeMast(gate.Centre);
                                 var flag=mast+Vector3.up*2.42f;
+                                var parked=view.FirstMarketCart;
+                                // The gate drill advances its clock synchronously.
+                                // CentreOn yields real game frames, so freeze the
+                                // world on the very same morning before reframing.
+                                app.World.Day+=town.GameDay-app.CalendarDay+1e-8;
                                 var mid=view.Frame.Ground((view.Frame.Screen(flag)+
                                     view.Frame.Screen(view.FirstMarketCart+Vector3.up))*.5f);
                                 await CentreOn(site.Offset(new Vector2(mid.x,mid.z)*
                                     CityViewTerrain.TownMetresPerCityMetre),ppt*34);
                                 Check(Focused(),"market standard lost its town");
-                                Clock(until);
-                                Check(view.ProbeMast(gate.Centre)==mast && view.LeadCart(gate.Centre,false)==driver,
+                                var sameDriver=view.LeadCart(gate.Centre,false)==driver;
+                                float shift=Vector3.Distance(parked,view.FirstMarketCart);
+                                Report($"MARKET shift={shift:F4}m carts={view.MarketCartsDrawn} sameDriver={sameDriver} "+
+                                    $"hour={FortificationGateController.Hour(town.GameDay,site.Location.Longitude):F5} target={until:F5} mast={view.ProbeMast(gate.Centre)}");
+                                Check(view.ProbeMast(gate.Centre)==mast && sameDriver && shift<.01f,
                                     "showing the gate standard replaced the cart or moved the roof");
                                 var safe=view.Frame.Viewport;
                                 safe.xMin+=106; safe.yMin+=90; safe.xMax-=106; safe.yMax-=90;
