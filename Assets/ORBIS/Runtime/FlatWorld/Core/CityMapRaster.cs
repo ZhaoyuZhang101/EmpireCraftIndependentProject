@@ -95,14 +95,9 @@ namespace Orbis.Flat
         // Positive cells are painted, negative cells are bare. An opposite
         // neighbour has distance zero in this cell's field. Both sides of the
         // edge can therefore use one signed grid and the same two passes.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static float Relax(float current, float neighbour, float sign, float step)
-        {
-            float same = neighbour * sign;
-            float distance = same > 0 ? same + step : step;
-            return distance < current ? distance : current;
-        }
-
+        // Equal-length neighbours can be compared before adding their step.
+        // Opposite signs always mean a zero-distance neighbour. A missing
+        // neighbour starts at the current value, so it cannot shorten it.
         static void Chamfer(float[] dist, int n, float cell, int left, int right, int bottom, int top)
         {
             float d1 = cell, d2 = cell * 1.41421356f;
@@ -117,14 +112,24 @@ namespace Orbis.Flat
                     int k = j * n + i;
                     float sign = dist[k] > 0 ? 1f : -1f;
                     float v = dist[k] * sign;
-                    if (i != first) v = Relax(v, dist[k - step], sign, d1);
+                    float straight = v, diagonal = v;
+                    if (i != first) straight = dist[k - step] * sign;
                     if (j != row)
                     {
                         int above = k - n * step;
-                        v = Relax(v, dist[above], sign, d1);
-                        if (i != first) v = Relax(v, dist[above - step], sign, d2);
-                        if (i + step != end) v = Relax(v, dist[above + step], sign, d2);
+                        float candidate = dist[above] * sign;
+                        if (candidate < straight) straight = candidate;
+                        if (i != first) diagonal = dist[above - step] * sign;
+                        if (i + step != end)
+                        {
+                            candidate = dist[above + step] * sign;
+                            if (candidate < diagonal) diagonal = candidate;
+                        }
                     }
+                    float axis = straight > 0 ? straight + d1 : d1;
+                    float corner = diagonal > 0 ? diagonal + d2 : d2;
+                    if (axis < v) v = axis;
+                    if (corner < v) v = corner;
                     dist[k] = v * sign;
                 }
             }
@@ -306,6 +311,8 @@ namespace Orbis.Flat
             // ground tints go on dry, level land only, so rivers, shores and hillsides keep showing through the town
             var field = city.Field;
             var survey = g.Survey ?? city.Site.Terrain as ICityGroundLimits;
+            // Only early twin drives may override a steep (occupied) sample.
+            var dry = city.Era > 1 || city.Site.Twins.Length == 0 ? survey as ICityDryGround : null;
             bool Open(int i, int j,bool grading=false)
             {
                 var p = new CityPoint(ox + (i + .5) * mpp, oy + (j + .5) * mpp);
@@ -320,6 +327,7 @@ namespace Orbis.Flat
                     return ground==null?!projected.IsBlocked(p):projected.Inside(p) &&
                         !ground.IsWater(p.X,p.Y) && !ground.IsSteep(p.X,p.Y);
                 }
+                if (dry != null) return field.Inside(p) && dry.IsDry(p.X,p.Y);
                 return survey == null ? !field.IsBlocked(p) :
                     field.Inside(p) && !survey.IsWater(p.X,p.Y) && (!survey.IsSteep(p.X,p.Y) || city.TwinApproach(p,5));
             }
@@ -352,9 +360,18 @@ namespace Orbis.Flat
                 for (int j = j0; j <= j1; j++)
                 {
                     double y = oy + (j + .5) * mpp; xs.Clear();
-                    for (int a = 0, b = count - 1; a < count; b = a++)
-                    { var p = poly[a]; var q = poly[b]; if ((p.Y > y) != (q.Y > y)) xs.Add(p.X + (y - p.Y) * (q.X - p.X) / (q.Y - p.Y)); }
-                    xs.Sort();
+                    var q = poly[count - 1];
+                    for (int a = 0; a < count; ++a)
+                    {
+                        var p = poly[a];
+                        if ((p.Y > y) != (q.Y > y)) xs.Add(p.X + (y - p.Y) * (q.X - p.X) / (q.Y - p.Y));
+                        q = p;
+                    }
+                    // Most scanlines span a single interval. Avoid the Mono
+                    // sort allocation there and retain full sorting for concave faces.
+                    if (xs.Count < 2) continue;
+                    if (xs.Count > 2) xs.Sort();
+                    else if (xs[0].CompareTo(xs[1]) > 0) { double first = xs[0]; xs[0] = xs[1]; xs[1] = first; }
                     for (int n = 0; n + 1 < xs.Count; n += 2)
                     {
                         int lo = Math.Max(0, (int)Math.Ceiling((xs[n] - ox) / mpp - .5));
