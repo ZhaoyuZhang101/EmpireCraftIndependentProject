@@ -847,24 +847,49 @@ namespace Orbis.Flat
             var seats = towns.Where(s=>!s.Village).ToArray();
             RegionalCamera();
             int routes=0, misses=0, views=0, crossings=0, shots=0;
+            // Work is paused during this tour. A changed frontage may
+            // replace the mesh, never the survey, crew or paid progress.
+            // A projected link can legitimately leave the cache and later
+            // be rediscovered, so compare only the same live link.
+            int checkedProjects=0, refitted=0;
+            var projects=new Dictionary<TownRoadNetwork.Link,(EC.RoadConstructionProject Job,
+                int[] Tiles,int Crew,int Workers,int Stamped,float Progress,TownMapRoad Road)>();
+            void CheckProjects()
+            {
+                foreach(var link in demo.Roads.Links)
+                {
+                    var job=link.Construction;
+                    if(projects.TryGetValue(link,out var before))
+                    {
+                        Check(job==before.Job && link.CrewId==before.Crew && job.WorkerCount==before.Workers &&
+                            job.StampedTilesCount==before.Stamped && job.Progress==before.Progress &&
+                            Mathf.Abs(link.Road.BuiltProgress-job.Progress)<=.0005f && job.Tiles.SequenceEqual(before.Tiles),
+                            $"road work changed while surveying {link.A.Key}->{link.B.Key}");
+                        checkedProjects++;
+                        if(link.Road==before.Road)continue;
+                        refitted++;
+                    }
+                    if(job!=null)
+                        projects[link]=(job,(int[])job.Tiles.Clone(),link.CrewId,job.WorkerCount,job.StampedTilesCount,
+                            job.Progress,link.Road);
+                }
+            }
             Report($"survey: {seats.Length} capitals and seats, {towns.Length} inhabited sites");
             foreach(int era in new[]{-1,2,5})
             {
                 CityMapLayer.PreviewEra=era;
-                foreach(var s in era<0 ? seats : seats.Where((v,k)=>k%2==0).ToArray())
+                foreach(var s in seats)
                 {
                     float zoom=Mathf.Min(77,angle*.92f/s.Scale);
                     nav.BeginTownView(s.Location,zoom,app.CalendarDay);
                     await Frames(8);
                     int rank=Math.Max(CityViewBuilder.EraOf(s),era);
-                    for(int k=0;k<420 && (demo.CityMaps?.StreetPlan(s.Key)==null || demo.CityMaps.ShownEra(s.Key)!=rank);k++)
-                        await Frames(1);
+                    await Wait(()=>demo.CityMaps?.StreetPlan(s.Key)!=null && demo.CityMaps.ShownEra(s.Key)==rank,
+                        $"regional survey #{s.Key} E{rank}",45);
                     await Frames(12);
-                    if (demo.CityMaps?.StreetPlan(s.Key)==null || demo.CityMaps.ShownEra(s.Key)!=rank)
-                    {
-                        Report($"not published: {s.Key}, era={era}");
-                        continue;
-                    }
+                    Check(demo.CityMaps?.StreetPlan(s.Key)!=null && demo.CityMaps.ShownEra(s.Key)==rank,
+                        $"survey lost the published map #{s.Key} E{rank}");
+                    CheckProjects();
                     int local=0, tests=0;
                     foreach(var seen in towns)
                     {
@@ -877,7 +902,7 @@ namespace Orbis.Flat
                             if (road.SurveyRows<2 || TownRoadNetwork.Separation(road.At(.5f),seen.Location)>radius+road.TotalLength*.5)continue;
                             tests++;
                             int hit=RoadContacts(road,seen,plan,$"era {era} {link.A.Key}->{link.B.Key}");
-                            if(hit>0 || seen.Key==0 || seen.Key==10)
+                            if(hit>0 || link.Construction!=null && link.A.Village!=link.B.Village && !seen.Village)
                                 RegionalDiagnostic(era,link,seen,plan,hit);
                             local+=hit;
                             if (hit>0 && seen.Key!=link.A.Key && seen.Key!=link.B.Key) crossings+=hit;
@@ -889,7 +914,9 @@ namespace Orbis.Flat
                 }
             }
             Report($"regional roads: views={views} strips={routes} overlaps={misses} third-party={crossings}");
-            Check(views>=seats.Length && routes>=20 && misses==0,"Regional survey overlaps or inadequate samples");
+            Report($"regional work: checks={checkedProjects} replaced meshes={refitted} retained full tile order, crew and progress");
+            Check(views==3*seats.Length && routes>=20 && misses==0 && checkedProjects>0 && refitted>0,
+                "Regional survey overlaps or inadequate samples");
         }
 
         static async Task CheckBridges()
