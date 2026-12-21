@@ -192,28 +192,56 @@ namespace Orbis.Flat
             if(Era>3 || city.Walls.Count==0)return;
             Curtains=new CityParcelIndex();
             var entrances=CityStreetWallPlan.RoadFrontage(city,Curtains);
+            var terrain=city.Site.Terrain;
+            var physical=(terrain as ICityRoadSurvey)?.StreetGround;
+            bool Dry(CityPoint p) =>
+                (terrain==null || !terrain.IsWater(p.X,p.Y) && !terrain.IsSteep(p.X,p.Y)) &&
+                (physical==null || ReferenceEquals(terrain,physical) ||
+                    !physical.IsWater(p.X,p.Y) && !physical.IsSteep(p.X,p.Y));
             foreach(var gate in entrances)
             {
                 if(gate.WaterGate)continue;
-                double best=double.MaxValue;
-                Entry found=default;
-                foreach(int id in g.EdgesNear(gate.Centre,gate.Centre,2))
+                // Projecting the centre onto a road can pick a parallel street
+                // behind the wall or land between two real carriageways.
+                var half=gate.Along*(gate.Width*.5);
+                int first=gates.Count;
+                Entry tip=default;
+                double nearest=double.PositiveInfinity;
+                foreach(int id in g.EdgesNear(gate.Centre-half,gate.Centre+half,1.35))
                 {
                     var edge=g.Edges[id];
                     if(edge.Class>=StreetClass.Expressway || edge.Bridge && !spans.Contains(id))continue;
                     var a=g.PA(edge);var b=g.PB(edge);
-                    double d=CityGeometry.SegmentDistance(gate.Centre,a,b,out var t);
-                    if(d>1.35)continue;
-                    var point=CityPoint.Lerp(a,b,t);
-                    if(Math.Max(Math.Abs(point.X),Math.Abs(point.Y))>extent-3 ||
-                        city.Site.Terrain?.IsWater(point.X,point.Y)==true)continue;
-                    double facing=Math.Abs(CityPoint.Dot((b-a).Normalized,gate.Outside));
-                    double score=d+(1-facing)*.9+(edge.Class==StreetClass.Lane?.36:0);
-                    if(score>=best)continue;
-                    found=new Entry(point,gate.Outside,edge.Class);
-                    best=score;
+                    double da=CityPoint.Dot(a-gate.Centre,gate.Outside);
+                    double db=CityPoint.Dot(b-gate.Centre,gate.Outside);
+                    if(da>db){(a,b)=(b,a);(da,db)=(db,da);}
+                    // At a junction on the chord only the inner arm counts.
+                    if(da>=-1e-6)continue;
+                    bool recessed=db< -1e-6;
+                    if(recessed && (edge.Bridge || first!=gates.Count || (b-gate.Centre).Length>1.35 ||
+                        CityPoint.Dot((b-a).Normalized,gate.Outside)<.95))continue;
+                    var point=recessed?b:CityPoint.Lerp(a,b,Math.Min(1,da/(da-db)));
+                    var sill=recessed?point-gate.Outside*db:point;
+                    double width=Math.Min(2.92,widths[(int)edge.Class]);
+                    if(Math.Abs(CityPoint.Dot(point-gate.Centre,gate.Along))+width>gate.Width*.5+1e-6 ||
+                        Math.Max(Math.Abs(sill.X),Math.Abs(sill.Y))>extent-3 || !Dry(point) ||
+                        Curtains.Blocked(point,sill,width) || BlocksApproach(point,sill,width))continue;
+                    var entry=new Entry(point,gate.Outside,edge.Class);
+                    if(recessed)
+                    {
+                        // A dry trunk can stop just inside the sill, including
+                        // at an abutment. Keep its actual end as a last choice.
+                        double d=(point-gate.Centre).Length;
+                        if(d<nearest && Dry(sill) && Dry((point+sill)*.5)){tip=entry;nearest=d;}
+                        continue;
+                    }
+                    int k=first;
+                    while(k<gates.Count && (gates[k].Point-point).Length>CityStreetGraph.NodeEps)k++;
+                    if(k==gates.Count)gates.Add(entry);
+                    else if(widths[(int)gates[k].Kind]<widths[(int)edge.Class])gates[k]=entry;
                 }
-                if(best<double.MaxValue)gates.Add(found);
+                if(first==gates.Count && (!double.IsInfinity(nearest) ||
+                    RecessedTrunk(gate,city,extent,Dry,out tip)))gates.Add(tip);
             }
             if(gates.Count>0)
             {
@@ -227,6 +255,45 @@ namespace Orbis.Flat
             foreach(var gate in entrances)
                 if(!gate.WaterGate && Nearest(gate.Centre,true,out var found,12) && CityPoint.Distance(gate.Centre,found.Point)<12)
                     gates.Add(new Entry(gate.Centre,gate.Outside,found.Kind));
+        }
+
+        // A radial trunk can stop a few metres inside a finished outer gate.
+        // The old street end, the centre of the opening and its outward axis
+        // must agree. Never use a clipped line or a nearby parallel street.
+        bool RecessedTrunk(CityStreetWallPlan.Portal gate,CityGrowth city,
+            double extent,Func<CityPoint,bool> dry,out Entry entry)
+        {
+            entry=default;
+            var district=city.Site.District;
+            double width=HalfWidth(StreetClass.Trunk);
+            if(district==null || Era<2 || gate.WaterGate || width>gate.Width*.5 ||
+                Math.Max(Math.Abs(gate.Centre.X),Math.Abs(gate.Centre.Y))>extent-3)return false;
+            foreach(var end in Ends)
+            {
+                if(end.Kind!=StreetClass.Trunk)continue;
+                var delta=gate.Centre-end.Point;
+                double run=CityPoint.Dot(delta,gate.Outside);
+                if(run<=1.35 || run>8 || Math.Abs(CityPoint.Dot(delta,gate.Along))>CityStreetGraph.NodeEps ||
+                    (delta-end.Out*run).Length>CityStreetGraph.NodeEps)continue;
+                // The entire missing section must fit on the same district deed.
+                var mid=(end.Point+gate.Centre)*.5;
+                if(!district.ContainsDisc(mid.X,mid.Y,width+delta.Length*.5))continue;
+                int node=city.Graph.FindNode(end.Point,CityStreetGraph.NodeEps);
+                if(node<0 || city.Graph.Degree(node)!=1 || Curtains.Blocked(end.Point,gate.Centre,width) ||
+                    BlocksApproach(end.Point,gate.Centre,width))continue;
+                var side=gate.Along*width;
+                int steps=(int)Math.Ceiling(run);
+                bool clear=true;
+                for(int i=0;i<=steps;i++)
+                {
+                    var p=CityPoint.Lerp(end.Point,gate.Centre,(double)i/steps);
+                    if(!dry(p) || !dry(p-side) || !dry(p+side)){clear=false;break;}
+                }
+                if(!clear)continue;
+                entry=new Entry(end.Point,gate.Outside,end.Kind);
+                return true;
+            }
+            return false;
         }
 
         bool Nearest(CityPoint target,bool exact,out Entry found, double range=double.PositiveInfinity)
@@ -280,34 +347,66 @@ namespace Orbis.Flat
             var q=site.LocalMetres(mouth);
             var cursor=new CityPoint(q.x,q.y);
             var result=new List<TownMapRoad.Leg>(3);
+            bool measured=MeasuredDoor(site,mouth,out var gate);
+            if(measured)cursor=gate.Point;
+            var previous=cursor;
             double length=0, remaining=Math.Min(42,cursor.Length);
             for (int turn=0;turn<3 && remaining>.25;turn++)
             {
-                double best=.005;
+                // A bent curtain may face away from the radius of the map.
+                // Take the inward arm first, even when its far end is slightly
+                // farther from the centre. Do not double back through the door.
+                bool entering=measured && turn==0;
+                double best=entering?0:.005;
                 CityPoint next=cursor;
                 void Consider(CityPoint p)
                 {
                     var d=p-cursor;
                     double span=d.Length;
-                    if(span<.10) return;
+                    if(span<(entering?.001:.10) || measured && turn>0 &&
+                        CityGeometry.SegmentDistance(previous,cursor,p,out _)<=.001)return;
                     var end=cursor+d*(Math.Min(span,remaining)/span);
-                    double gain=(cursor.Length-end.Length)/Math.Min(span,remaining);
+                    double gain=entering ? -CityPoint.Dot(d,gate.Out)/span :
+                        (cursor.Length-end.Length)/Math.Min(span,remaining);
                     if(gain<=best) return;
                     best=gain;next=end;
                 }
-                foreach(var road in roads)
+                void Follow(Edge road)
                 {
-                    if (road.Kind==StreetClass.Expressway ||
-                        CityGeometry.SegmentDistance(cursor,road.A,road.B,out _)>.01) continue;
+                    if(road.Kind==StreetClass.Expressway || entering && road.Kind!=gate.Kind ||
+                        CityGeometry.SegmentDistance(cursor,road.A,road.B,out _)>.01)return;
                     Consider(road.A); Consider(road.B);
                 }
-                if (best<=.005) break;
+                foreach(var road in roads)Follow(road);
+                // A dry threshold can share an edge with a surveyed deck.
+                // Bridges have their own list and never become ordinary tips.
+                if(entering)foreach(var bridge in Crossings)Follow(bridge);
+                if(next.Equals(cursor))break;
+
+                // An older road can predate a second curtain or a parcel.
+                // Stop the temporary trip on the last clear part of the road.
+                bool Blocked(CityPoint p)=>Curtains.Blocked(cursor,p,1) || BlocksApproach(cursor,p,1);
+                bool clipped=measured && Blocked(next);
+                if(clipped)
+                {
+                    double lo=0,hi=1;
+                    for(int i=0;i<10;i++)
+                    {
+                        double mid=(lo+hi)*.5;
+                        if(Blocked(CityPoint.Lerp(cursor,next,mid)))hi=mid;
+                        else lo=mid;
+                    }
+                    if(lo==0)break;
+                    next=CityPoint.Lerp(cursor,next,lo);
+                }
                 var finish=site.Offset(new Vector2((float)next.X,(float)next.Y));
                 var step=new TownMapRoad.Leg(mouth,finish,length);
                 if(step.Angle<=1e-10)break;
                 result.Add(step);
+                if(clipped)break;
                 length=step.End;
                 remaining-=CityPoint.Distance(cursor,next);
+                previous=cursor;
                 cursor=next;
                 mouth=finish;
             }
