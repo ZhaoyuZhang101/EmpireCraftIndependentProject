@@ -249,12 +249,17 @@ namespace Orbis.Flat
             int row=Math.Min(Height-1,(int)worldY),tile=row*Width+(int)worldX;
             float metric=FMath.Lerp(longitudeScale[row],longitudeScale[row+1],worldY-row);
             float widthScale=map?MapWidthScale:1f;
-            float best=8,radius=0,depth=0,flowX=0,flowY=0,sediment=0;
+            // Keep the original first-closest tie break. Width affects the
+            // distance test, but only the winning segment supplies the flow.
+            float best=8,radius=0,at=0;
+            int chosen=-1;
             for(int k=tileOffsets[tile];k<tileOffsets[tile+1];k++)
             {
-                Segment segment=segments[tileSegments[k]];
+                int index=tileSegments[k];
+                ref readonly var segment=ref segments[index];
                 if(map && segment.ShoreDefinesBanks)continue;
-                Vertex a=segment.A,b=segment.B;
+                ref readonly var a=ref segment.A;
+                ref readonly var b=ref segment.B;
                 float px=Wrapped(worldX-a.X,Width)*metric,py=worldY-a.Y;
                 float dx=(b.X-a.X)*metric,dy=b.Y-a.Y,lengthSquared=dx*dx+dy*dy;
                 float t=lengthSquared>1e-12f?FMath.Clamp((px*dx+py*dy)/lengthSquared,0,1):0;
@@ -262,10 +267,15 @@ namespace Orbis.Flat
                 float r=FMath.Lerp(a.Radius,b.Radius,t)*widthScale;
                 float distance=(float)Math.Sqrt(ex*ex+ey*ey)-r;
                 if(distance>=best)continue;
-                best=distance;radius=r;depth=FMath.Lerp(a.Depth,b.Depth,t);reach=segment.Reach;
-                flowX=FMath.Lerp(a.FlowX,b.FlowX,t);flowY=FMath.Lerp(a.FlowY,b.FlowY,t);
-                sediment=FMath.Lerp(a.Sediment,b.Sediment,t);
+                best=distance;radius=r;at=t;chosen=index;
             }
+            if(chosen<0)return new FlatRiverSample(8,0,0,0,0,0);
+            ref readonly var nearest=ref segments[chosen];
+            reach=nearest.Reach;
+            float depth=FMath.Lerp(nearest.A.Depth,nearest.B.Depth,at);
+            float flowX=FMath.Lerp(nearest.A.FlowX,nearest.B.FlowX,at);
+            float flowY=FMath.Lerp(nearest.A.FlowY,nearest.B.FlowY,at);
+            float sediment=FMath.Lerp(nearest.A.Sediment,nearest.B.Sediment,at);
             Normalize(ref flowX,ref flowY);
             return new FlatRiverSample(best,radius,depth,flowX,flowY,sediment);
         }
