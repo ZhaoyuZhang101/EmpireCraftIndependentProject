@@ -63,7 +63,7 @@ namespace Orbis.Flat
         FlatTerrainFacts workFacts;
         float tileAngle, elapsed, remainder, refreshIn, hudIn;
         PlanetLocation lastVisibleCenter;
-        bool lastVisibilityWasRegional;
+        bool lastVisibilityWasRegional, pendingFirstLane;
         int? wheelSite;
         int? cityWindowKey;
         int person = -1, rate = 1;
@@ -403,6 +403,7 @@ namespace Orbis.Flat
         void FindVisible(PlanetLocation center)
         {
             using var survey=visibleSites.Auto();
+            pendingFirstLane=false;
             visible.Clear();
             float reach = ViewRadius();
             var rect = cameraView.pixelRect;
@@ -465,6 +466,21 @@ namespace Orbis.Flat
             if (nav.IsPointerDragging || nav.IsZoomMoving) return;
             using(empireRoad.Auto())
                 if (roads.DiscoverEmpireRoad(catalog.Records, center, reach)) return;
+            // Directly opening the first street also creates the map and the
+            // workers' meshes. Move only a yet-to-be-surveyed local lane off
+            // that frame. Never defer an existing route or a saved dispatch.
+            if(cityMaps==null && FlatCityMaps && RegionVisible && host.StreetViewEnabled &&
+                near?.Scale>0 && roads.Links.Count==0 && empire.OverlandDispatches.Count==0 &&
+                CityMapLayer.PixelsPerMetre(nav,near,tileAngle)>=LivingCitySurface.StartPpm)
+            {
+                pendingFirstLane=true;
+                return;
+            }
+            DiscoverLocalLane();
+        }
+
+        void DiscoverLocalLane()
+        {
             foreach (var site in visible)
             {
                 if (!roads.NeedsDiscovery(site)) continue;
@@ -762,6 +778,14 @@ namespace Orbis.Flat
                 lastVisibilityWasRegional = regional;
                 lastVisibleCenter = center;
                 refreshIn = .18f;
+            }
+            else if(pendingFirstLane)
+            {
+                // A new survey above supersedes this one. No previous world,
+                // camera target, terrain sample or path request is retained.
+                pendingFirstLane=false;
+                using(roadRevision.Auto())roads.CheckTerrain();
+                if(!nav.IsPointerDragging && !nav.IsZoomMoving)DiscoverLocalLane();
             }
             ProfileTownPhase("focus-town");
             TownSite focus = near;
