@@ -18,19 +18,19 @@ namespace Orbis.Flat
 
         // Fit just the approach to the A* itinerary. Keep the paid waypoints away from town,
         // validate the actual smoothed ribbon, and use precisely that geometry for travellers.
-        void FitToParcels(Link link,CityStreetAccess a, CityStreetAccess b, ref PlanetLocation[] path,
+        bool FitToParcels(Link link,CityStreetAccess a, CityStreetAccess b, ref PlanetLocation[] path,
             ref float width,ref float startWidth,ref float endWidth)
         {
             var route=link.Road;
             var direct=new List<PlanetLocation>(path);
-            if (route.FitsRoute(direct,width,startWidth,endWidth,corridor)) return;
+            if (route.FitsRoute(direct,width,startWidth,endWidth,corridor)) return true;
 
             var x=link.A; var y=link.B;
             if((x.District!=null || y.District!=null) &&
                 DistrictDetour(link,a,b,direct,width,startWidth,endWidth))
             {
                 path=direct.ToArray();
-                return;
+                return true;
             }
             int last=path.Length-1;
             var left=new List<PlanetLocation>{path[0]};
@@ -80,9 +80,10 @@ namespace Orbis.Flat
                     if (!route.FitsRoute(input,w,sw,ew,corridor)) continue;
                     path=input.ToArray();
                     width=w;startWidth=sw;endWidth=ew;
-                    return;
+                    return true;
                 }
             }
+            return false;
         }
 
         static void EaseGate(List<PlanetLocation> path,TownSite town,CityStreetAccess access,bool start,int pass)

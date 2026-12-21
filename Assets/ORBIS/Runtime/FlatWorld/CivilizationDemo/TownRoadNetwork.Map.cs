@@ -451,8 +451,17 @@ namespace Orbis.Flat
                     site.Scale<=0 || printed && access?.Pioneer!=true ? width : Mathf.Min(width,.63f*site.Scale/angle);
                 float firstWidth=End(link.A,a), lastWidth=End(link.B,b);
                 ProfilePublication("fit",link);
-                if (printed && corridor.Count>0)
-                    FitToParcels(link,a,b,ref pts,ref width,ref firstWidth,ref lastWidth);
+                if(printed && corridor.Count>0 &&
+                    !FitToParcels(link,a,b,ref pts,ref width,ref firstWidth,ref lastWidth) &&
+                    link.Plan==null && tiles.Length>5 && link.A.Village!=link.B.Village &&
+                    (link.A.Village?b:a)?.StoneGates==true)
+                {
+                    // A new curtain can enclose the old starting point. Only
+                    // retry a rejected local route, at its original full width.
+                    var retry=Approach(link,tiles,a,b,retryTurn:true);
+                    if(link.Road.FitsRoute(new List<PlanetLocation>(retry.Path),width,firstWidth,lastWidth,corridor))
+                        (pts,startCount,endCount)=retry;
+                }
                 if(printed && a?.Era>=4 && b?.Era>=4)
                 {
                     pts=FitMarketFork(link,pts,width,firstWidth,lastWidth);
@@ -548,7 +557,8 @@ namespace Orbis.Flat
             }
         }
 
-        (PlanetLocation[] Path,int Start,int End) Approach(Link link,int[] tiles,CityStreetAccess a,CityStreetAccess b)
+        (PlanetLocation[] Path,int Start,int End) Approach(Link link,int[] tiles,CityStreetAccess a,CityStreetAccess b,
+            bool retryTurn=false)
         {
             var A=link.A; var B=link.B;
             // A local road between a farm and its own market sometimes has
@@ -592,6 +602,7 @@ namespace Orbis.Flat
             }
             CityStreetAccess.Entry left=default,right=default;
             bool leftSet=false,rightSet=false;
+            PlanetLocation? turnExit=null;
             int start=1,end=1;
             var way=new List<PlanetLocation>(tiles.Length+4){ A.Location };
             for(int i=1;i+1<tiles.Length;i++)
@@ -629,8 +640,35 @@ namespace Orbis.Flat
                 if(site.District!=null)
                 {
                     ProfilePublication("frontage",link);
-                    if(survey.DistrictFrontage(site,way[toward],
-                        RegionalHalfWidth(A,B,true,a,b)*angle/site.Scale,gate.Point,out var frontage))gate=frontage;
+                    double half=RegionalHalfWidth(A,B,true,a,b)*angle/site.Scale;
+                    if(survey.DistrictFrontage(site,way[toward],half,gate.Point,out var frontage))gate=frontage;
+                    else if(retryTurn && !site.Village && survey.StoneGates)
+                    {
+                        // Restore a dry bend skipped by the gate apron, or
+                        // move the turn towards the next leg within its own
+                        // funded tile. Never move an abutment or water stop.
+                        bool TryTurn(int k,bool trim)
+                        {
+                            if(k<=0 || k>=last || trim && (k+step<=0 || k+step>=last))return false;
+                            int tile=tiles[first ? start+k-1 : tiles.Length-end-(last-k)];
+                            if(map.Water[tile]!=WaterKind.Land || map.Buildings[tile]==Structure.Bridge)return false;
+                            var leg=trim ? new TownMapRoad.Leg(way[k],way[k+step],0) : default;
+                            var p=trim ? leg.At(.45) : way[k];
+                            if(FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(p)*map.Width,
+                                PlanetCoordinateSystem.MapV(p)*map.Height,map.Width,map.Height)!=tile ||
+                                !survey.Join(site,p,out var nearest) ||
+                                !survey.DistrictFrontage(site,p,half,nearest.Point,out var arm))return false;
+                            // Bound the rounding handle at the shared edge.
+                            // Both trimmed ends of the turn then stay inside
+                            // this tile, even when the following leg is long.
+                            if(trim)turnExit=leg.At(.5);
+                            toward=k;
+                            way[k]=p;
+                            gate=arm;
+                            return true;
+                        }
+                        if(!TryTurn(toward-step,false))TryTurn(toward,true);
+                    }
                     ProfilePublication("approach",link);
                 }
                 if(first){left=gate;leftSet=true;}else{right=gate;rightSet=true;}
@@ -644,6 +682,8 @@ namespace Orbis.Flat
             }
             Meet(A,a,true);
             Meet(B,b,false);
+            if(turnExit.HasValue && way.Count>3)
+                way.Insert(A.Village?way.Count-2:2,turnExit.Value);
             if(way.Count==2 && a!=null && b!=null)
             {
                 Meet(A,a,true);
