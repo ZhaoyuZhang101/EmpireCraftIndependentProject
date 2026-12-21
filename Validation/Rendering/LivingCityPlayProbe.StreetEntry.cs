@@ -134,6 +134,9 @@ namespace Orbis.Flat
                     int hits=demo.Streets?.ApproachHits??0;
                     var frames=new List<double>(2048);
                     var timings=new List<LivingCitySurface.StreetTiming>(2048);
+                    // Diagnostic pass only. Retain the ordinary timing run
+                    // without per-frame recorder reads for the full drive.
+                    using var counters=Mode=="TraceEntry" ? new FrameCounters(local?128:1024,key,local?"approach":"direct") : null;
                     using var firstMeasures=new FirstMeasures();
                     using var meter=new LivingCitySurface.StreetMeter(demo.Streets,nav,cam);
                     double start=Time.realtimeSinceStartupAsDouble,previous=start;
@@ -150,6 +153,7 @@ namespace Orbis.Flat
                         frames.Add((now-previous)*1000);
                         timings.Add(meter.Take());
                         firstMeasures.Record(timings[timings.Count-1]);
+                        counters?.Record(frames.Count-1);
                         previous=now;
                         Check(ms<120000,"entry timeout "+key);
                         if(map<0 && demo.CityMaps?.Ready(key)==true)map=ms;
@@ -162,6 +166,7 @@ namespace Orbis.Flat
                         count=street.HousesDrawn;
                         if(street.StreetOpacity>=.999f)full=ms;
                     }
+                    counters?.Save(frames.ToArray());
                     firstMeasures.Publish(key);
                     CheckFirstRuler(key,unit,desired,firstMetres,firstPixels,firstForward);
                     Check(plan>=0 && paved>=plan && houses>=paved && count>0,
