@@ -10,6 +10,24 @@ using EC=EmpireCraft.Core;
 
 namespace Orbis.Flat
 {
+    public sealed partial class HanTownVillager
+    {
+        internal sealed partial class StreetArt
+        {
+            // Check the seat of the rig actually sent to the close or distant pass.
+            internal bool HasMarketDriver(int slot,Vector3 seat)
+            {
+                Vector4 ink=(Color)ReadbackColor(964+slot);
+                foreach(var batch in batches.Concat(near))
+                    if(batch!=null)
+                        for(int i=0;i<batch.Count;i++)
+                            if(batch.Ids[i]==ink && ((Vector3)batch.Matrices[i].GetColumn(3)-seat).sqrMagnitude<.0001f)
+                                return true;
+                return false;
+            }
+        }
+    }
+
     internal sealed partial class LivingCitySurface
     {
         internal object GateRoutes=>routes;
@@ -284,6 +302,26 @@ namespace Orbis.Flat
             return (FirstMarketCart-P(position,GateDeck(position,.061f))).sqrMagnitude<.0001f ? entry.Trades[0] : null;
         }
 
+        // More than one gate enters a wide frame. The first submission
+        // need not be the same wagon we followed through the arch.
+        internal int FindMarketDriver(CityPoint gate,TownCrowdResident driver,bool waiting,out Vector3 at)
+        {
+            at=default;
+            if(!marketGates.TryGetValue(gate,out var entry) || entry.Lane.Carts==0 || entry.Trades[0]!=driver)return -1;
+            var step=entry.Visits[0].Last;
+            if(!step.Visible || step.Returning || step.Waiting!=waiting)return -2;
+            var position=entry.Lane.Point(step.Distance);
+            at=P(position,GateDeck(position,.061f));
+            for(int i=0;i<MarketCartsDrawn;i++)
+            {
+                var body=cartBodies[i];
+                if((body.at-new Vector2(at.x,at.z)).sqrMagnitude>=.0001f)continue;
+                var seat=at+Vector3.up*.776f+new Vector3(body.front.x,0,body.front.y)*.41f;
+                return actors.HasMarketDriver(i,seat)?i:-3;
+            }
+            return -4;
+        }
+
         // The ordinary city preview has no scripted garrison. An empty
         // post is correct when the field army is elsewhere.
         internal int VerifyWatchRoll()
@@ -490,7 +528,9 @@ namespace Orbis.Flat
         static bool CartPortrait(LivingCitySurface view,CityStreetWallPlan.Portal gate,CityWatchApproach lane,
             TownCrowdResident driver,bool waiting,float angle,string name)
         {
-            var at=view.FirstMarketCart;
+            int slot=view.FindMarketDriver(gate.Centre,driver,waiting,out var at);
+            Check(slot>=0,"missing cart or driver at the recorded road station "+slot);
+            bool Unmoved()=>view.FindMarketDriver(gate.Centre,driver,waiting,out var current)>=0 && current==at;
             var frame=view.Frame;
             var facing=new Vector3((float)-lane.Out.X,0,(float)-lane.Out.Y);
             var photo=Shot(name,true);
@@ -508,8 +548,7 @@ namespace Orbis.Flat
                 CityWatchPresentation.MarketVisits=visits;
                 view.Tick(nav,demo.CityMaps,site,angle,0,view.Town,0);
             }
-            Check(view.LeadCart(gate.Centre,waiting)==driver && view.FirstMarketCart==at &&
-                view.Opening(gate.Face)==before,"reference draw displaced cart or gate");
+            Check(Unmoved() && view.Opening(gate.Face)==before,"reference draw displaced cart or gate");
             int Ink(float forward,float height,float width,float half)
             {
                 var p=frame.Screen(at+facing*forward+Vector3.up*height);
@@ -534,8 +573,7 @@ namespace Orbis.Flat
             {
                 view.Tick(nav,demo.CityMaps,site,angle,0,view.Town,0);
                 Check(view.Frame.Centre==frame.Centre && view.Frame.Forward==frame.Forward &&
-                    view.Frame.PixelsPerMetre==frame.PixelsPerMetre && view.FirstMarketCart==at &&
-                    view.LeadCart(gate.Centre,waiting)==driver && view.Opening(gate.Face)==before,
+                    view.Frame.PixelsPerMetre==frame.PixelsPerMetre && Unmoved() && view.Opening(gate.Face)==before,
                     "weather redraw moved the camera, gate or trader");
             }
             view.ClearCartWeather(nav.SurfaceMaterial,Redraw,()=>
@@ -717,21 +755,22 @@ namespace Orbis.Flat
                                 await CentreOn(site.Offset(new Vector2(mid.x,mid.z)*
                                     CityViewTerrain.TownMetresPerCityMetre),ppt*34);
                                 Check(Focused(),"market standard lost its town");
-                                var sameDriver=view.LeadCart(gate.Centre,false)==driver;
-                                float shift=Vector3.Distance(parked,view.FirstMarketCart);
-                                Report($"MARKET shift={shift:F4}m carts={view.MarketCartsDrawn} sameDriver={sameDriver} "+
+                                int slot=view.FindMarketDriver(gate.Centre,driver,false,out var tracked);
+                                float shift=Vector3.Distance(parked,tracked);
+                                Report($"MARKET shift={shift:F4}m carts={view.MarketCartsDrawn} sameDriver={slot>=0} slot={slot} "+
                                     $"hour={FortificationGateController.Hour(town.GameDay,site.Location.Longitude):F5} target={until:F5} mast={view.ProbeMast(gate.Centre)}");
-                                Check(view.ProbeMast(gate.Centre)==mast && sameDriver && shift<.01f,
+                                Check(view.ProbeMast(gate.Centre)==mast && slot>=0 && shift<.01f,
                                     "showing the gate standard replaced the cart or moved the roof");
                                 var safe=view.Frame.Viewport;
                                 safe.xMin+=106; safe.yMin+=90; safe.xMax-=106; safe.yMax-=90;
                                 var top=view.Frame.Screen(flag);
-                                var cart=view.Frame.Screen(view.FirstMarketCart);
+                                var cart=view.Frame.Screen(tracked);
                                 Check(safe.Contains(top) && safe.Contains(cart),"clipped cart or standard at "+top+" / "+cart);
                                 CheckFlagPixels(view.ProbeStandard,site.City,"market");
                                 Report($"MARKET colours site={key} gate={gate.Centre} flag={top} cart={cart} rain={view.StreetRainAmount:F3} gear={view.RainGearDrawn}");
                                 WriteEnsign(FlagSource(site.City),prefix+"national-source");
-                                Shot(prefix+"national");
+                                Check(CartPortrait(view,gate,lane,driver,false,angle,prefix+"national"),
+                                    "national standard view obscured the trader, grain or horse");
                             }
                             return lane;
                         }
