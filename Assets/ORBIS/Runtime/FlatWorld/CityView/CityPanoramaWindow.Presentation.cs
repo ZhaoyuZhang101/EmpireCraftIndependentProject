@@ -77,6 +77,11 @@ namespace EmpireCraft.UI
                 themeButtons[i]=chip;bar.Add(chip);
             }
             var spacer=new VisualElement();spacer.style.flexGrow=1;bar.Add(spacer);
+            var smaller=Arc.Chip("缩小",false,()=>ZoomAtCentre(-1.5f));
+            smaller.name="city-zoom-out";smaller.tooltip="以画面中心为准缩小";
+            var closer=Arc.Chip("放大",false,()=>ZoomAtCentre(1.5f));
+            closer.name="city-zoom-in";closer.tooltip="以画面中心为准放大";
+            bar.Add(smaller);bar.Add(closer);
             home=Arc.Chip("全城",false,ResetCity);
             home.name="city-overview";home.tooltip="回到城市中心，重置相机";
             bar.Add(home);
@@ -296,7 +301,11 @@ namespace EmpireCraft.UI
                 return;
             }
             if(steps<0)RevealConnectingStations();
-            plan=Clamped(plan.ZoomAt(anchor.x,anchor.y,Math.Pow(.88,-steps)));
+            // Clamp before anchoring. Clamping only the final viewport
+            // pans the sheet every time the wheel hits a scale limit.
+            double next=LimitScale(plan.Width,plan.Height,plan.Scale*Math.Pow(.88,-steps),out _);
+            if(Math.Abs(next-plan.Scale)<1e-9)return;
+            plan=Clamped(plan.ZoomAt(anchor.x,anchor.y,next/plan.Scale));
             if(presentation==CityPresentation.Auto && steps>0 && plan.Scale>.98)
             {
                 autoPlan=false;

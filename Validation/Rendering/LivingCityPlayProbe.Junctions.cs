@@ -213,6 +213,7 @@ namespace Orbis.Flat
             if(name=="Districts")test=CheckDistricts();
             if(name=="VillageArt")test=CheckVillageArt();
             if(name=="VillageRooms")test=CheckVillageRooms();
+            if(name=="PanoramaWheel")test=CheckPanoramaWheel();
             if(name=="Atlas" || name=="AtlasRail" || name=="AtlasScript" || name=="AtlasRenew")test=CheckPanoramaAtlas();
             if(name=="Junctions")test=CheckStreetJunctions();
             if(name=="Stream")test=CheckStreetStreaming();

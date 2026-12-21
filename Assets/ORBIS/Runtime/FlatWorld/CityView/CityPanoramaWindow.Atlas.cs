@@ -97,17 +97,23 @@ namespace EmpireCraft.UI
             stageHost.Add(layer);
         }
 
-        CityMapViewport Clamped(CityMapViewport proposed)
+        double LimitScale(int width,int height,double scale,out double bound)
         {
-            double bound=site?.HalfExtent??CityViewTerrain.MapHalfExtent;
+            bound=site?.HalfExtent??CityViewTerrain.MapHalfExtent;
             // A pending facility refresh keeps the printed chart in use.
             // A small drag must not snap the camera back to the city while
             // the same timetable and its trains are still interactive.
             if(LiveRail && connectedBound>bound)bound=connectedBound;
-            double min=Math.Max(.035,Math.Max(proposed.Width,proposed.Height)*.45/bound);
+            double min=Math.Max(.035,Math.Max(width,height)*.45/bound);
+            return Math.Clamp(scale,Math.Min(min,9.0),9.0);
+        }
+
+        CityMapViewport Clamped(CityMapViewport proposed)
+        {
+            double scale=LimitScale(proposed.Width,proposed.Height,proposed.Scale,out double bound);
             var c=proposed.Centre;
             return new CityMapViewport(new CityPoint(Math.Clamp(c.X,-bound,bound),Math.Clamp(c.Y,-bound,bound)),
-                proposed.Width,proposed.Height,Math.Clamp(proposed.Scale,min,9.0));
+                proposed.Width,proposed.Height,scale);
         }
 
         // Keep the opening frame on the city. On a deliberate zoom out the

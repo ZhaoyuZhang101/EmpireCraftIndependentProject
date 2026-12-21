@@ -827,7 +827,7 @@ namespace Orbis.Flat
             target = new Vector2(Mathf.Clamp(target.x + move.x, -extent, extent), Mathf.Clamp(target.y + move.z, -extent, extent));
         }
 
-        public void Zoom(float steps) => distance = Mathf.Clamp(distance * Mathf.Pow(.88f, steps), pioneer == null ? 120f : 20f, 14000f);
+        public void Zoom(float steps) => distance = Mathf.Clamp(distance * Mathf.Pow(.88f, steps), pioneer == null ? 46f : 20f, 14000f);
 
         public float Distance => distance;
 

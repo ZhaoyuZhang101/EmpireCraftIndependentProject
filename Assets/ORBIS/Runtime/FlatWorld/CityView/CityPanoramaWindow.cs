@@ -139,7 +139,7 @@ namespace EmpireCraft.UI
             {
                 if (dragButton < 0) return;
                 if(dragButton==0 && PlanVisible && ((Vector2)evt.position-pressedAt).sqrMagnitude<12)
-                    InspectAt(stageHost.WorldToLocal(evt.position));
+                    InspectAt(CanvasPoint(evt.position));
                 dragButton = -1;
                 if (stageHost.HasPointerCapture(evt.pointerId)) stageHost.ReleasePointer(evt.pointerId);
                 evt.StopPropagation();
@@ -147,7 +147,7 @@ namespace EmpireCraft.UI
             stageHost.RegisterCallback<PointerCaptureOutEvent>(_=>dragButton=-1);
             stageHost.RegisterCallback<WheelEvent>(evt =>
             {
-                ZoomCity(-evt.delta.y*.35f,stageHost.WorldToLocal(evt.mousePosition));
+                ScrollCity(evt.delta.y,evt.mousePosition);
                 evt.StopPropagation();
             });
             body.Add(stageHost);
@@ -429,6 +429,9 @@ namespace EmpireCraft.UI
                 else if (!grown.TryGetValue(WantedKey,out var wanted)) StartGrowth();
                 else if (shown!=wanted)Present(wanted);
             }
+#if UNITY_EDITOR
+            SetGameWheel(!IsCollapsed);
+#endif
             if (!IsCollapsed) TickPresentation();
         }
 
@@ -436,6 +439,9 @@ namespace EmpireCraft.UI
         {
             if (disposed) return;
             disposed = true;
+#if UNITY_EDITOR
+            SetGameWheel(false);
+#endif
             ReleaseAtlas();
             stage?.Dispose();
         }

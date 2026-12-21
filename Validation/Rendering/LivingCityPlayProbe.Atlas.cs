@@ -314,6 +314,149 @@ namespace Orbis.Flat
             }
         }
 
+        // Replay the wheel at both input boundaries. Calling ZoomCity
+        // directly misses events consumed by the Editor's Game dock.
+        static async Task CheckPanoramaWheel()
+        {
+            app.SetFieldSaveTestPause(true);
+            var archive=new TownSiteCatalog(demo.Empire);archive.Refresh();
+            site=demo.FindSiteForCity(15);
+            var town=demo.DevelopmentAt(site.Key);
+            var ui=app.GetComponentInChildren<UIDocument>();
+            var panel=ui.panelSettings;
+            var previous=panel.targetTexture;
+            bool clear=panel.clearColor;var colour=panel.colorClearValue;
+            var target=new RenderTexture(Screen.width,Screen.height,24,RenderTextureFormat.ARGB32);
+            try
+            {
+                await CentreOn(site.Location,68);await Frames(24);
+                app.OpenCityPanorama(site,town,archive.Sites);
+                var win=app.CityPanorama;
+                await Wait(()=>win.Showing(0),"tribal city overview",120);
+                var root=win.Root;
+                var handle=root.Q("city-canvas");
+                await Frames(6);
+                Press(root.Q("city-mode-1"));
+                Press(root.Q("city-theme-3"));
+                await Wait(()=>win.MapReady,"land value atlas",90);
+                var game=EditorWindow.GetWindow(typeof(EditorWindow).Assembly.GetType("UnityEditor.GameView"));
+                game.Focus();await Frames(8);
+                var bounds=game.GetType().GetProperty("targetInParent",
+                    System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic);
+                var anchor=handle.contentRect.size*.5f+new Vector2(68,-44);
+                var start=win.WindowView;
+                var picked=start.Ground(anchor.x,anchor.y);
+                var ppt=nav.PixelsPerTile;
+                int dockCount=0,uiCount=0;
+                double drift=0;
+                Report($"WINDOW #{site.Key} {site.Name} {win.Facts} scale={start.Scale:F6} theme={win.Theme} game={bounds?.GetValue(game)}");
+                async Task Save(string name)
+                {
+                    await Wait(()=>!win.PlanVisible || win.MapReady,name,90);
+                    panel.targetTexture=target;panel.clearColor=true;panel.colorClearValue=Color.clear;
+                    await Frames(5);
+                    FlatPlayViewCapture.SavePng(Path.Combine(Folder,name+".png"),cam,target);
+                    panel.targetTexture=previous;panel.clearColor=clear;panel.colorClearValue=colour;
+                    await Frames(4);
+                }
+                void Dock(Vector2 point,float amount)
+                {
+                    var screen=handle.panel.visualTree.worldBound;
+                    var position=Rect.NormalizedToPoint((Rect)bounds.GetValue(game),Rect.PointToNormalized(screen,point));
+                    game.SendEvent(new Event{type=EventType.ScrollWheel,mousePosition=position,delta=new Vector2(0,amount)});
+                }
+                void Wheel(float amount,bool editor=true)
+                {
+                    var point=handle.LocalToWorld(handle.contentRect.min+anchor);
+                    var hit=handle.panel.Pick(point);
+                    Check(hit==handle || hit!=null && handle.Contains(hit),"wheel did not reach city canvas");
+                    if(editor){Dock(point,amount);dockCount++;return;}
+                    using var wheel=WheelEvent.GetPooled(new Event{type=EventType.ScrollWheel,mousePosition=point,delta=new Vector2(0,amount)});
+                    wheel.target=hit;hit.SendEvent(wheel);uiCount++;
+                }
+                void Stable(string where)
+                {
+                    var view=win.WindowView;
+                    double delta=(view.Ground(anchor.x,anchor.y)-picked).Length*view.Scale;
+                    drift=Math.Max(drift,delta);
+                    Check(delta<.08,where+" lost its cursor "+delta);
+                }
+                await Save("wheel-start");
+                foreach(bool editor in new[]{true,false})
+                {
+                    foreach(float d in new[]{-3f,-1f,-.1f,3f,1f,.1f})
+                    {
+                        var scale=win.WindowView.Scale;
+                        Wheel(d,editor);await Frames(3);
+                        double ratio=win.WindowView.Scale/scale;
+                        Check(d<0 ? ratio>1.03 && ratio<1.15 : ratio<.97 && ratio>.86,
+                            $"missing or doubled wheel {editor}/{d}: {ratio:F6}");
+                        Stable("single step");
+                    }
+                    await Wait(()=>win.MapReady,"wheel settled",70);
+                    Check(Math.Abs(win.WindowView.Scale-start.Scale)<1e-6,"wheel round trip changed scale");
+                    Report($"INPUT {(editor?"game dock":"runtime canvas")} in/out 0.1, 1, 3 complete. anchor={drift:F6}px");
+                }
+                for(int i=0;i<8;i++){Wheel(-3);Stable("zoom in");await Frames(1);}
+                await Save("wheel-near");
+                double near=win.WindowView.Scale;
+                for(int i=0;i<8;i++){Wheel(3);Stable("zoom out");await Frames(1);}
+                await Save("wheel-return");
+                for(int i=0;i<20;i++)Wheel(-3);
+                var limit=win.WindowView;
+                Wheel(-3);Wheel(-3);
+                Check(Math.Abs(limit.Scale-9)<1e-6 && (limit.Centre-win.WindowView.Centre).Length<1e-6,
+                    "upper zoom limit panned the map");
+                Stable("at maximum");
+                for(int i=0;i<95;i++)Wheel(3);
+                var far=win.WindowView;
+                Wheel(3);Wheel(3);
+                Check(far.Scale<start.Scale && (far.Centre-win.WindowView.Centre).Length<1e-6,
+                    "lower zoom limit panned the map");
+                Press(root.Q("city-overview"));
+                await Wait(()=>win.MapReady,"whole city",75);
+                Press(root.Q("city-zoom-in"));await Frames(2);
+                Check(win.WindowView.Scale>start.Scale,"zoom in button");
+                Press(root.Q("city-zoom-out"));await Frames(2);
+                Check(Math.Abs(win.WindowView.Scale-start.Scale)<.00001,"zoom out button");
+                var before=win.WindowView;
+                Dock(root.Q("city-mode-1").worldBound.center,-3);await Frames(2);
+                Check(win.WindowView.Scale==before.Scale,"toolbar zoomed the city");
+                var parcel=root.Q("city-parcel");
+                foreach(var lot in win.Shown.Assessment.Parcels)
+                {
+                    var uv=win.WindowView.Pixel(lot.Centre);
+                    win.InspectAt(new Vector2((float)uv.X,(float)uv.Y));
+                    if(parcel.style.display.value==DisplayStyle.Flex)break;
+                }
+                await Frames(4);
+                Check(parcel.resolvedStyle.display==DisplayStyle.Flex,"missing parcel card");
+                Dock(parcel.worldBound.center,-3);await Frames(3);
+                Check(win.WindowView.Scale==before.Scale,"zoomed behind the inspector");
+                win.CloseInspector();
+                Press(root.Q("city-mode-2"));await Frames(9);
+                float stage=win.Stage.Distance;
+                Wheel(-3);await Frames(3);
+                Check(win.Stage.Distance<stage,"3D wheel did not move");
+                Wheel(3);await Frames(4);
+                Check(Math.Abs(win.Stage.Distance-stage)<.001,"3D wheel drift");
+                Press(root.Q("city-mode-0"));
+                for(int i=0;i<15;i++)Wheel(3);
+                await Wait(()=>win.PlanVisible && win.MapReady,"automatic overhead plan",60);
+                for(int i=0;i<35;i++)Wheel(-3);
+                await Frames(6);
+                Check(!win.PlanVisible && win.Stage.Distance<stage,"automatic street zoom blocked");
+                Check(Math.Abs(nav.PixelsPerTile-ppt)<.01,"wheel also zoomed the planet");
+                Report($"WHEEL game={dockCount} runtime={uiCount} scale={start.Scale:F6}->{near:F6}->{before.Scale:F6} " +
+                    $"maxDrift={drift:F6}px limits={far.Scale:F6}..{limit.Scale:F2} underlying={ppt:F4}->{nav.PixelsPerTile:F4} 3D={stage:F2} auto=both");
+            }
+            finally
+            {
+                panel.targetTexture=previous;panel.clearColor=clear;panel.colorClearValue=colour;
+                target.Release();UnityEngine.Object.Destroy(target);
+            }
+        }
+
         static async Task CheckPanoramaAtlas()
         {
             bool island=Mode=="AtlasRail",film=Mode=="AtlasScript",renew=Mode=="AtlasRenew";
