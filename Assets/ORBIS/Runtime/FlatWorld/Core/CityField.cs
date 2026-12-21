@@ -39,8 +39,10 @@ namespace Orbis.Flat
 
         public int Index(CityPoint p)
         {
-            int i = (int)Math.Floor((p.X - MinX) / Cell), j = (int)Math.Floor((p.Y - MinY) / Cell);
-            return i < 0 || j < 0 || i >= W || j >= H ? -1 : j * W + i;
+            // Test the half-open bounds before truncating. Coordinates in
+            // the field are nonnegative, so truncation equals floor.
+            double x = (p.X - MinX) / Cell, y = (p.Y - MinY) / Cell;
+            return x >= 0 && y >= 0 && x < W && y < H ? (int)y * W + (int)x : -1;
         }
         public CityPoint CentreOf(int k) => new CityPoint(MinX + (k % W + .5) * Cell, MinY + (k / W + .5) * Cell);
         public bool Inside(CityPoint p) => Index(p) >= 0;
@@ -55,7 +57,11 @@ namespace Orbis.Flat
         public double Area(byte flag) => Count(flag) * Cell * Cell;
 
         public void StampSegment(byte flag, CityPoint a, CityPoint b, double radius, bool onLand = true)
+            => StampAndCount(flag, a, b, radius, onLand);
+
+        internal int StampAndCount(byte flag, CityPoint a, CityPoint b, double radius, bool onLand = true)
         {
+            int added = 0;
             int i0 = Math.Max(0, (int)((Math.Min(a.X, b.X) - radius - MinX) / Cell)), i1 = Math.Min(W - 1, (int)((Math.Max(a.X, b.X) + radius - MinX) / Cell));
             int j0 = Math.Max(0, (int)((Math.Min(a.Y, b.Y) - radius - MinY) / Cell)), j1 = Math.Min(H - 1, (int)((Math.Max(a.Y, b.Y) + radius - MinY) / Cell));
             for (int j = j0; j <= j1; j++)
@@ -65,8 +71,13 @@ namespace Orbis.Flat
                     // A later census stamps every standing street again. A
                     // cell carrying all requested bits cannot change here.
                     if ((Flags[k] & flag) == flag || onLand && (Water[k] || Steep[k])) continue;
-                    if (CityGeometry.SegmentDistance(CentreOf(k), a, b, out _) <= radius) Flags[k] |= flag;
+                    if (CityGeometry.SegmentDistance(CentreOf(k), a, b, out _) <= radius)
+                    {
+                        Flags[k] |= flag;
+                        added++;
+                    }
                 }
+            return added;
         }
 
         public void FillPolygon(byte flag, IReadOnlyList<CityPoint> poly, bool onLand = true)
