@@ -114,13 +114,19 @@ namespace Orbis.Flat
                 // Locate both physical banks to centimetres. Centre-line
                 // spacing includes the two quays, which may be asymmetric.
                 int n=(int)Math.Ceiling(distance/2);
+                // A valid channel has one wet interval flanked by at most
+                // 43 m of dry quay on either side. On a long section the
+                // existing middle sample must be inside that interval.
+                int middle=distance>=90 ? n/2 : -1;
+                if(middle>=0 && !Wet(CityPoint.Lerp(a,b,(double)middle/n)))return false;
+                int bankLimit=(int)Math.Ceiling(44*n/distance);
                 var last=a;
                 bool wet=false;
                 double start=-1;
                 for(int i=1;i<=n;i++)
                 {
                     var p=CityPoint.Lerp(a,b,(double)i/n);
-                    if(Wet(p)!=wet)
+                    if((i==middle || Wet(p))!=wet)
                     {
                         var lo=last;var hi=p;
                         for(int j=0;j<10;j++)
@@ -141,6 +147,7 @@ namespace Orbis.Flat
                         }
                         wet=!wet;
                     }
+                    if(i>=bankLimit && start<0)return false;
                     last=p;
                 }
                 return width>=3 && width<=65.002;

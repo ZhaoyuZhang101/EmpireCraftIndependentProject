@@ -430,8 +430,7 @@ namespace Orbis.Flat
             // pull back from water / steep ground
             for (double s = 4; s <= length; s += 4)
             {
-                var q = a + forward * s;
-                if (Blocked(q.X, q.Y)) { b = a + forward * Math.Max(0, s - 8); break; }
+                if (Blocked(a.X+forward.X*s,a.Y+forward.Y*s)) { b = a + forward * Math.Max(0, s - 8); break; }
             }
             if (CityPoint.Distance(a, b) < 16) return -1;
             CityPoint probe = CityPoint.Lerp(a, b, 1.35);

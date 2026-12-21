@@ -898,7 +898,10 @@ namespace Orbis.Flat
             {
                 Graph.Survey=source.StreetGround;
                 Graph.Water=Graph.Survey.IsWater;
-                Graph.Blocked=(x,y)=>!Field.Inside(new CityPoint(x,y)) || Graph.Survey.StopRoad(x,y) || Graph.Water(x,y);
+                if(Graph.Survey is ICityStreetGround surface)
+                    Graph.Blocked=(x,y)=>!Field.Inside(new CityPoint(x,y)) || surface.BlocksStreet(x,y);
+                else
+                    Graph.Blocked=(x,y)=>!Field.Inside(new CityPoint(x,y)) || Graph.Survey.StopRoad(x,y) || Graph.Water(x,y);
             }
             var shortcuts=SurveyShortcuts();
             foreach (var wall in Walls)

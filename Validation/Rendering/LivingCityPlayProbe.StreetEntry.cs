@@ -81,6 +81,47 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // Compare the direct-jump survey to the uncombined water and terrain
+        // rules after the shot. This never runs inside timed entry frames.
+        static void CheckStreetGround(CityGrowth city,int key)
+        {
+            if(city.Era<4)return;
+            Check((city.Site.Terrain as ICityRoadSurvey)?.StreetGround is ICityStreetGround,
+                "modern road survey missing for "+key);
+            var ground=(ICityStreetGround)((ICityRoadSurvey)city.Site.Terrain).StreetGround;
+            int samples=0,open=0,water=0,blocked=0;
+            void Sample(double x,double y)
+            {
+                var p=new CityPoint(x,y);
+                bool wet=ground.IsWater(x,y);
+                bool stop=ground.StopRoad(x,y);
+                Check(ground.BlocksStreet(x,y)==(wet || stop) &&
+                    city.Graph.Blocked(x,y)==(!city.Field.Inside(p) || wet || stop),
+                    "combined street ground disagreed with the full survey");
+                samples++;
+                if(wet)water++;
+                else if(stop)blocked++;
+                else open++;
+            }
+            // Include the three panel scales and both sides of a grid seam.
+            foreach(double x in new[]{-8192d,-2048,-512,-8,0,8,512,2048,8192})
+            foreach(double e in new[]{-1e-8,0,1e-8})
+            {
+                Sample(x+e,-32);
+                Sample(32,x+e);
+            }
+            for(int i=-28;i<=28;i++)
+            for(int j=-28;j<=28;j++)Sample(i*57.3,j*45.1);
+            foreach(var edge in city.Graph.Edges)
+            {
+                if(!edge.Alive || !edge.Bridge)continue;
+                var p=CityPoint.Lerp(city.Graph.PA(edge),city.Graph.PB(edge),.5);
+                Sample(p.X,p.Y);
+            }
+            Check(open>0 && water+blocked>0,"missing boundary samples");
+            Report($"ENTRY GROUND #{key} samples={samples} clear={open} water={water} other={blocked}");
+        }
+
         static async Task CheckStreetEntry()
         {
             int sync=QualitySettings.vSyncCount,cap=Application.targetFrameRate;
@@ -199,6 +240,7 @@ namespace Orbis.Flat
                     Report(demo.Streets.CheckEntranceArt(key,large && i==0));
                     Report(demo.Streets.CheckLotArrival());
                     Shot("entry-"+key);
+                    if(Mode=="Amenities")CheckStreetGround(demo.Streets.Plan.City,key);
                     if(Mode=="Amenities" && local)await InspectNeighbourhood(unit,angle,i==3);
                     await CentreOn(site.Location,unit*.68f);
                     await Wait(()=>!demo.InStreets && demo.Streets.Plan==null,"release after entry "+key,10);

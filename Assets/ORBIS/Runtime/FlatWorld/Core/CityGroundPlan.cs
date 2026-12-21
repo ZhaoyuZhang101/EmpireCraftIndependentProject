@@ -10,6 +10,13 @@ namespace Orbis.Flat
         bool StopRoad(double x, double y);
     }
 
+    // Optional combined test for an ordinary street with no bridge budget.
+    // It must include the surveyed boundary as well as open water.
+    public interface ICityStreetGround : ICityGroundLimits
+    {
+        bool BlocksStreet(double x,double y);
+    }
+
     // Terrain that can classify a point once for the combined water and
     // slope test. Other surveys retain their separate checks.
     public interface ICityDryGround : ICityTerrain

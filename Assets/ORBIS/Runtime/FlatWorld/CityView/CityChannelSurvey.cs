@@ -19,7 +19,7 @@ namespace Orbis.Flat
             streetGround=new ChannelSurvey(this,town.Site,curves,world.GeographicSurface==null ? world.Facts.ShoreDistance : null);
         }
 
-        sealed partial class ChannelSurvey : ICityCoastalGround
+        sealed partial class ChannelSurvey : ICityCoastalGround, ICityStreetGround
         {
             readonly CityViewTerrain terrain;
             readonly TownSite site;
@@ -130,6 +130,9 @@ namespace Orbis.Flat
                 Project(x,y,out float sx,out float sy);
                 return Tidal(x,y,sx,sy);
             }
+            // IsWater already tests the tidal margin. Avoid projecting the
+            // same shore point twice when a side street cannot ford a river.
+            public bool BlocksStreet(double x,double y)=>terrain.IsSteep(x,y) || IsWater(x,y);
             public bool IsSteep(double x,double y)=>terrain.IsSteep(x,y);
             public bool StopRoad(double x,double y)=>terrain.IsSteep(x,y) || IsSea(x,y);
         }
