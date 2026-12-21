@@ -21,7 +21,10 @@ public static class PolityFlags
         public byte[] Rgba;    // 自上而下，已裁掉画布的透明留白
     }
 
-    private static readonly Dictionary<string, Picture> Cache = new Dictionary<string, Picture>();
+    // The historical text key allows '|' in a name. Retain both name
+    // boundaries in memory so an old archive lookup cannot collide with
+    // a living nation's design. This does not change saved chronicle keys.
+    private static readonly Dictionary<(string key, int name, int cantonName, bool badge), Picture> Cache = new();
 
     // 由界面层填 FlagKit.bin 的路径(Core 不引用引擎，取不到 Application.streamingAssetsPath)
     public static string KitPath
@@ -31,6 +34,7 @@ public static class PolityFlags
     }
 
     public static Picture FlagOf(EmpireWorld w, int polityId) => Draw(SpecOf(w, polityId), false);
+    public static Picture FlagOf(FlagSpec snapshot) => Draw(snapshot, false);
     public static Picture BadgeOf(EmpireWorld w, int polityId) => Draw(SpecOf(w, polityId), true);
 
     // 旗帜沿革：每条记下当时那面旗的参数(FlagSpec.Key)，界面照它重画
@@ -167,6 +171,12 @@ public static class PolityFlags
 
     public static FlagSpec SpecOf(EmpireWorld w, int polityId) =>
         Describe(w, w?.Chronicle?.Get(polityId), true);
+
+    // Take a detached design on the world thread. A wall belongs to the
+    // live ruler, never the historical fallback or another realm in the index.
+    public static FlagSpec LiveSpecOf(EmpireWorld w, Realm realm) =>
+        w?.Chronicle == null || realm == null || !ReferenceEquals(w.RealmByKey(realm.Id), realm)
+            ? null : Describe(w, Current(w, realm), true);
 
     private static FlagSpec Describe(EmpireWorld w, PolityRecord p, bool withCanton)
     {
@@ -403,7 +413,7 @@ public static class PolityFlags
     private static Picture Draw(FlagSpec spec, bool badge)
     {
         if (spec == null || !FlagKit.Ready) return null;
-        string key = (badge ? "b|" : "f|") + spec.Key;
+        var key = (spec.Key, spec.Name?.Length ?? 0, spec.Canton?.Name?.Length ?? -1, badge);
         lock (Cache)
         {
             if (Cache.TryGetValue(key, out Picture hit)) return hit;

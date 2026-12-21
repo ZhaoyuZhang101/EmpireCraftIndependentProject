@@ -145,8 +145,38 @@ namespace Orbis.Flat
                 var first=flag.Cloth.vertices;
                 flag.Fly(test,.6f,.12f,Vector3.right,0);
                 Check(!flag.Cloth.vertices.SequenceEqual(first),"flag did not ripple");
+                // A loading realm can temporarily have no valid current
+                // entry. Check both the map worker and the two live meshes.
+                var index=world.Chronicle.ActivePolityByRealmId;
+                int who=test.Realm.Id,ended=record.EndedMonth;
+                bool indexed=index.TryGetValue(who,out int active);
+                void Missing(float at)
+                {
+                    Check(CityGateStandard.Survey(test)==null && flag.Fly(test,at,.12f,Vector3.right,0) &&
+                        flag.Pattern.Source==null &&
+                        flag.Pattern.Patches.All(p=>p.Rgb==(int)(test.Realm.Color&0xffffff)) &&
+                        flag.Cloth.colors32.Distinct().Count()==1 && flag.Overview.colors32.Distinct().Count()==1,
+                        "a ghost or unrelated crown supplied the town's banner");
+                }
+                try
+                {
+                    index[who]=world.Chronicle.ActiveForRealm(city.Realm.Id).PolityId;
+                    Missing(1);
+                    index.Remove(who);
+                    record.EndedMonth=1;
+                    Missing(1.5f);
+                }
+                finally
+                {
+                    record.EndedMonth=ended;
+                    if(indexed)index[who]=active;
+                    else index.Remove(who);
+                }
+                flag.Fly(test,2,.12f,Vector3.right,0);
+                CheckFlagPixels(flag,test,"restored-chronicle");
+                Check(low==flag.Overview && low.colors32.Distinct().Count()>1,"recovered banner missing from distant gate");
                 test.Realm=null;
-                Check(!flag.Fly(test,.7f,.12f,Vector3.right,0) && flag.Cloth.vertexCount==0 &&
+                Check(!flag.Fly(test,2.1f,.12f,Vector3.right,0) && flag.Cloth.vertexCount==0 &&
                     low.vertexCount==0,
                     "unowned city retained a flag");
             }

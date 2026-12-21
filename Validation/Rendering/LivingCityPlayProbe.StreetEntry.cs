@@ -25,8 +25,10 @@ namespace Orbis.Flat
                 throw new InvalidOperationException("A single model survey blocked publication "+label);
             if(p?.Flag!=null)
             {
-                var keyAtDraw=CityGateStandard.Survey(entry.Site.City);
-                if(!ReferenceEquals(p.Flag,EmpireCraft.Core.PolityFlags.FlagOfKey(keyAtDraw)))
+                var city=entry.Site.City;
+                var owner=city.World.Chronicle.ActiveForRealm(city.Realm.Id);
+                if(owner?.Alive!=true || owner.RealmId!=city.Realm.Id ||
+                    !ReferenceEquals(p.Flag,EmpireCraft.Core.PolityFlags.FlagOf(city.World,owner.PolityId)))
                     throw new InvalidOperationException("The map prepared a different standard for "+key);
                 label+=$" flagWorker={p.FlagMs:F3}ms";
             }

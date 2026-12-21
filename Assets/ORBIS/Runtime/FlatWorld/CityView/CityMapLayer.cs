@@ -742,7 +742,7 @@ namespace Orbis.Flat
             bool retain=town.Cropland?.Plots.Count>0;
             var pixels = buffers;
             var initial = e.Initial = !e.Far && wantNear && CityMapTextureUpload.Supported ? new FirstSheet() : null;
-            var standardKey=wantNear && !e.Near ? CityGateStandard.Survey(site.City) : null;
+            var standard=wantNear && !e.Near ? CityGateStandard.Survey(site.City) : null;
 #if UNITY_EDITOR
             var timing=e.Pending;
             if(timing!=null)timing.Launch=timing.Age;
@@ -755,11 +755,11 @@ namespace Orbis.Flat
                 var painted = new Painted { NearOnly = nearOnly, Era = era, Step = step, NearSize = nearSize, Siege = signature, Works = works };
                 try
                 {
-                    if(standardKey!=null)
+                    if(standard!=null)
                     {
                         // Index the kit and rasterize once, before the first
                         // street sheet can expose a gate or a country post.
-                        var flag=EmpireCraft.Core.PolityFlags.FlagOfKey(standardKey);
+                        var flag=EmpireCraft.Core.PolityFlags.FlagOf(standard);
 #if UNITY_EDITOR
                         if(timing!=null)
                         {

@@ -95,13 +95,14 @@ public static partial class RulesChecks
         // national panel asks for the same artwork. Share one published
         // instance so the fluttering mesh isn't rebuilt a second time.
         string firstKey=PolityFlags.KeyOf(world,ruler.PolityId);
+        var station=PolityFlags.LiveSpecOf(world,central);
         var prepared=new PolityFlags.Picture[3];
         using(var ready=new System.Threading.Barrier(prepared.Length))
         {
             var readers=Enumerable.Range(0,prepared.Length).Select(i=>new System.Threading.Thread(()=>
             {
                 ready.SignalAndWait();
-                prepared[i]=PolityFlags.FlagOfKey(firstKey);
+                prepared[i]=i==0 ? PolityFlags.FlagOfKey(firstKey) : PolityFlags.FlagOf(station);
             })).ToArray();
             foreach(var thread in readers)thread.Start();
             foreach(var thread in readers)thread.Join();
@@ -189,11 +190,35 @@ public static partial class RulesChecks
         book.ActivePolityByRealmId[master.Id]=province.PolityId;
         Expect(Spec(local)?.Canton==null,"an unrelated live archive cannot supply a canton");
         book.ActivePolityByRealmId[master.Id]=lord.PolityId;
+        book.ActivePolityByRealmId[subject.Id]=senior.PolityId;
+        Expect(PolityFlags.LiveSpecOf(world,subject)==null,"a gate did not reject a foreign chronicle entry");
+        book.ActivePolityByRealmId.Remove(subject.Id);
         local.EndedMonth=3;
+        Expect(PolityFlags.LiveSpecOf(world,subject)==null && Face(local)!=null,
+            "a fallen dynasty must be visible only in the archive");
+        book.ActivePolityByRealmId[subject.Id]=local.PolityId;
         Expect(Spec(local)?.Canton==null,"an archived polity must not inherit today's master");
         local.EndedMonth=-1;
         Expect(PolityFlags.SpecOf(world,9999)==null && PolityFlags.SpecFromKey("bad|key")==null,
             "a missing archive should not fabricate a state flag");
+        // In older archives a complete canton delimiter can also be part
+        // of a player-chosen name. A worker cannot reinterpret that name or
+        // reuse the wrong pixels after someone looked at an archived flag.
+        var originalName=local.Name;
+        localData.colony.metropole_id=-1;
+        local.Name="梁|中间派|1|0|c:埃及|Ancient|7|14|海";
+        var live=PolityFlags.LiveSpecOf(world,subject);
+        var oldKey="华夏|Ancient|"+live.Realm+"|"+live.Dynasty+
+            "|梁|中间派|1|0|c:埃及|Ancient|7|14|海|中间派|"+live.Virtue+"|"+live.Shift;
+        var historical=PolityFlags.FlagOfKey(oldKey);
+        var literal=Face(local);
+        local.Name=originalName;
+        localData.colony.metropole_id=master.Key;
+        Expect(live.Name!=local.Name && live.Canton==null && literal!=null && historical!=null &&
+            !literal.Rgba.SequenceEqual(historical.Rgba) && ReferenceEquals(literal,PolityFlags.FlagOf(live)),
+            "an archive key collision replaced a detached live flag");
+        Expect(PolityFlags.LiveSpecOf(world,subject)?.Canton?.Realm==master.Key,
+            "a detached design leaked into the next live survey");
         // Prime first-save migrations, then prove the baseline is stable.
         EmpireSave.Encode(world);
         var control=EmpireSave.Encode(world);
