@@ -256,7 +256,7 @@ namespace Orbis.Flat
                 };
                 Directory.CreateDirectory(Folder);
                 File.WriteAllText(Path.Combine(Folder,"report.txt"),$"Player {Mode} Unity {Application.unityVersion} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName} quality={QualitySettings.names[QualitySettings.GetQualityLevel()]}\n");
-                Check(Mode is "Drive" or "Bench" or "DayBench" or "TraceDrive" or "LayerCost" or "Coverage" or "CoverageNight","unknown benchmark");
+                Check(Mode is "Drive" or "Bench" or "DayBench" or "TraceDrive" or "LayerCost" or "Coverage" or "CoverageNight" or "GateFlags","unknown benchmark");
                 CheckStreetInstances();
                 await Wait(()=>(app=UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()) && app.World!=null && !app.Busy &&
                     (demo=UnityEngine.Object.FindFirstObjectByType<TownCivilizationDemo>()) && demo.DemonstrationSite!=null,"world",420);
@@ -293,7 +293,8 @@ namespace Orbis.Flat
                         Report($"CAMERA manual={rendered} stage=PostLateUpdate frames-in-flight=1");
                     }
                     Check(rendered>=6 && cam.cameraType==CameraType.Game,"Game camera was skipped");
-                    await Measure();
+                    if(Mode=="GateFlags")await CheckPlayerGate();
+                    else await Measure();
                     await Frames(8);
                     Check(cam.pixelWidth==width && cam.pixelHeight==height,"benchmark frame size changed");
                 }

@@ -1,5 +1,5 @@
 // -cityMode GateFlags, GateAnnex or GateFilm in a disposable, paused play session.
-#if UNITY_EDITOR
+#if UNITY_EDITOR || ORBIS_CITY_PLAYER_TEST
 using System;
 using System.IO;
 using System.Linq;
@@ -43,6 +43,7 @@ namespace Orbis.Flat
         }
     }
 
+#if UNITY_EDITOR
     public sealed partial class CityViewStage
     {
         internal CityGateStandard ProbeStandard => gateStandard;
@@ -67,6 +68,8 @@ namespace Orbis.Flat
             return mast && cloth && gateStandard.OverviewMesh && gateStandard.OverviewMesh.vertexCount is >0 and <=768;
         }
     }
+
+#endif
 
     public static partial class LivingCityPlayProbe
     {
@@ -109,6 +112,7 @@ namespace Orbis.Flat
             Report($"FLAG {label} realm={city.Realm.Id} pixels={pixels.Length} patches={pattern.Patches.Count} colours={pixels.Distinct().Count()}");
         }
 
+#if UNITY_EDITOR
         static void CheckFlagSuccession(City city)
         {
             var world=city.World;
@@ -306,6 +310,7 @@ namespace Orbis.Flat
             Report($"ANNEX retained realm={city.Realm.Id} vertices={vertices} mast={mast}");
         }
 
+#endif
         static void WriteEnsign(PolityFlags.Picture face,string name)
         {
             var texture=new Texture2D(face.Width,face.Height,TextureFormat.RGBA32,false,false);
@@ -321,6 +326,7 @@ namespace Orbis.Flat
             finally { UnityEngine.Object.Destroy(texture); }
         }
 
+#if UNITY_EDITOR
         // The regional chart and the gate use the same river. Exercise the
         // published GPU field *before* waiting for optional background detail.
         // Raw signed distances isolate shoreline drift from waves and lighting.
@@ -612,6 +618,73 @@ namespace Orbis.Flat
                 }
             }
         }
+#else
+        // Exercise the actual Windows player. The benchmark does not supply a
+        // flag path, substitute wind or call the standard renderer manually.
+        static async Task CheckPlayerGate()
+        {
+            app.SetFieldSaveTestPause(true);
+            CityMapLayer.PreviewEra=2;
+            double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+            app.World.Day+=noon-Math.Floor(noon);
+            var home=site.City;
+            var world=home.World;
+            float ppt=2*Mathf.PI/app.World.Width/(site.Scale*CityViewTerrain.TownMetresPerCityMetre);
+            async Task Centre(Vector2 offset,float scale)
+            {
+                var where=site.Offset(offset*CityViewTerrain.TownMetresPerCityMetre);
+                for(int i=0;i<8;i++)
+                {
+                    nav.BeginTownView(where,ppt*scale,app.CalendarDay);
+                    await Frames(12);
+                    if(Mathf.Abs(nav.PixelsPerTile-ppt*scale)<.25f)return;
+                }
+                throw new InvalidOperationException("gate camera did not settle");
+            }
+            Report($"FLAG startup path={PolityFlags.KitPath} realm={home.Realm?.Id}");
+            await Centre(Vector2.zero,4.5f);
+            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key &&
+                demo.Streets.Rings?.Count>0 && demo.Streets.StreetOpacity>=.999f,"city gates",90);
+            var street=demo.Streets;
+            var forward=street.Frame.Forward;
+            var gate=street.Rings.Where(r=>!r.Timber).SelectMany(r=>r.Portals.Where(g=>street.StandardGate(r,g)))
+                .OrderBy(g=>forward.x*g.Outside.X+forward.z*g.Outside.Y).First().Centre;
+            var centre=new Vector2((float)gate.X,(float)gate.Y);
+            await Centre(centre,2.18f);
+            int far=street.ProbeDistantGate(gate);
+            Report($"FLAG player distant vertices={far} at={gate}");
+            Check(far is >0 and <=768,"missing player overview flag");
+            await Centre(centre,24);
+            var mast=street.ProbeMast(gate);
+            var foot=street.Frame.Ground(street.Frame.Screen(mast+Vector3.up*2.35f));
+            await Centre(new Vector2(foot.x,foot.z),64);
+            await Frames(24);
+            var kit=Path.Combine(Application.streamingAssetsPath,"flagkit","FlagKit.bin");
+            Report($"FLAG player bound path={PolityFlags.KitPath} wind={street.StandardWind} rain={street.StreetRainAmount:F2}");
+            Check(File.Exists(kit) && !string.IsNullOrEmpty(PolityFlags.KitPath) &&
+                string.Equals(Path.GetFullPath(kit),Path.GetFullPath(PolityFlags.KitPath),StringComparison.OrdinalIgnoreCase),
+                "player did not use its packaged flag kit");
+            Check(street.ProbeMast(gate)==mast,"street zoom moved the gate standard");
+            CheckFlagPixels(street.ProbeStandard,home,"player");
+            Shot("gate-owner");
+            var owner=home.Realm;
+            var old=FlagSource(home);
+            WriteEnsign(old,"gate-owner-source");
+            var other=world.Cities.First(c=>c.Alive && c.Realm?.Alive==true && c.Realm!=owner &&
+                world.Chronicle.ActiveForRealm(c.Realm.Id) is { } p &&
+                PolityFlags.SpecOf(world,p.PolityId)?.Realm==c.Realm.Id && FlagSource(c) is { } flag && flag!=old);
+            WorldOps.TransferCity(world,home,other.Realm);
+            await Frames(1);
+            Check(home.Realm==other.Realm && !owner.Cities.Contains(home) && home.Realm.Cities.Contains(home) &&
+                demo.InStreets && street.ProbeMast(gate)==mast && FlagSource(home)!=old,
+                "the player's owner change did not keep the same city gate");
+            CheckFlagPixels(street.ProbeStandard,home,"player-new-owner");
+            await Frames(3);
+            Shot("gate-transferred");
+            WriteEnsign(FlagSource(home),"gate-transferred-source");
+            Report($"FLAG player gate {owner.Id} -> {home.Realm.Id} mast={mast} age=1 tick");
+        }
+#endif
     }
 }
 #endif
