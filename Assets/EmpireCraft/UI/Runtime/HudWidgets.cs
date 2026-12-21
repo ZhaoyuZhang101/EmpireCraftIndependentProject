@@ -321,7 +321,8 @@ namespace EmpireCraft.UI
             ShellSkin.Frame(Pill, ShellStyle.Window);
             ShellFont.Apply(Pill);
             Pill.AddToClassList("ec-hidden");
-            pillIconEl = Hud.Icon(pillIcon, "ec-sm");
+            // ShellArt resolves shell-only icons first and already falls back to Hud.
+            pillIconEl = Hud.Icon(null, "ec-sm");
             pillIconEl.style.backgroundImage = new StyleBackground(ShellArt.Icon(pillIcon));
             pillIconEl.EnableInClassList("ec-hidden", string.IsNullOrEmpty(pillIcon));
             pillLabelEl = Hud.Text(pillText, "ec-pill-label");
