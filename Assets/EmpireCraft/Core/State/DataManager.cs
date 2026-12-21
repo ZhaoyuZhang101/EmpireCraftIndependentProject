@@ -144,7 +144,14 @@ public static class DataManager
         // 人物扩展数据按人物编号放(见 PersonExtras)：地图上的人、族谱里的虚拟族人都接回来
         foreach (var entry in saveData.actorsExtraData)
         {
-            if (entry == null || entry.id <= 0) continue;
+            if (entry == null || entry.id < 0) continue;
+            // The host starts at zero. ActorExtension uses the object table
+            // for that person, while PersonExtras only accepts positive ids.
+            if (entry.id == 0)
+            {
+                if (unitById.TryGetValue(0, out Person first)) first.SyncData(entry);
+                continue;
+            }
             PersonExtras.Set(entry.id, entry);
         }
         LogService.LogInfo("Sync Person Data");
@@ -566,6 +573,14 @@ public static class DataManager
         SaveData saveData = new SaveData();
         // 地图上在世的人 + 族谱里在世的虚拟族人(官身跟人走，见 PersonExtras)
         saveData.actorsExtraData = PersonExtras.ForSave();
+        // Capture the live first person's existing record without creating one.
+        Person firstPerson = EmpireWorld.Current.PersonByKey(0);
+        ActorExtraData firstExtra = firstPerson?.GetExtraData<Person, ActorExtraData>(true);
+        if (firstExtra != null)
+        {
+            saveData.actorsExtraData.RemoveAll(entry => entry.id == 0);
+            saveData.actorsExtraData.Add(firstExtra);
+        }
         saveData.cityExtraData = EmpireWorld.Current.Cities.Select(a => a.GetExtraData<City, CityExtraData>(true)).Where(ed => ed != null).ToList();
         saveData.religionExtraData = EmpireWorld.Current.Religions.Select(a => a.GetExtraData<Religion, ReligionExtension.ReligionExtraData>(true)).Where(ed => ed != null).ToList();
         // 派系与政党随王国一起存(政体对象本身不存，见 KingdomExtraData.saved_factions)；

@@ -1,0 +1,26 @@
+diff --git a/Scripts/Data/DataManager.cs b/Scripts/Data/DataManager.cs
+--- a/Scripts/Data/DataManager.cs
++++ b/Scripts/Data/DataManager.cs
+@@ -146,3 +146,10 @@
+         {
+-            if (entry == null || entry.id <= 0) continue;
++            if (entry == null || entry.id < 0) continue;
++            // The host starts at zero. ActorExtension uses the object table
++            // for that person, while PersonExtras only accepts positive ids.
++            if (entry.id == 0)
++            {
++                if (unitById.TryGetValue(0, out Person first)) first.SyncData(entry);
++                continue;
++            }
+             PersonExtras.Set(entry.id, entry);
+@@ -568,2 +575,10 @@
+         saveData.actorsExtraData = PersonExtras.ForSave();
++        // Capture the live first person's existing record without creating one.
++        Person firstPerson = EmpireWorld.Current.PersonByKey(0);
++        ActorExtraData firstExtra = firstPerson?.GetExtraData<Person, ActorExtraData>(true);
++        if (firstExtra != null)
++        {
++            saveData.actorsExtraData.RemoveAll(entry => entry.id == 0);
++            saveData.actorsExtraData.Add(firstExtra);
++        }
+         saveData.cityExtraData = EmpireWorld.Current.Cities.Select(a => a.GetExtraData<City, CityExtraData>(true)).Where(ed => ed != null).ToList();
