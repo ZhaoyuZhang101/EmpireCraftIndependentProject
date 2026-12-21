@@ -38,14 +38,18 @@ namespace Orbis.Flat
                 {
                     var a=q[edge];var b=q[(edge+1)%4];
                     if(!developed || edge==0)Part(FieldPiece.Stake,a,.048f,orient);
-                    if(developed || frame.PixelsPerMetre<4)continue;
+                    // The corners identify a reserved field even at district scale.
+                    // A subpixel run of stakes or 3 cm cord otherwise becomes
+                    // a dashed line which crawls through the field as we zoom.
+                    if(developed || frame.PixelsPerMetre*.095f<1f)continue;
                     var dir=b-a;
                     var rotation=Quaternion.Euler(0,-(float)dir.Angle*Mathf.Rad2Deg,0);
                     int spans=Mathf.Max(1,Mathf.CeilToInt((float)dir.Length/12));
                     for(int i=0;i<spans;i++)
                     {
                         if(i>0)Part(FieldPiece.Stake,a+dir*((double)i/spans),.048f,rotation);
-                        Part(FieldPiece.Line,a+dir*((i+.5)/spans),.048f,rotation,(float)dir.Length/spans);
+                        if(frame.PixelsPerMetre*.03f>=.9f)
+                            Part(FieldPiece.Line,a+dir*((i+.5)/spans),.048f,rotation,(float)dir.Length/spans);
                     }
                 }
                 if(!developed)continue;
