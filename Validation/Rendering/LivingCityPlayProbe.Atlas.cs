@@ -434,6 +434,22 @@ namespace Orbis.Flat
                 Dock(parcel.worldBound.center,-3);await Frames(3);
                 Check(win.WindowView.Scale==before.Scale,"zoomed behind the inspector");
                 win.CloseInspector();
+                // Closing and re-expanding the actual pill must not lose a
+                // scroll event or add another callback to the Game dock.
+                for(int cycle=0;cycle<2;cycle++)
+                {
+                    Press(root.Q(className:"ec-win-min"));await Frames(5);
+                    Check(win.IsCollapsed && win.Floating.Pill.panel!=null,"city did not collapse");
+                    Press(win.Floating.Pill);game.Focus();await Frames(8);
+                    Check(!win.IsCollapsed && Math.Abs(win.WindowView.Scale-before.Scale)<.00001,
+                        "restoring the city changed its zoom");
+                    Wheel(-3);await Frames(3);
+                    Check(Math.Abs(win.WindowView.Scale-before.Scale/.88)<.00001,"restored map lost or doubled wheel");
+                    Stable("restored map");
+                    Wheel(3);await Frames(3);
+                    Check(Math.Abs(win.WindowView.Scale-before.Scale)<.00001,"restored map lost zoom out");
+                }
+                Report("DOCK city minimised, restored and scrolled twice");
                 Press(root.Q("city-mode-2"));await Frames(9);
                 float stage=win.Stage.Distance;
                 Wheel(-3);await Frames(3);
@@ -449,6 +465,8 @@ namespace Orbis.Flat
                 Check(Math.Abs(nav.PixelsPerTile-ppt)<.01,"wheel also zoomed the planet");
                 Report($"WHEEL game={dockCount} runtime={uiCount} scale={start.Scale:F6}->{near:F6}->{before.Scale:F6} " +
                     $"maxDrift={drift:F6}px limits={far.Scale:F6}..{limit.Scale:F2} underlying={ppt:F4}->{nav.PixelsPerTile:F4} 3D={stage:F2} auto=both");
+                Press(root.Q(className:"ec-win-close"));await Frames(5);
+                Check(app.CityPanorama==null,"closed city kept its window");
             }
             finally
             {
