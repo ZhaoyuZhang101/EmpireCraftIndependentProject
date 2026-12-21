@@ -368,7 +368,8 @@ public static partial class RulesChecks
     public static void ClanDates()
     {
         checks=0;
-        RuleData.Load();
+        // The genealogy fixture uses a hand-built world. Loading global culture
+        // tables here would also assign cultures to later unseeded test worlds.
         bool enabled=PortedSystems.Enabled;
         PortedSystems.Enabled=true;
         var w=new EmpireWorld(RoadMap("three generations"),86710);
