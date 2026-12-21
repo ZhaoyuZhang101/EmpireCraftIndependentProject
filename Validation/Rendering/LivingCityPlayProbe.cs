@@ -874,16 +874,19 @@ namespace Orbis.Flat
                             job.Progress,link.Road);
                 }
             }
-            Report($"survey: {seats.Length} capitals and seats, {towns.Length} inhabited sites");
-            foreach(int era in new[]{-1,2,5})
+            bool rural=Mode=="RuralSurvey";
+            var targets=rural ? towns.Where(t=>t.Village).ToArray() : seats;
+            Report($"survey: {seats.Length} capitals and seats, {towns.Length} inhabited sites, checking {targets.Length} {(rural?"villages":"seats")}");
+            int connected=0;
+            foreach(int era in new[]{rural?0:-1,2,5})
             {
                 CityMapLayer.PreviewEra=era;
-                foreach(var s in seats)
+                foreach(var s in targets)
                 {
                     float zoom=Mathf.Min(77,angle*.92f/s.Scale);
                     nav.BeginTownView(s.Location,zoom,app.CalendarDay);
                     await Frames(8);
-                    int rank=Math.Max(CityViewBuilder.EraOf(s),era);
+                    int rank=Math.Max(CityViewBuilder.StreetEra(s,demo.DevelopmentAt(s.Key)),era);
                     await Wait(()=>demo.CityMaps?.StreetPlan(s.Key)!=null && demo.CityMaps.ShownEra(s.Key)==rank,
                         $"regional survey #{s.Key} E{rank}",45);
                     await Frames(12);
@@ -891,6 +894,7 @@ namespace Orbis.Flat
                         $"survey lost the published map #{s.Key} E{rank}");
                     CheckProjects();
                     int local=0, tests=0;
+                    if(demo.Roads.Links.Any(l=>(l.A.Key==s.Key || l.B.Key==s.Key) && l.Road.SurveyRows>=2))connected++;
                     foreach(var seen in towns)
                     {
                         var plan=demo.CityMaps.StreetPlan(seen.Key);
@@ -902,20 +906,20 @@ namespace Orbis.Flat
                             if (road.SurveyRows<2 || TownRoadNetwork.Separation(road.At(.5f),seen.Location)>radius+road.TotalLength*.5)continue;
                             tests++;
                             int hit=RoadContacts(road,seen,plan,$"era {era} {link.A.Key}->{link.B.Key}");
-                            if(hit>0 || link.Construction!=null && link.A.Village!=link.B.Village && !seen.Village)
+                            if(hit>0 || link.Construction!=null && link.A.Village!=link.B.Village && seen.Village==rural)
                                 RegionalDiagnostic(era,link,seen,plan,hit);
                             local+=hit;
                             if (hit>0 && seen.Key!=link.A.Key && seen.Key!=link.B.Key) crossings+=hit;
                         }
                     }
                     views++; routes+=tests; misses+=local;
-                    if (local>0 && shots++<16 || s.Key==16 || s.Key==33 || s.Key==47) Shot($"road-{s.Key}-e{era}");
+                    if (local>0 && shots++<16 || s.Key is 0 or 10 or 15 or 16 or -39 or -56) Shot($"road-{s.Key}-e{era}");
                     Report($"view {s.Key} {s.Name}, era={era}, tested={tests}, roof overlaps={local}, totals={misses}/{routes} third-party={crossings}");
                 }
             }
-            Report($"regional roads: views={views} strips={routes} overlaps={misses} third-party={crossings}");
+            Report($"regional roads: views={views} strips={routes} overlaps={misses} third-party={crossings} linked={connected}");
             Report($"regional work: checks={checkedProjects} replaced meshes={refitted} retained full tile order, crew and progress");
-            Check(views==3*seats.Length && routes>=20 && misses==0 && checkedProjects>0 && refitted>0,
+            Check(views==3*targets.Length && routes>=20 && connected>0 && misses==0 && checkedProjects>0 && refitted>0,
                 "Regional survey overlaps or inadequate samples");
         }
 
@@ -3126,7 +3130,7 @@ namespace Orbis.Flat
                 {
                     await CheckDrape(); Report("PASS"); code=0; return;
                 }
-                if (Mode=="Regional")
+                if (Mode=="Regional" || Mode=="RuralSurvey")
                 {
                     await SurveyRegionalRoads(); Report("PASS"); code=0; return;
                 }
