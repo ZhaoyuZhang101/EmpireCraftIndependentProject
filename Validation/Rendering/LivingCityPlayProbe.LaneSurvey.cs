@@ -165,9 +165,14 @@ namespace Orbis.Flat
         // directional passing width on all sides of each zebra.
         internal bool SamePavements(CityStreetPaths cold)
         {
+            if(cold==null || era!=cold.era || survey==null || cold.survey?.clearance==null)return false;
+            // Keep the direct graph as an independent reference. Historic
+            // roads have clearance but no pavement or crossing tables.
+            var reference=cold.survey;
+            if(era>=4 && (reference.interior==null || reference.marked==null || reference.passing==null))return false;
             if(!ReferenceEquals(points.Array,graph.nodes) || points.Offset!=0 || points.Count!=graph.nodeCount ||
                 !ReferenceEquals(cold.points.Array,cold.graph.nodes) || cold.points.Offset!=0 || cold.points.Count!=cold.graph.nodeCount ||
-                points.Count!=cold.points.Count || survey==null || cold.survey==null)return false;
+                points.Count!=cold.points.Count)return false;
             if(CandidateCount!=cold.CandidateCount || candidateSnapshot==null || cold.candidateSnapshot==null)return false;
             // A* components use engine-global IDs. Compare exact membership
             // in both directions rather than requiring equal numeric labels.
@@ -186,16 +191,17 @@ namespace Orbis.Flat
             {
                 var a=points[i];var b=cold.points[i];
                 if(a.position!=b.position || a.Walkable!=b.Walkable ||
-                    !TryClearance(a,out float width) || width!=cold.survey.clearance[b] ||
-                    survey.IsInterior(a)!=cold.survey.interior.Contains(b) ||
+                    !TryClearance(a,out float width) || !reference.clearance.TryGetValue(b,out float other) || width!=other ||
+                    survey.IsInterior(a)!=(reference.interior?.Contains(b)==true) ||
                     (a.connections?.Length??0)!=(b.connections?.Length??0))return false;
                 if(a.connections==null)continue;
                 for(int j=0;j<a.connections.Length;j++)
                 {
                     var x=a.connections[j];var y=b.connections[j];
+                    (float room,float limit) n=default;
                     if(x.node.position!=y.node.position || x.cost!=y.cost || x.isOutgoing!=y.isOutgoing ||
-                        x.isIncoming!=y.isIncoming || survey.marked.Contains((a,x.node))!=cold.survey.marked.Contains((b,y.node)) ||
-                        survey.TryWidth(a,x.node,out var m)!=cold.survey.passing.TryGetValue((b,y.node),out var n) ||
+                        x.isIncoming!=y.isIncoming || survey.IsMarked(a,x.node)!=(reference.marked?.Contains((b,y.node))==true) ||
+                        survey.TryWidth(a,x.node,out var m)!=(reference.passing?.TryGetValue((b,y.node),out n)==true) ||
                         m!=n)return false;
                 }
             }

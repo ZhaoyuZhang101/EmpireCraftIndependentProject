@@ -37,7 +37,7 @@ namespace Orbis.Flat
             internal TownCrowdRoute lastWalk;
             internal readonly Dictionary<GraphNode,float> clearance;
             internal readonly HashSet<(GraphNode,GraphNode)> marked;
-            internal readonly HashSet<GraphNode> interior = new();
+            internal readonly HashSet<GraphNode> interior;
             internal readonly Dictionary<(GraphNode,GraphNode),(float room,float limit)> passing;
             internal readonly Dictionary<long,int> tripsOnEdge = new();
             internal readonly List<(long edge,int route,float metres)> stretches = new();
@@ -56,13 +56,20 @@ namespace Orbis.Flat
                 {
                     stops=draft.Stops?.Length>=draft.Local.Count ?
                         draft.Stops : new (int,bool)[draft.Local.Count];
-                    int count=draft.Links.Count-draft.CrossingCount;
+                    int count=draft.Links.Count;
                     widths=draft.Widths?.Length>=count ?
                         draft.Widths : new (int,int,(float,float))[count];
                 }
-                marked=new(2*(draft?.CrossingCount??0));
-                clearance=new(draft==null ? nodes : 0);
-                passing=new(modern && draft==null ? nodes : 0);
+                else
+                {
+                    clearance=new(nodes);
+                    if(modern)
+                    {
+                        marked=new();
+                        interior=new();
+                        passing=new(nodes);
+                    }
+                }
                 this.onApproach=onApproach;
             }
 
@@ -74,14 +81,35 @@ namespace Orbis.Flat
                 start.interior|=between;
             }
 
-            internal bool IsInterior(GraphNode at)=>stops==null ? interior.Contains(at) :
+            internal bool IsInterior(GraphNode at)=>stops==null ? interior?.Contains(at)==true :
                 stops[((PavementNode)at).Slot].interior;
+
+            // Slots are non-negative. Store a zebra once, under the smaller
+            // endpoint with a complemented target. It can share its endpoints
+            // with a directed kerb without replacing either passing width.
+            internal void MarkCrossing(int x,int y)=>
+                AddWidth(Math.Min(x,y),~Math.Max(x,y),default,false);
+
+            internal bool IsMarked(GraphNode from,GraphNode to)
+            {
+                if(stops==null)return marked?.Contains((from,to))==true;
+                int x=((PavementNode)from).Slot,y=((PavementNode)to).Slot;
+                return Find(Math.Min(x,y),~Math.Max(x,y),out _);
+            }
 
             internal bool TryWidth(GraphNode from,GraphNode to,out (float room,float limit) width)
             {
-                if(stops==null)return passing.TryGetValue((from,to),out width);
-                int target=((PavementNode)to).Slot;
-                for(int i=stops[((PavementNode)from).Slot].head;i!=0;i=widths[i-1].previous)
+                if(stops==null)
+                {
+                    width=default;
+                    return passing!=null && passing.TryGetValue((from,to),out width);
+                }
+                return Find(((PavementNode)from).Slot,((PavementNode)to).Slot,out width);
+            }
+
+            bool Find(int from,int target,out (float room,float limit) width)
+            {
+                for(int i=stops[from].head;i!=0;i=widths[i-1].previous)
                     if(widths[i-1].to==target){width=widths[i-1].width;return true;}
                 width=default;
                 return false;
@@ -90,8 +118,8 @@ namespace Orbis.Flat
         TripSurvey survey;
         bool TryClearance(GraphNode node,out float clearance)
         {
-            if(node is not PavementNode paved)return survey.clearance.TryGetValue(node,out clearance);
             clearance=0;
+            if(node is not PavementNode paved)return survey.clearance!=null && survey.clearance.TryGetValue(node,out clearance);
             return (uint)paved.Slot<(uint)points.Count && points[paved.Slot]==node;
         }
         readonly float[] walkingMetres = new float[MaxRoutes];
@@ -253,7 +281,7 @@ namespace Orbis.Flat
                 if(keys.Count<512 || keys.Count>40960)return;
                 if(Candidates==null)Candidates=new (int,Vector2,uint,float)[keys.Count];
                 else if(Stops==null)Stops=new (int,bool)[keys.Count];
-                else if(Widths==null)Widths=new (int,int,(float,float))[count];
+                else if(Widths==null)Widths=new (int,int,(float,float))[count+CrossingShore.Length];
                 else if(work && WorkNext==null)WorkNext=new int[keys.Count];
             }
 
@@ -723,9 +751,7 @@ namespace Orbis.Flat
                         for(int i=draft.Links.Count-draft.CrossingCount;i<draft.Links.Count;i++)
                         {
                             var e=draft.Links[i];
-                            var x=g.nodes[e.x];
-                            var y=g.nodes[e.y];
-                            survey.marked.Add((x,y)); survey.marked.Add((y,x));
+                            survey.MarkCrossing(e.x,e.y);
                         }
 #if UNITY_EDITOR
                         reservedConnections=preparedLinks.Reserved;
@@ -832,7 +858,7 @@ namespace Orbis.Flat
             if(draft!=null)
                 PreparedTripTables=(ReferenceEquals(candidates,draft.Candidates)?1:0)+
                     (draft.Stops?.Length>=draft.Local.Count?1:0)+
-                    (draft.Widths?.Length>=draft.Links.Count-draft.CrossingCount?1:0);
+                    (draft.Widths?.Length>=draft.Links.Count?1:0);
             InitialFootpathSlots=initial.Length;
             KeptNodeArray=ReferenceEquals(initial,graph.nodes);
             InstallMilliseconds=(System.Diagnostics.Stopwatch.GetTimestamp()-installAt)*1000d/System.Diagnostics.Stopwatch.Frequency;
@@ -863,7 +889,7 @@ namespace Orbis.Flat
                 if(!vertices.TryGetValue((Int3)new Vector3(stop.at.x,0,stop.at.y),out var at))return false;
                 if(i>0)
                 {
-                    bool marked=survey.marked.Contains((last,at));
+                    bool marked=survey.IsMarked(last,at);
                     if(marked!=stop.marked)return false;
                     if(!marked)
                     {
@@ -1072,7 +1098,7 @@ namespace Orbis.Flat
                             interior ??= new bool[way.Length];
                             interior[i]=true;
                         }
-                        if (i>0 && survey.marked.Contains((p.path[i-1],at)))
+                        if (i>0 && survey.IsMarked(p.path[i-1],at))
                         {
                             cross ??= new bool[way.Length];
                             cross[i] = true;
