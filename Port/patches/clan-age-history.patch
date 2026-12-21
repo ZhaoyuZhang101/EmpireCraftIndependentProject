@@ -1,0 +1,34 @@
+diff --git a/Scripts/GeneralSystems/Clans/VirtualGenealogySystem.cs b/Scripts/GeneralSystems/Clans/VirtualGenealogySystem.cs
+--- a/Scripts/GeneralSystems/Clans/VirtualGenealogySystem.cs
++++ b/Scripts/GeneralSystems/Clans/VirtualGenealogySystem.cs
+@@ -133,5 +133,18 @@
+         double now = GameClock.Now;
++        // A death can leave an older clan entry marked alive at its intake age.
++        // The host keeps the original birth month even after PersonByKey stops
++        // finding a live body. A virtual relative can outlive a folded body.
++        Person DeceasedBody(PersonalClanIdentity entry)
++        {
++            if (!entry.is_alive || entry.is_virtual || entry.actor_id < 0 ||
++                entry.actor_id >= EmpireWorld.Current.People.Count) return null;
++            Person body = EmpireWorld.Current.People[(int)entry.actor_id];
++            if (body == null || body.Alive || body.Key != entry.actor_id) return null;
++            // Zero is both a real first person and the default for a missing key.
++            if (entry.actor_id == 0 && (entry.sex != body.Sex || entry.birthday != body.TrueBirthday())) return null;
++            return body;
++        }
+         int fixedCount = 0;
+         List<PersonalClanIdentity> living = SpecificClanManager._globalPersonLookup.Values
+-            .Where(person => person != null && person.is_alive && (person.father > 0 || person.mother > 0))
++            .Where(person => person != null && person.is_alive && (person.father > 0 || person.mother > 0) && DeceasedBody(person) == null)
+             .OrderBy(person => person.age).ToList();
+@@ -143,3 +156,4 @@
+                 if (parent == null || parent.id == child.id) continue;
+-                double parentBorn = BornTime(parent, now), childBorn = BornTime(child, now);
++                Person deceased = DeceasedBody(parent);
++                double parentBorn = deceased?.BirthMonth ?? BornTime(parent, now), childBorn = BornTime(child, now);
+                 if (double.IsNaN(parentBorn) || double.IsNaN(childBorn) ||
+@@ -160,3 +174,3 @@
+                 }
+-                if (!parent.is_alive) continue;
++                if (!parent.is_alive || deceased != null) continue;
+                 SetPersonAge(parent, Math.Max(0, (int)((now - childBorn) / 12d)) + FixedGapYears, now);

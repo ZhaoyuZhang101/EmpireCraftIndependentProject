@@ -131,9 +131,22 @@ public static partial class VirtualGenealogySystem
     {
         if (EmpireWorld.Current == null) return 0;
         double now = GameClock.Now;
+        // A death can leave an older clan entry marked alive at its intake age.
+        // The host keeps the original birth month even after PersonByKey stops
+        // finding a live body. A virtual relative can outlive a folded body.
+        Person DeceasedBody(PersonalClanIdentity entry)
+        {
+            if (!entry.is_alive || entry.is_virtual || entry.actor_id < 0 ||
+                entry.actor_id >= EmpireWorld.Current.People.Count) return null;
+            Person body = EmpireWorld.Current.People[(int)entry.actor_id];
+            if (body == null || body.Alive || body.Key != entry.actor_id) return null;
+            // Zero is both a real first person and the default for a missing key.
+            if (entry.actor_id == 0 && (entry.sex != body.Sex || entry.birthday != body.TrueBirthday())) return null;
+            return body;
+        }
         int fixedCount = 0;
         List<PersonalClanIdentity> living = SpecificClanManager._globalPersonLookup.Values
-            .Where(person => person != null && person.is_alive && (person.father > 0 || person.mother > 0))
+            .Where(person => person != null && person.is_alive && (person.father > 0 || person.mother > 0) && DeceasedBody(person) == null)
             .OrderBy(person => person.age).ToList();
         foreach (PersonalClanIdentity child in living)
         {
@@ -141,7 +154,8 @@ public static partial class VirtualGenealogySystem
             {
                 PersonalClanIdentity parent = parentId > 0 ? SpecificClanManager.getPerson(parentId) : null;
                 if (parent == null || parent.id == child.id) continue;
-                double parentBorn = BornTime(parent, now), childBorn = BornTime(child, now);
+                Person deceased = DeceasedBody(parent);
+                double parentBorn = deceased?.BirthMonth ?? BornTime(parent, now), childBorn = BornTime(child, now);
                 if (double.IsNaN(parentBorn) || double.IsNaN(childBorn) ||
                     childBorn - parentBorn >= (ParentGapYears - 1) * 12d) continue;
                 if (HistoryDateFormatter.TryParseTime(child.birthday, out double born) && born <= now &&
@@ -158,7 +172,7 @@ public static partial class VirtualGenealogySystem
                     childBorn = BornTime(child, now);
                     if (childBorn - parentBorn >= (ParentGapYears - 1) * 12d) continue;
                 }
-                if (!parent.is_alive) continue;
+                if (!parent.is_alive || deceased != null) continue;
                 SetPersonAge(parent, Math.Max(0, (int)((now - childBorn) / 12d)) + FixedGapYears, now);
                 fixedCount++;
             }

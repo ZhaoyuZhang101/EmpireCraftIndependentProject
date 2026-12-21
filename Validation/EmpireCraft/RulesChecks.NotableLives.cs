@@ -267,6 +267,83 @@ public static partial class RulesChecks
         Console.WriteLine($"PASS household: 3 travellers, {due} months, saved mid-route, cancelled on death, family reunited after appointment");
     }
 
+    // A deceased person can retain the age at which they joined the clan.
+    // In month 240 the grandmother died at 60. She joined the roll at 40.
+    public static void ClanDates()
+    {
+        checks=0;
+        RuleData.Load();
+        bool enabled=PortedSystems.Enabled;
+        PortedSystems.Enabled=true;
+        var w=new EmpireWorld(RoadMap("three generations"),86710);
+        w.Activate();
+        var house=WorldOps.NewClan(w,"安");
+        var grandmother=WorldOps.Birth(w,"竹",Sex.Female,house,null,ageYears:40);
+        var city=RoadRealm(w,12,25,"林").Capital;
+        grandmother.JoinCity(city);
+        var father=WorldOps.Birth(w,"平",Sex.Male,house,city,mother:grandmother,ageYears:24);
+        var later=WorldOps.Birth(w,"辰",Sex.Male,house,city,ageYears:5);
+        var mother=WorldOps.Birth(w,"荷",Sex.Female,WorldOps.NewClan(w,"苏"),city,ageYears:3);
+        var clan=new SpecificClan{id=RecordIds.Next(),name="安"};
+        SpecificClanManager.AddClan(clan);
+        var elder=grandmother.InitialPersonalIdentity(clan);
+        var son=father.InitialPersonalIdentity(clan);
+        var young=later.InitialPersonalIdentity(clan);
+        Check(elder.actor_id==0 && young.actor_id>0,"test both zero and positive actor keys");
+        son.setParent(elder,false);
+        w.Month=49;
+        var child=WorldOps.Birth(w,"晓",Sex.Female,house,city,father:father);
+        w.Month=60;
+        WorldOps.Death(w,child);
+        w.Month=231;
+        Check(w.Lives.BeginAdventure(later),"register the future father");
+        WorldOps.Marry(w,later,mother);
+        Check(w.Lives.ExpectChild(mother,later),"expecting a child before the father's death");
+        w.Month=240;
+        WorldOps.Death(w,grandmother);
+        WorldOps.Death(w,later);
+        w.Lives.Refresh();
+        var baby=mother.Children.Single();
+        var entry=baby.InitialPersonalIdentity(clan);
+        entry.setParent(young,false);
+        entry.father_in_law=son.id;
+        entry.RecordPersonalHistory("入谱",eventKey:"kin",relatedActorId:later.Key,relatedPersonalIdentityId:young.id);
+
+        // Older rolls still say both parents are alive. Their real birth and
+        // death months remain in the same save, including pre-campaign dates.
+        elder.is_alive=young.is_alive=true;
+        elder.recordedAge=40;
+        young.recordedAge=5;
+        var state=EmpireSave.Encode(w);
+        var restored=EmpireSave.Decode(state,w.Map);
+        Check(EmpireSave.Encode(restored).SequenceEqual(state),"inactive save is unchanged");
+        restored.Activate();
+        restored.Month++;
+        _=VirtualGenealogySystem.Count;
+        var man=restored.People[father.Id];
+        var daughter=restored.People[child.Id];
+        Check(man.BirthMonth==-288 && man.Age()==44 && daughter.Father==man && man.Children.Single()==daughter &&
+            EmpireInvariants.Check(restored).Count==0,"clan indexing changed a natural parent's age or detached a deceased child");
+        var newborn=restored.People[baby.Id];
+        var page=SpecificClanManager.getPerson(entry.id);
+        Check(newborn.BirthMonth==240 && newborn.Father==restored.People[later.Id] && newborn.Father.DeathMonth==240 &&
+            newborn.Mother==restored.People[mother.Id] && newborn.Father.Children.Single()==newborn &&
+            SpecificClanManager.getPerson(young.id).birthday==GameClock.DateText(-60),"birth in father's month of death keeps both parents");
+        var events=restored.Lives.For(newborn.Father).Events;
+        Check(events.Any(e=>e.Month==240 && e.Kind==LifeMoment.Died) &&
+            events.Count(e=>e.Month==240 && e.Kind==LifeMoment.ChildBorn && e.Other==newborn.Id)==1,
+            "the late father's record contains one birth in his month of death");
+        Check(page.father==young.id && page.father_in_law==son.id &&
+            page.personal_history.Any(e=>e.event_key=="kin" && e.owner_personal_identity_id==page.id &&
+                e.related_personal_identity_id==young.id),"biological, adoptive and history links stay distinct");
+        var again=EmpireSave.Decode(EmpireSave.Encode(restored),w.Map);
+        Check(again.People[child.Id].Father==again.People[father.Id] && again.People[baby.Id].Father==again.People[later.Id],
+            "a second reload must retain both fathers");
+        EmpireWorld.Current=null;
+        PortedSystems.Enabled=enabled;
+        Console.WriteLine($"PASS clan dates, three generations and two reloads ({checks} checks)");
+    }
+
     public static void LivingHistory()
     {
         GameData.Folder=DataFolder();RuleData.Load();WorldLaws.Reset();
