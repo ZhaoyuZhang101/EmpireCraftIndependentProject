@@ -501,10 +501,20 @@ namespace Orbis.Flat
                     float ahead=followBend ? (me.Returning ? me.Travel-other.Travel : other.Travel-me.Travel)
                                            : Vector2.Dot(d,me.Direction+other.Direction)*.5f;
                     if(followBend && ahead>.01f)ahead=Mathf.Min(ahead,d.magnitude);
-                    // Walkers arriving abreast at a merge cannot both be
-                    // first. Break a sub-centimetre tie by stable census slot.
-                    if(ahead<-.01f || ahead<=.01f && i<j)
+                    // Dry routes can join one line at a bend. During a
+                    // brief stop a 0.16 m/s crawl can overtake its leader.
+                    // Keep the measured order and use the census slot for
+                    // ties, including the first frame of a shared position.
+                    bool merged=d.sqrMagnitude<.38f*.38f && alignment>.985f &&
+                        Mathf.Abs(lateral)<.23f && Mathf.Abs(d.x*other.Direction.y-d.y*other.Direction.x)<.23f &&
+                        !me.Crossing && !other.Crossing && other.CanQueue &&
+                        me.StopDistanceSq<0 && other.StopDistanceSq<0 &&
+                        residents[i].Route!=residents[j].Route &&
+                        residents[i].Route.ModernSidewalk && residents[j].Route.ModernSidewalk;
+                    float tie=merged?.0001f:.01f;
+                    if(ahead<-tie || ahead<=tie && i<j)
                     {
+                        separate|=merged && !other.Walking;
                         // Pass pressure along the line before the last person
                         // is squeezed back onto a crossing.
                         pressed|=d.sqrMagnitude<.76f*.76f;
@@ -513,7 +523,7 @@ namespace Orbis.Flat
                     if(ahead<gap)
                     {
                         gap=Mathf.Max(0,ahead);
-                        stopped=!other.Walking;
+                        stopped=!other.Walking || merged;
                     }
                 }
                 me.MakeRoom=behind && gap>.76f;

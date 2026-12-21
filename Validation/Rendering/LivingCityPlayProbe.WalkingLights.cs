@@ -163,6 +163,64 @@ namespace Orbis.Flat
             return(longest,clearance,sign*(test.walkers[0].Travel-front),step);
         }
 
+        // At the far kerb in city 1 the walker leaving the stripe got
+        // 7 mm ahead of a paused neighbour on another route. Keep that
+        // measured order even when it disagrees with the census order.
+        internal (float join,float clear,float released,bool continuous) ValidationKerbMerge(bool returning,bool swap)
+        {
+            const float dt=.1f;
+            var test=new LivingCitySurface(this){streetDelta=dt};
+            int lead=swap?0:1;
+            float sign=returning?-1:1;
+            for(int i=0;i<2;i++)
+            {
+                var axis=new Vector2(sign,i==lead?.06f:.11f).normalized;
+                var edge=-axis*.582f;
+                var way=new[]{edge-axis*30,edge-axis*8,edge,edge+axis*30};
+                if(returning)Array.Reverse(way);
+                var route=new TownCrowdRoute(way,TownDistrict.Housing,0,0,null,true,
+                    new[]{false,false,true,false},new[]{(0f,0f),(0f,0f),(0f,0f),(0f,0f)});
+                // 1.10 and .93 m/s, independent of slot.
+                test.residents.Add(new TownCrowdResident(site,i,null,route,i==lead?585u:662u,false));
+            }
+            var waiting=new TownCrowdResident(site,2,null,test.residents[0].Route,80,false)
+                {Position=new Vector2(.60f*sign,.44f),Motion=TownStreetMotion.Idle};
+            test.residents.Add(waiting);
+            bool ok=true,onStripe=false;
+            float join=0,clear=10;
+            int dry=0;
+            for(int tick=0;tick<=60;tick++)
+            {
+                test.QueueOnStreet();
+                test.ClearWalkers();
+                for(int i=0;i<2;i++)
+                {
+                    var r=test.residents[i];
+                    var prior=test.walkers[i];
+                    float d=30+sign*((i==lead?-.45f:.582f)+(tick*dt-r.TrafficWait)*r.Stride);
+                    float progress=sign*(d-prior.Travel);
+                    // Give the leader the first dry step without a crawl from behind.
+                    if(dry==1 && i!=lead)ok&=Mathf.Abs(progress)<.0001f;
+                    r.Motion=prior.Held || tick==0 && i!=lead?TownStreetMotion.Idle:TownStreetMotion.Walk;
+                    r.Route.SampleLocal(d,sign,out r.Position,out var dir,out _);
+                    bool stripe=r.Route.SurfaceHeight(d)<.103f;
+                    onStripe|=stripe;
+                    test.RememberWalker(i,r,dir*sign,d,stripe,false,returning,sign);
+                    if(tick>0)ok&=progress>=-.0001f && progress<=r.Stride*dt+.0001f &&
+                        (!prior.Crossing || !prior.Held && progress>.05f);
+                }
+                // The opposite queue blocks only the second walker's line.
+                if(tick<26)test.RememberWalker(2,waiting,Vector2.left*sign,30,false,true,false,1);
+                if(test.walkers[lead].Crossing)continue;
+                float gap=sign*(test.residents[lead].Position.x-test.residents[1-lead].Position.x);
+                if(dry++==0)join=gap;
+                ok&=gap>0;
+                // Four steps after the handoff there must be at least shoulder clearance.
+                if(dry>=5)clear=Mathf.Min(clear,gap);
+            }
+            return(join,clear,sign*(test.walkers[1-lead].Travel-30)-.582f,ok && onStripe && dry>=5);
+        }
+
         internal (int waits,int walks,int clears,int upstream,int wrong) ValidationSignals()
         {
             int waits=0,walks=0,clears=0,upstream=0,wrong=0;
@@ -275,6 +333,16 @@ namespace Orbis.Flat
                             $"step={refuge.step:F3}m release={refuge.advance:F2}m");
                         Check(refuge.close<3 && refuge.clearance>=.8499f && refuge.step<=.0701f && refuge.advance>1.6f,
                             "compressed queue failed to clear behind the signal or enter on green");
+                    }
+                    foreach(bool returning in new[]{false,true})
+                    foreach(bool swap in new[]{false,true})
+                    {
+                        var merge=street.ValidationKerbMerge(returning,swap);
+                        Report($"KERB-MERGE reverse={returning} swap={swap} join={merge.join:F4}m "+
+                            $"clear={merge.clear:F3}m release={merge.released:F2}m continuous={merge.continuous}");
+                        Check(merge.join>.005f && merge.join<.009f && merge.continuous &&
+                            merge.clear>=.38f && merge.released>1.5f,
+                            "a walker stopped on the stripe, crept into a leader or failed to clear the merge");
                     }
                     foreach(bool mirror in new[]{false,true})
                     {
