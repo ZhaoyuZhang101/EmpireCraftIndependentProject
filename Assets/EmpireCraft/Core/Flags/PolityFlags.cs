@@ -26,8 +26,8 @@ public static class PolityFlags
     // 由界面层填 FlagKit.bin 的路径(Core 不引用引擎，取不到 Application.streamingAssetsPath)
     public static string KitPath
     {
-        get => FlagKit.FilePath;
-        set { if (string.IsNullOrEmpty(FlagKit.FilePath)) FlagKit.FilePath = value; }
+        get => FlagKit.InstalledPath;
+        set { if (string.IsNullOrEmpty(FlagKit.InstalledPath)) FlagKit.InstalledPath = value; }
     }
 
     public static Picture FlagOf(EmpireWorld w, int polityId) => Draw(SpecOf(w, polityId), false);

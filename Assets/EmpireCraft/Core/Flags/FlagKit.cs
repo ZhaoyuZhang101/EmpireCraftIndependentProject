@@ -33,6 +33,11 @@ public static class FlagKit
     private static readonly object Gate = new();
     private static readonly HashSet<char> SealChars = new();
     public static string FilePath;         // 由加载方填(模组：模组目录/GameResources/flagkit/FlagKit.bin)
+    // Generated KingdomFlagSystem can set FilePath on the first accession.
+    // Keep that optional mod path separate from the installed game asset.
+    internal static volatile string InstalledPath;
+    private static string failedPath;
+    private static long retryAt;
 
     public static bool Ready => Load() != null;
 
@@ -52,32 +57,40 @@ public static class FlagKit
 
     public static bool HasSeal(char ch)
     {
-        Load();
-        return SealChars.Contains(ch);
+        return Load() != null && SealChars.Contains(ch);
     }
 
     private static Dictionary<string, Entry> Load()
     {
         if (entries != null) return entries;
-        if (string.IsNullOrEmpty(FilePath) || !File.Exists(FilePath)) return null;
         lock (Gate)
         {
             if (entries != null) return entries;
-            Dictionary<string, Entry> found;
+            string path = InstalledPath ?? FilePath;
+            if (string.IsNullOrEmpty(path)) return null;
+            // Retry a missing or unreadable kit sparingly. A new host path
+            // must bypass the cooldown left by a failed legacy lookup.
+            if (path == failedPath && System.Diagnostics.Stopwatch.GetTimestamp() < retryAt) return null;
+            Dictionary<string, Entry> found = null;
             try
             {
-                blob = File.ReadAllBytes(FilePath);
-                found = Index(blob);
+                if (File.Exists(path))
+                {
+                    blob = File.ReadAllBytes(path);
+                    found = Index(blob);
+                }
             }
-            catch (Exception)
+            catch (Exception) { /* Treat malformed or inaccessible data as unavailable. */ }
+            if (found == null || found.Count == 0)
             {
-                found = new Dictionary<string, Entry>();
+                failedPath = path;
+                retryAt = System.Diagnostics.Stopwatch.GetTimestamp() + 5L * System.Diagnostics.Stopwatch.Frequency;
+                return null;
             }
             foreach (string key in found.Keys)
                 if (key.StartsWith("seal:", StringComparison.Ordinal) && key.Length == 6) SealChars.Add(key[5]);
-            entries = found;
+            return entries = found;
         }
-        return entries;
     }
 
     // 各条的名字、大小、行程从哪个字节起(行程只跳过不解)

@@ -66,6 +66,8 @@ namespace EmpireCraft.Presentation
                 else if (level == LogLevel.Warning) Debug.LogWarning(message);
             };
             GameData.Folder = DataFolder;
+            // Bind before any crown succession. Indexing remains lazy.
+            PolityFlags.KitPath = Path.Combine(Application.streamingAssetsPath, "flagkit", "FlagKit.bin");
             // The game's text is Simplified Chinese: the mod's "cz" tables (its "ch" ones are
             // Traditional, and most peoples carry only a "cz" name).
             LM.Language = "cz";

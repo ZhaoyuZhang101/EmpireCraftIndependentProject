@@ -7,10 +7,48 @@ using EmpireCraft.Core.Flags;
 
 public static partial class RulesChecks
 {
+    // Use fresh copies of this test assembly, which also contains the Core
+    // sources. Neither the generated kitTried latch nor the published index,
+    // masks or picture cache can leak between orders or into the main suite.
+    public static void FlagKitStartup()
+    {
+        string file=Path.Combine(Directory.GetCurrentDirectory(),"Assets","StreamingAssets","flagkit","FlagKit.bin");
+        if(!File.Exists(file))throw new FileNotFoundException("Missing installed flag kit",file);
+        foreach(bool legacyFirst in new[]{true,false})
+        {
+            var copy=new System.Runtime.Loader.AssemblyLoadContext("flag-kit-order",isCollectible:true);
+            try
+            {
+                var test=copy.LoadFromAssemblyPath(typeof(RulesChecks).Assembly.Location)
+                    .GetType(typeof(RulesChecks).FullName,true);
+                test.GetMethod(nameof(ProbeKitOrder),System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Static).Invoke(null,new object[]{file,legacyFirst});
+            }
+            finally {copy.Unload();}
+        }
+        Console.WriteLine("FlagKitStartup both first-use orders passed");
+    }
+
+    private static void ProbeKitOrder(string file,bool legacyFirst)
+    {
+        // The stand-alone game does not carry the mod's GameResources tree.
+        GameData.Folder=Path.Combine(Path.GetDirectoryName(file),"absent-mod-root");
+        var ensure=typeof(KingdomFlagSystem).GetMethod("EnsureKit",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        bool LegacyLoad()=>(bool)ensure.Invoke(null,null);
+        if(legacyFirst && LegacyLoad())throw new Exception("unexpected legacy flag kit");
+        // Same guarded first bind as CityGateStandard. No mask has been loaded.
+        if(string.IsNullOrEmpty(PolityFlags.KitPath))PolityFlags.KitPath=file;
+        if(!LegacyLoad() || PolityFlags.KitPath!=file || !FlagKit.HasSeal('梁') ||
+            PolityFlags.FlagOfKey(new FlagSpec{Civ="华夏",Name="梁"}.Key)?.Rgba?.Length!=120*86*4)
+            throw new Exception($"installed flag kit was lost, legacyFirst={legacyFirst}");
+    }
+
     // --groups PolityGateFlags. All flag consumers share this source. Compare
     // independent owners, archived keys and real pixels, not two UI calls.
     public static void PolityGateFlags()
     {
+        FlagKitStartup();
         GameData.Folder=DataFolder();
         RuleData.Load(); WorldLaws.Reset(); PortedSystems.Reset(); PortedSystems.Enabled=true;
         PolityFlags.KitPath=Path.Combine(Directory.GetCurrentDirectory(),"Assets","StreamingAssets","flagkit","FlagKit.bin");
