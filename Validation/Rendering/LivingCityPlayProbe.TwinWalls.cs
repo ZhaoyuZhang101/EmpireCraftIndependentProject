@@ -3,6 +3,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
@@ -44,8 +45,23 @@ namespace Orbis.Flat
             // by kilometres, leaving the camera between independent settlements.
             bool previous=TownSiteCatalog.HistoricalRailScale;
             TownSiteCatalog.HistoricalRailScale=true;
-            try { await CheckArchivedTwinWalls(); }
-            finally { TownSiteCatalog.HistoricalRailScale=previous; }
+            // The hidden editor may forward the desktop wheel to the
+            // runtime viewport. Only this scripted survey owns the camera.
+            var root=app.GetComponentInChildren<UIDocument>().rootVisualElement;
+            int blocked=0;
+            void IgnoreWheel(WheelEvent e){blocked++;e.StopImmediatePropagation();}
+            root.RegisterCallback<WheelEvent>(IgnoreWheel,TrickleDown.TrickleDown);
+            try
+            {
+                await CheckArchivedTwinWalls();
+                Report($"COURT wheel isolation ignored={blocked}");
+                Check(blocked>0,"fixed courtyard camera was never challenged");
+            }
+            finally
+            {
+                root.UnregisterCallback<WheelEvent>(IgnoreWheel,TrickleDown.TrickleDown);
+                TownSiteCatalog.HistoricalRailScale=previous;
+            }
         }
 
         static async Task CheckArchivedTwinWalls()
@@ -277,7 +293,21 @@ namespace Orbis.Flat
             Shot("inner-market-before");
             Check(inside && road.FarmMouth!=null && !link.Open && link.Building && road.StreetJoin==null,
                 "a village inside the compound should use its unfinished local lane, not the outer gate");
+            Check(Mathf.Abs(nav.PixelsPerTile-unit*5.1f)<.25f,"courtyard camera left the market before work");
             await CentreOn(road.At(.50f),unit*13);
+            // Challenge the fixed camera while the workmen are standing
+            // on the lane. A stray scroll would otherwise change the list
+            // of visible courtyards before the joint is measured.
+            var viewport=app.GetComponentInChildren<UIDocument>().rootVisualElement.Q("viewport");
+            var nudge=new Event {type=EventType.ScrollWheel,mousePosition=viewport.worldBound.center,delta=new Vector2(0,-3)};
+            using(var scroll=WheelEvent.GetPooled(nudge))
+            {
+                scroll.target=viewport;
+                viewport.SendEvent(scroll);
+            }
+            await Frames(12);
+            Report($"COURT challenged {nav.PixelsPerTile/unit:F4} px/m requested=13");
+            Check(Mathf.Abs(nav.PixelsPerTile-unit*13)<.25f,"market camera accepted a desktop wheel");
             app.SetFieldSaveTestPause(false);
             await Wait(()=>Find()?.Road?.BuiltProgress>.38,"enclosed village crew",70);
             app.SetFieldSaveTestPause(true);
@@ -293,6 +323,9 @@ namespace Orbis.Flat
             app.SetFieldSaveTestPause(true);
             await Frames(86);
             link=Find();
+            Check(Mathf.Abs(nav.PixelsPerTile-unit*13)<.25f && demo.InStreets &&
+                demo.Streets.PortalDistricts().Count(t=>t.Site?.Key is 25 or -5)==2,
+                "lost the market or its enclosing city before checking the completed lane");
             int conflicts=PortalNeighbours(demo.Streets);
             var seam=link.Road.StreetJoin;
             var peers=demo.Streets.PortalDistricts().Where(t=>t.Site.Key is 25 or -5).ToArray();
