@@ -442,8 +442,10 @@ namespace Orbis.Flat
             Unity.Jobs.JobHandle job;
             Exception error;
 
-            internal EdgeBatch(PavementDraft draft)
+            readonly Action prepareWidths;
+            internal EdgeBatch(PavementDraft draft,Action prepareWidths=null)
             {
+                this.prepareWidths=prepareWidths;
                 source=draft;
                 Nodes=draft.Detached;
                 if(Nodes==null)return;
@@ -457,6 +459,7 @@ namespace Orbis.Flat
                 {
                     Reserved=source.ReserveConnections(out Slots);
                     source.ConnectPavements(Nodes,Slots);
+                    prepareWidths?.Invoke();
                 }
                 catch(Exception ex){error=ex;}
             }
@@ -467,6 +470,7 @@ namespace Orbis.Flat
                 {
                     Reserved=source.ReserveConnections(out Slots);
                     source.ConnectPavements(vertices,Slots);
+                    prepareWidths?.Invoke();
                     return;
                 }
                 Dispose();
@@ -615,11 +619,34 @@ namespace Orbis.Flat
             SelectMilliseconds=(installAt-selectedAt)*1000d/System.Diagnostics.Stopwatch.Frequency;
             PreparedSlices=draft?.Offset[prefix]??0;
 #endif
-            using var preparedLinks=draft?.Local.Count>0 ? new EdgeBatch(draft) : null;
             int candidateCount=0;
             var candidates=draft?.Candidates?.Length>=capacity ? draft.Candidates :
                 new (int id,Vector2 at,uint area,float radius)[capacity];
             survey=new TripSurvey(capacity,era>=4,onApproach,draft);
+            (float room,float limit) Width(int row)
+            {
+                // Undo the neighbouring scale for the opening angle
+                // only, keeping the projected passing cap.
+                float room=footways[row].room;
+                bool shared=row>=projection.own && projection.max>0;
+                return shared ? (room/projection.max,TownCrowdRoute.LaneWidth*projection.min)
+                              : (room,TownCrowdRoute.LaneWidth);
+            }
+            // The caller holds the published pavement immutable until the
+            // graph is complete. The detached edge batch can fill this private
+            // width table in link order without reading a registered A* node.
+            void PrepareWidths()
+            {
+                int previous=-1,previousRow=-1;
+                foreach(var e in draft.Links)
+                {
+                    if(e.row<0 || e.x==e.y)continue;
+                    survey.AddWidth(e.x,e.y,Width(e.row),previousRow==e.row && e.x==previous);
+                    previous=e.y;
+                    previousRow=e.row;
+                }
+            }
+            using var preparedLinks=draft?.Local.Count>0 ? new EdgeBatch(draft,PrepareWidths) : null;
             var bySurvey=era<4 ? new Dictionary<int,PointNode>(capacity) : null;
             graph=BuildGraph(engine,capacity,g =>
             {
@@ -662,15 +689,6 @@ namespace Orbis.Flat
                         if (vertices.TryGetValue(key,out var node)) return node;
                         return vertices[key]=At(-1,p,0);
                     }
-                    (float room,float limit) Width(int row)
-                    {
-                        // Undo the neighbouring scale for the opening angle
-                        // only, keeping the projected passing cap.
-                        float room=footways[row].room;
-                        bool shared=row>=projection.own && projection.max>0;
-                        return shared ? (room/projection.max,TownCrowdRoute.LaneWidth*projection.min)
-                                      : (room,TownCrowdRoute.LaneWidth);
-                    }
                     int previousRow=-1;
                     if(draft==null)
                     {
@@ -695,8 +713,8 @@ namespace Orbis.Flat
                         {
                             // This work item owns the graph. A* reserves its path
                             // storage once in weld order, while the main thread
-                            // populates directed widths using only local indices.
-                            int slot=0,previous=-1;
+                            // indexes eligible destinations and crew loading bays.
+                            int slot=0;
                             var detached=preparedLinks.Nodes;
                             var allocation=engine.AllocateNodes(g.nodes,draft.Local.Count,
                                 ()=>detached==null ? new PavementNode(slot++) : detached[slot++],1);
@@ -718,13 +736,6 @@ namespace Orbis.Flat
                                     var offset=point-centre;
                                     if(indexCrew)LinkWorkPoint(i,offset);
                                     if(eligible)candidates[candidateCount++]=(i,point,0,offset.sqrMagnitude);
-                                }
-                                foreach(var e in draft.Links)
-                                {
-                                    if(e.row<0 || e.x==e.y)continue;
-                                    survey.AddWidth(e.x,e.y,Width(e.row),previousRow==e.row && e.x==previous);
-                                    previous=e.y;
-                                    previousRow=e.row;
                                 }
                             }
                             finally
