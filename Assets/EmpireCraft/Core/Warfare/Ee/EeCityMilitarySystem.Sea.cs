@@ -10,7 +10,8 @@ namespace EmpireCraft.Core
     {
         // Transient paths only. Saved positions and destinations reconstruct the route after a load.
         static readonly Dictionary<long, (int target, int[] path, int cursor)> FleetCourses = new();
-        static readonly Dictionary<(int, int), bool> WaterPassages = new();
+        // Resolve tuple equality at cache construction, before the first passage hit.
+        static readonly Dictionary<(int, int), bool> WaterPassages = new(EqualityComparer<(int, int)>.Default);
         static WorldData passageMap;
         static FlatGeographicSurface passageSurvey;
         static FlatTerrainFacts passageFacts;
