@@ -267,6 +267,51 @@ public static partial class RulesChecks
         Console.WriteLine($"PASS household: 3 travellers, {due} months, saved mid-route, cancelled on death, family reunited after appointment");
     }
 
+    public static void ClanSurnameReload()
+    {
+        checks=0;
+        GameData.Folder=DataFolder();RuleData.Load();WorldLaws.Reset();
+        bool enabled=PortedSystems.Enabled;
+        try
+        {
+            PortedSystems.Enabled=true;
+            var w=new EmpireWorld(RoadMap("member surname"),33);
+            w.Activate();
+            var city=RoadRealm(w,15,17,"东").Capital;
+            var first=WorldOps.NewClan(w,"初");
+            var initial=new SpecificClan { id=RecordIds.Next(), name=first.Surname };
+            SpecificClanManager.AddClan(initial);
+            first.SetSpecificClan(initial);
+            SpecificClanManager.SyncAllVanillaClanNames();
+            Check(first.Name!="初","retain opening clan titles");
+            w.Month=3;
+            w.Lives.Month();
+            var clan=WorldOps.NewClan(w,"美");
+            var p=WorldOps.Birth(w,"月",Sex.Female,clan,city,ageYears:26);
+            var line=new SpecificClan { id=RecordIds.Next(), name=clan.Surname };
+            SpecificClanManager.AddClan(line);
+            clan.SetSpecificClan(line);
+            p.InitialPersonalIdentity(line);
+            var surname=clan.Surname;
+            var full=p.Name;
+            for(int round=0;round<2;round++)
+            {
+                w=EmpireSave.Decode(EmpireSave.Encode(w),w.Map.Clone());
+                w.Activate();
+                clan=w.Clans[clan.Id];
+                p=w.People[p.Id];
+                Check(clan.GetSpecificClan()?.id==line.id && p.Clan==clan,"surname fixture still attached to this family");
+                SpecificClanManager.SyncAllVanillaClanNames();
+                Check(clan.Surname==surname && p.Name==full,"load must not append a clan title to a member surname");
+            }
+            clan.Name="旧名";
+            SpecificClanManager.SyncAllVanillaClanNames();
+            Check(clan.Name!="旧名" && clan.Name.StartsWith(surname,StringComparison.Ordinal),"keep repairing stale clan labels");
+            Console.WriteLine($"PASS clan surname ({checks} checks)");
+        }
+        finally { PortedSystems.Enabled=enabled; EmpireWorld.Current=null; }
+    }
+
     // A deceased person can retain the age at which they joined the clan.
     // In month 240 the grandmother died at 60. She joined the roll at 40.
     public static void ClanDates()

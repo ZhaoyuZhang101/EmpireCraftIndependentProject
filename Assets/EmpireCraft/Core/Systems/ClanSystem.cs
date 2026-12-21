@@ -1258,6 +1258,10 @@ public static class SpecificClanManager
         foreach (Clan clan in EmpireWorld.Current.Clans.ToList())
         {
             string before = clan?.Name;
+            // The host also uses Clan.Name as its raw surname. A matching surname
+            // must not acquire the localized clan suffix when the index is rebuilt.
+            if (EmpireWorld.Current.Lives.LastMonth >= 0 && !string.IsNullOrEmpty(before) &&
+                before == clan.GetSpecificClan()?.VanillaClanName()) continue;
             SyncVanillaClanName(clan);
             if (clan?.Record != null && clan.Name != before) changed++;
         }

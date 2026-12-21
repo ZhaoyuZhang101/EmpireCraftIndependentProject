@@ -1,0 +1,10 @@
+diff --git a/Scripts/GeneralSystems/Clans/ClanSystem.cs b/Scripts/GeneralSystems/Clans/ClanSystem.cs
+--- a/Scripts/GeneralSystems/Clans/ClanSystem.cs
++++ b/Scripts/GeneralSystems/Clans/ClanSystem.cs
+@@ -1260,2 +1260,6 @@
+             string before = clan?.Name;
++            // The host also uses Clan.Name as its raw surname. A matching surname
++            // must not acquire the localized clan suffix when the index is rebuilt.
++            if (EmpireWorld.Current.Lives.LastMonth >= 0 && !string.IsNullOrEmpty(before) &&
++                before == clan.GetSpecificClan()?.VanillaClanName()) continue;
+             SyncVanillaClanName(clan);
