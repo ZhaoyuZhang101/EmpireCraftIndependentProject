@@ -7,7 +7,8 @@ internal static class CityAmenityRegression
 {
     sealed class Land : ICityGroundLimits
     {
-        public bool IsWater(double x,double y)=>false;
+        public bool Stream;
+        public bool IsWater(double x,double y)=>Stream && Math.Abs(x)<.64;
         public bool IsSteep(double x,double y)=>false;
         public bool StopRoad(double x,double y)=>false;
     }
@@ -77,10 +78,117 @@ internal static class CityAmenityRegression
                 Check(CityGeometry.SegmentDistance(part.Position,a,b,out _)>=1.02+Math.Min(1.2,part.Radius),
                     "garden promenade crosses "+part.Kind+" "+part.Position);
         }
-        foreach(var part in art)
-            for(int i=1;i<lawn.Walk.Length;i++)
-                Check(CityGeometry.SegmentDistance(part.Position,lawn.Walk[i-1],lawn.Walk[i],out _)>=1.37+Math.Min(1.2,part.Radius),
-                    "garden entrance crosses "+part.Kind);
+        Check(lawn.Entrances.Length>0 && lawn.Entrances[0]==lawn.Walk &&
+            art.Count(t=>t.Kind==CityGardenKind.Pavilion)<=1,"ambiguous centre");
+        foreach(var path in lawn.Entrances)
+        {
+            Check(loop.Contains(path[1]) && district.Greenways.Count(line=>line==path)==1 && district.IsCommonWalk(path),
+                "park path is not attached to the circuit");
+            foreach(var part in art)
+                for(int i=1;i<path.Length;i++)
+                    Check(CityGeometry.SegmentDistance(part.Position,path[i-1],path[i],out _)>=1.37+Math.Min(1.2,part.Radius),
+                        "garden entrance crosses "+part.Kind);
+        }
+    }
+
+    // An existing house and the end of a lane are inside the convex hull
+    // of the four gardens. They must survive the consolidation unchanged.
+    static void ParkBlocks()
+    {
+        static CityCommon Plot(double x,double y,double dx,double dy)
+        {
+            var p=new CityPoint(x,y);
+            var outwards=new CityPoint(dx,dy);
+            return new CityCommon{Centre=p,Kerb=p+outwards*28,Walk=new[]{p+outwards*31,p},
+                Bound=CityGeometry.Quad(p,new CityPoint(1,0),20,20)};
+        }
+        static CityGrowth Town()=>new(new CitySite{Terrain=new Land(),Seed=51,HalfExtent=240});
+        CityLayout Plan()
+        {
+            var city=Town();
+            var sheet=new CityLayout();
+            var plots=new List<CityCommon>{Plot(0,0,0,1),Plot(42,0,1,0),Plot(-42,0,-1,0),
+                Plot(0,-42,0,-1),Plot(0,58,0,1)};
+            var house=CityGeometry.Quad(new CityPoint(-32,-31),new CityPoint(1,0),5,5);
+            var busy=new CityParcelIndex();
+            busy.Add(house);
+            city.Graph.Insert(new CityPoint(35,-88),new CityPoint(35,-30),StreetClass.Street,3);
+            CityAmenities.PublishGardens(city,sheet,busy,new CityParcelIndex(),plots);
+            Check(sheet.Commons.Count==2,"a connected block should share one park and the distant park stay independent");
+            var park=sheet.Commons.Single(g=>g.Entrances.Length==4);
+            Check(!busy.Occupies(park.Bound) && !CityLayout.OnRoad(city.Graph,park.Bound),"new lawn swallowed a house or a lane");
+            Check(CityGeometry.SignedArea(park.Bound)>=6400 && park.Pavilion!=null,"lost usable space or the park shelter");
+            foreach(var g in plots.Take(4))
+                Check(CityGeometry.Contains(park.Bound,g.Centre) && park.Entrances.Any(e=>e[0].Equals(g.Walk[0])),
+                    "old lawn or access lost");
+            foreach(var g in sheet.Commons)CheckCommon(sheet,g);
+            // Both arms of every T and the last steps to the pavilion
+            // have to stay pale when the green entrance casing is drawn.
+            var viewport=new CityMapViewport(park.Centre,680,680,5);
+            var paper=new GoogleMaps2DRenderer(city,sheet,null).Draw(viewport,CityTheme.Streets);
+            bool Paved(CityPoint location)
+            {
+                var p=viewport.Pixel(location);
+                int index=4*((viewport.Height-1-(int)p.Y)*viewport.Width+(int)p.X);
+                return paper.Pixels[index]>231 && paper.Pixels[index+1]>229;
+            }
+            Check(Paved(park.Centre+park.Axis*2.56),"paper map omits the walk to the pavilion");
+            foreach(var path in park.Entrances)
+            {
+                int k=Array.IndexOf(park.Circuit,path[1]);
+                var next=park.Circuit[k+1];
+                Check(Paved(path[1]+(next-path[1]).Normalized*1.07),"entrance casing interrupts the printed loop");
+            }
+            return sheet;
+        }
+        var first=Plan().Commons[0];var second=Plan().Commons[0];
+        Check(first.Bound.SequenceEqual(second.Bound) && first.Circuit.SequenceEqual(second.Circuit),
+            "non-deterministic park outline");
+        var barrier=new CityParcelIndex();
+        barrier.Add(CityGeometry.Quad(default,new CityPoint(1,0),.7,28));
+        var separate=new CityLayout();
+        CityAmenities.PublishGardens(Town(),separate,barrier,new CityParcelIndex(),
+            new List<CityCommon>{Plot(-21,0,-1,0),Plot(21,0,1,0)});
+        Check(separate.Commons.Count==2,"park across protected land");
+        var stream=new CityGrowth(new CitySite{Terrain=new Land{Stream=true},Seed=51,HalfExtent=240});
+        var banks=new CityLayout();
+        CityAmenities.PublishGardens(stream,banks,new CityParcelIndex(),new CityParcelIndex(),
+            new List<CityCommon>{Plot(-21,0,-1,0),Plot(21,0,1,0)});
+        Check(banks.Commons.Count==2,"joined greens across a narrow stream");
+        var alley=Town();
+        alley.Graph.Insert(new CityPoint(0,-50),new CityPoint(0,50),StreetClass.Lane,3);
+        var street=new CityLayout();
+        CityAmenities.PublishGardens(alley,street,new CityParcelIndex(),new CityParcelIndex(),
+            new List<CityCommon>{Plot(-21.96,0,-1,0),Plot(21.96,0,1,0)});
+        Check(street.Commons.Count==2,"joined gardens on opposite sides of a lane");
+        // The same reserve can be surveyed in either direction and far
+        // from the local origin. All welds must survive those rotations.
+        int entries=0;
+        for(int sample=0;sample<20;sample++)
+        {
+            double angle=sample*.71;
+            var offset=new CityPoint(28,-33);
+            var plots=new List<CityCommon>();
+            int count=2+sample%5;
+            for(int i=0;i<count;i++)
+            {
+                var p=Plot((i-(count-1)*.5)*(40.5+sample%4),0,0,(i%2)*2-1);
+                CityPoint Rotate(CityPoint at)=>offset+at.Rotate(angle);
+                p.Centre=Rotate(p.Centre);p.Kerb=Rotate(p.Kerb);
+                p.Bound=p.Bound.Select(Rotate).ToArray();p.Walk=p.Walk.Select(Rotate).ToArray();
+                plots.Add(p);
+            }
+            if((sample&1)!=0)plots.Reverse();
+            var sheet=new CityLayout();
+            CityAmenities.PublishGardens(Town(),sheet,new CityParcelIndex(),new CityParcelIndex(),plots);
+            Check(sheet.Commons.Count==1 && sheet.Commons[0].Entrances.Length==count,"broken chain "+sample);
+            var g=sheet.Commons[0];
+            CheckCommon(sheet,g);
+            Check(g.LawnInset.Length>=4 && g.LawnInset.All(p=>CityGeometry.Contains(g.Bound,p)) &&
+                g.Bound.All(p=>(p-g.Centre).Length<=g.Radius),"clipped or inverted grass border");
+            entries+=count;
+        }
+        Console.WriteLine($"PASS shared parks, {entries} rotated entrances, retained house, lane, stream and isolated park");
     }
 
     static void StreetCheck()
@@ -221,6 +329,7 @@ internal static class CityAmenityRegression
     internal static void Run()
     {
         Housing();
+        ParkBlocks();
         StreetCheck();
         var city=Grow(5);
         var plan=CityLayout.Build(city);

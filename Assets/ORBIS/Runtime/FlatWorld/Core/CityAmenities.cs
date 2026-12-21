@@ -10,6 +10,11 @@ namespace Orbis.Flat
         public CityPoint Kerb { get; internal set; }
         public CityPoint[] Walk { get; internal set; }
         public CityPoint[] Circuit { get; internal set; }=Array.Empty<CityPoint>();
+        // The principal walk continues to the benches. Every other street
+        // entrance ends on an exact vertex of the same pedestrian circuit.
+        public CityPoint[][] Entrances { get; internal set; }=Array.Empty<CityPoint[]>();
+        public double Radius { get; internal set; }
+        public CityPoint[] LawnInset { get; internal set; }
         public CityPoint? Pavilion { get; internal set; }
         public CityPoint Axis=>(Centre-Kerb).Normalized;
         public CityPoint Seat(int side)=>Centre+Axis.Perp*(side*2.78);
@@ -21,10 +26,12 @@ namespace Orbis.Flat
         public IReadOnlyList<CityCommon> Commons=>commons??(IReadOnlyList<CityCommon>)Array.Empty<CityCommon>();
         HashSet<CityPoint[]> residentialWalks;
         public bool IsResidentialWalk(CityPoint[] path)=>residentialWalks?.Contains(path)==true;
-        public bool IsCommonWalk(CityPoint[] path)
+        public bool IsCommonWalk(CityPoint[] path)=>CommonFor(path)!=null;
+        public CityCommon CommonFor(CityPoint[] path)
         {
-            if(commons!=null)foreach(var garden in commons)if(garden.Walk==path)return true;
-            return false;
+            if(commons!=null)foreach(var garden in commons)
+                foreach(var entrance in garden.Entrances)if(entrance==path)return garden;
+            return null;
         }
 
         internal void ReserveEntry(CityBuilding b)

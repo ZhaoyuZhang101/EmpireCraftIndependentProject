@@ -273,15 +273,21 @@ namespace Orbis.Flat
                         Border(lot.Outline,.71*design,PolicyInk(p.District.Policy),.8);
                 }
                 if(!Analytical)
-                foreach(var lawn in map.layout.Commons)
-                {
-                    Fill(lawn.Bound,0xC8E6C9);
-                    if(LogicalScale>.35)Path(lawn.Circuit,Math.Max(.92*scale,.46*design),0xFFF9EB);
-                }
+                    foreach(var lawn in map.layout.Commons)Fill(lawn.Bound,0xC8E6C9);
                 foreach(var route in map.layout.Greenways)
                 {Path(route,Math.Max(1.4*scale,2.3*design),0xA5D6A7);Path(route,Math.Max(.6*scale,.55*design),0xF8F6DF);}
                 if(!Analytical)
                 {
+                    // Carry the pale path through each entrance casing and
+                    // all the way to the pavilion, as on the street mesh.
+                    if(LogicalScale>.35)
+                    foreach(var lawn in map.layout.Commons)
+                    {
+                        double walk=Math.Max(.92*scale,.46*design);
+                        Path(lawn.Circuit,walk,0xFFF9EB);
+                        Line(lawn.Centre,lawn.Centre,Math.Max(3*scale,walk),0xFFF9EB);
+                        if(lawn.Pavilion is CityPoint roof)Line(lawn.Centre,roof,walk,0xFFF9EB);
+                    }
                     foreach(var yard in map.layout.GardenParts)
                     {
                         if(yard.Kind is CityGardenKind.Tablet or CityGardenKind.ParkSeat or CityGardenKind.FlowerBed)continue;

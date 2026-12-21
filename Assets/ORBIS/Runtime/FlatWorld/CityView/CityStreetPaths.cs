@@ -532,7 +532,7 @@ namespace Orbis.Flat
             Func<Vector2,bool> onApproach=null, (int own,float min,float max) projection=default,
             IReadOnlyList<TownCrowdRoute> occupied=null,bool allVisible=false,IReadOnlyList<TrunkWalk> trunkWalks=null,
             uint[] water=null,Func<CityPoint,CityPoint,bool> barrier=null,PavementDraft draft=null,
-            bool crewWaiting=false)
+            bool crewWaiting=false,IReadOnlyList<CityCommon> commons=null)
         {
             using var measure=buildFootpaths.Auto();
             this.engine = engine;
@@ -545,6 +545,9 @@ namespace Orbis.Flat
             // pre-sidewalk eras visit street nodes directly. Keep allocation
             // bounded for a small window looking into a much larger plan.
             int segments=era>=4 ? (footways?.Count??0) : source.Nodes.Count;
+            // Before sidewalks, a garden mouth lies on the surveyed street
+            // itself. Split only its pedestrian copy, never the traffic graph.
+            var parks=era<4?SharedStreetParks.Index(commons,source,origin,ref segments):null;
             // Keep the original bounded estimate for a direct jump with
             // no prepared welds. A surveyed approach uses its exact count.
             int capacity=Math.Clamp(segments+(segments+7)/8,128,era>=4 ? 8192 : 1024);
@@ -847,19 +850,37 @@ namespace Orbis.Flat
                     int count = Math.Max(1,(int)Math.Ceiling(span/35));
                     PointNode prev = null;
                     CityPoint last = default;
+                    var mouths=parks?.OnStreet(i);
                     for (int j=0;j<=count;j++)
                     {
                         var p = CityPoint.Lerp(a,b,j/(double)count);
                         if ((p-origin).Length > 610) { prev=null; continue; }
                         var here = At(j==0 ? e.A : j==count ? e.B : -1,p,width);
                         if (prev != null && (closed == null || !closed(last,p)))
-                            GraphNode.Connect(prev,here,(uint)Math.Max(1,Math.Ceiling(CityPoint.Distance(last,p)*1000)));
+                        {
+                            if(mouths!=null)
+                            foreach(var foot in mouths)
+                            {
+                                if(CityGeometry.SegmentDistance(foot,last,p,out _)>.0001)continue;
+                                var key=PavementKey(foot);
+                                if(prev.position==key)parks.Street[key]=prev;
+                                else if(here.position==key)parks.Street[key]=here;
+                                else
+                                {
+                                    var join=parks.Street[key]=At(-1,foot,width,false);
+                                    GraphNode.Connect(prev,join,PavementCost(last,foot));
+                                    prev=join;last=foot;
+                                }
+                            }
+                            GraphNode.Connect(prev,here,PavementCost(last,p));
+                        }
                         last = p;
                         prev = here;
                     }
                     ContinueRoad(start,e.A);
                     ContinueRoad(end,e.B);
                 }
+                parks?.Connect(At,closed);
             },sparse:false);
             points=new ArraySegment<PointNode>(graph.nodes,0,graph.nodeCount);
 #if UNITY_EDITOR

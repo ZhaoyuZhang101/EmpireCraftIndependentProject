@@ -52,8 +52,17 @@ namespace Orbis.Flat
             return true;
         }
 
+        static bool OffEntrances(CityCommon garden,CityPoint p,double gap)
+        {
+            foreach(var path in garden.Entrances)
+                for(int i=1;i<path.Length;i++)
+                    if(CityGeometry.SegmentDistance(p,path[i-1],path[i],out _)<gap)return false;
+            return true;
+        }
+
         void FurnishCommon(CityCommon g,uint seed)
         {
+            int court=gardenParts.Count;
             var axis=g.Axis;
             var q=g.Centre;
             // The seats face each other across the paved centre. The rear
@@ -71,6 +80,11 @@ namespace Orbis.Flat
             {
                 g.Pavilion=pavilion;
                 gardenParts.Add(new CityGardenPart(pavilion,axis.Perp,CityGardenKind.Pavilion,3.84,seed));
+            }
+            if(g.Entrances.Length>1)
+            {
+                PlantGlades(g,court,seed);
+                return;
             }
             // Short drifts follow the inner curve. Size them to the space
             // left between the two walks, the seating and the shelter. Keep
@@ -98,14 +112,63 @@ namespace Orbis.Flat
             }
         }
 
+        // Give a large green a few shaded glades beside the promenade.
+        // Space by walking distance, so a junction or short bend doesn't
+        // generate extra flower beds. Leave the middle open as meadow.
+        void PlantGlades(CityCommon garden,int first,uint seed)
+        {
+            var loop=garden.Circuit;
+            bool Plant(CityPoint p,CityPoint along,CityGardenKind kind,double radius,uint variant)
+            {
+                if(!CityGeometry.Contains(loop,p) || !OffCircuit(garden,p,radius+1.2) ||
+                    !OffEntrances(garden,p,radius+1.57) || (p-garden.Centre).Length<radius+5)return false;
+                for(int k=first;k<gardenParts.Count;k++)
+                    if((gardenParts[k].Position-p).Length<radius+gardenParts[k].Radius+.1)return false;
+                gardenParts.Add(new CityGardenPart(p,along,kind,radius,variant));
+                return true;
+            }
+
+            double until=15;
+            for(int i=1;i<loop.Length;i++)
+            {
+                until-=(loop[i]-loop[i-1]).Length;
+                if(until>0)continue;
+                seed=unchecked(seed*1664525u+1013904223u);
+                until+=33+seed%19;
+                var dir=(loop[i]-loop[i-1]).Normalized;
+                var inward=dir.Perp;
+                var at=loop[i-1]+inward*(7+seed%5);
+                for(int k=0;k<4;k++)
+                {
+                    var delta=CityPoint.FromAngle(k*2.39+seed%7,k==0?0:5.65+k*.46);
+                    Plant(at+delta,dir,k==0?CityGardenKind.Grove:CityGardenKind.Avenue,2.5,seed+(uint)k*47);
+                }
+                var bed=loop[i-1]+inward*3.25+dir*9;
+                for(int k=-1;k<=1;k++)
+                    Plant(bed+dir*(2.58*k),dir,CityGardenKind.FlowerBed,1.22,seed);
+            }
+        }
+
         internal void AddGarden(CityCommon garden,uint seed)
         {
             (commons??=new List<CityCommon>()).Add(garden);
-            LayCircuit(garden);
-            greenways.Add(garden.Walk);
+            if(garden.Entrances.Length==0)
+            {
+                LayCircuit(garden);
+                garden.Entrances=new[]{garden.Walk};
+            }
             heritageIndex??=new CityParcelIndex();
             heritageIndex.Add(garden.Bound);
-            heritageIndex.Strip(garden.Kerb,garden.Centre,1.62,double.PositiveInfinity);
+            foreach(var corner in garden.Bound)
+                garden.Radius=Math.Max(garden.Radius,(corner-garden.Centre).Length);
+            foreach(var path in garden.Entrances)
+            {
+                greenways.Add(path);
+                if(path==garden.Walk)
+                    heritageIndex.Strip(garden.Kerb,garden.Centre,1.62,double.PositiveInfinity);
+                else
+                    heritageIndex.Strip(path[0],path[1],1.62,double.PositiveInfinity);
+            }
             gardenParts??=new List<CityGardenPart>();
             FurnishCommon(garden,seed);
 
@@ -123,10 +186,11 @@ namespace Orbis.Flat
                 {
                     seed=unchecked(seed*1664525u+1013904223u);
                     var p=CityPoint.Lerp(last,corner,(i+.34+.28*(seed%37)/37)/count);
-                    var inside=(garden.Centre-p).Normalized;
+                    bool large=garden.Entrances.Length>1;
+                    var inside=large?(corner-last).Normalized.Perp:(garden.Centre-p).Normalized;
                     p+=inside*(3.6+(seed%13)*.14);
-                    if((p-garden.Centre).Length<4.1 || CityGeometry.SegmentDistance(p,garden.Kerb,garden.Centre,out _)<3.7)continue;
-                    bool fits=OffCircuit(garden,p,2.6);
+                    if((p-garden.Centre).Length<4.1 || !OffEntrances(garden,p,3.94))continue;
+                    bool fits=OffCircuit(garden,p,large?3.56:2.6) && (!large || CityGeometry.Contains(ring,p));
                     for(int k=0;k<ring.Length && fits;k++)
                         if(CityGeometry.SegmentDistance(p,ring[k],ring[(k+1)%ring.Length],out _)<2.42)fits=false;
                     for(int k=first;k<gardenParts.Count && fits;k++)
@@ -173,12 +237,16 @@ namespace Orbis.Flat
                     return k!=0?k:a.centre.Y.CompareTo(b.centre.Y);
                 });
                 int budget=Math.Clamp((int)(Math.Sqrt(people)/13),2,28);
+                // Reserve the same surveyed lawns and ramps during selection.
+                // Hold back paths and furniture until the block is complete.
+                var plots=new List<CityCommon>(budget);
+                var reserved=new CityParcelIndex();
                 var near=new List<CityPoint>();
                 var access=new List<(double distance,CityPoint foot,CityPoint kerb)>();
                 foreach(var (_,p) in choices)
                 {
                     if(budget<=0)break;
-                    if(occupied.Blocked(p,p,8.1))continue;
+                    if(occupied.Blocked(p,p,8.1) || reserved.Blocked(p,p,8.1))continue;
                     access.Clear();
                     foreach(int id in graph.Nearby(p,p,70))
                     {
@@ -203,26 +271,26 @@ namespace Orbis.Flat
                     {
                         var axis=(p-kerb).Normalized;
                         var ramp=CityGeometry.Quad((p+kerb)*.5,axis,d*.5-.16,1.62);
-                        if(occupied.Occupies(ramp) || green.Occupies(ramp) || city.Site.Interferes(ramp) ||
+                        if(reserved.Occupies(ramp) || occupied.Occupies(ramp) || green.Occupies(ramp) ||
+                            city.Site.Interferes(ramp) ||
                             CityLayout.OnRoad(graph,ramp,.04) || !CityLayout.OnLand(city,(kerb+p)*.5,ramp) ||
                             city.StandingMasonry?.Occupies(ramp)==true || !CityLayout.GroundOnBank(city,ramp))continue;
-                        var bound=Fit(p,axis,near);
+                        var bound=Fit(p,axis,near,reserved);
                         if(bound==null)continue;
-                        var walk=new[]{foot,p};
-                        sheet.AddGarden(new CityCommon{Centre=p,Bound=bound,Kerb=kerb,Walk=walk},
-                            (uint)CityRng.Hash(city.Site.Seed,(long)(p.X*10),(long)(p.Y*10)));
-                        occupied.Add(bound);
-                        occupied.Add(ramp);
+                        plots.Add(new CityCommon{Centre=p,Bound=bound,Kerb=kerb,Walk=new[]{foot,p}});
+                        reserved.Add(bound);
+                        reserved.Add(ramp);
                         budget--;
                         break;
                     }
                 }
+                PublishGardens(city,sheet,occupied,green,plots);
             }
 
             // Intersect a chamfered lawn with the supporting lines of nearby
             // parcels and streets. Check the actual polygon after clipping,
             // including road end caps, protected lots and inland water.
-            CityPoint[] Fit(CityPoint p,CityPoint axis,List<CityPoint> near)
+            CityPoint[] Fit(CityPoint p,CityPoint axis,List<CityPoint> near,CityParcelIndex reserved)
             {
                 var graph=city.Graph;
                 const double radius=32;
@@ -246,6 +314,8 @@ namespace Orbis.Flat
                 }
                 occupied.NearbyEaves(p,radius+1.5,near);
                 foreach(var v in near)Trim(v,1.25);
+                reserved.NearbyEaves(p,radius+1.5,near);
+                foreach(var v in near)Trim(v,1.25);
                 green.NearbyEaves(p,radius+1.5,near);
                 foreach(var v in near)Trim(v,.8);
                 foreach(int id in graph.Nearby(p,p,radius+20))
@@ -257,24 +327,30 @@ namespace Orbis.Flat
                 }
                 if(poly.Count<3 || CityGeometry.SignedArea(poly)<189 || !CityGeometry.Contains(poly,p))return null;
                 var ring=poly.ToArray();
-                if(occupied.Occupies(ring) || green.Occupies(ring) || CityLayout.OnRoad(graph,ring) ||
-                    CityLayout.OnWall(city,ring) || !CityLayout.OnLand(city,p,ring) ||
-                    !CityLayout.GroundOnBank(city,ring))return null;
-                // District ownership is proven for rectangles. Use a full
-                // enclosing title instead of testing only the garden corners.
-                CityGeometry.OrientedBox(poly,out var origin,out var u,out var v2,out double w,out double h);
-                var centre=origin+u*(w*.5)+v2*(h*.5);
-                if(city.Site.Interferes(CityGeometry.Quad(centre,u,w*.5,h*.5)))return null;
-                var land=graph.Survey??city.Site.Terrain;
-                if(land!=null)
-                    for(double x=1;x<w;x+=3)
-                    for(double y=1;y<h;y+=3)
-                    {
-                        var q=origin+u*x+v2*y;
-                        if(CityGeometry.Contains(ring,q) && (land.IsWater(q.X,q.Y) || land.IsSteep(q.X,q.Y)))return null;
-                    }
-                return ring;
+                return !reserved.Occupies(ring) && GardenClear(city,occupied,green,p,ring)?ring:null;
             }
+        }
+
+        static bool GardenClear(CityGrowth city,CityParcelIndex occupied,CityParcelIndex green,
+            CityPoint p,CityPoint[] ring)
+        {
+            if(occupied.Occupies(ring) || green.Occupies(ring) || CityLayout.OnRoad(city.Graph,ring) ||
+                CityLayout.OnWall(city,ring) || !CityLayout.OnLand(city,p,ring) ||
+                !CityLayout.GroundOnBank(city,ring))return false;
+            // District ownership is proven for rectangles. Use a full
+            // enclosing title instead of testing only the garden corners.
+            CityGeometry.OrientedBox(ring,out var origin,out var u,out var v2,out double w,out double h);
+            var centre=origin+u*(w*.5)+v2*(h*.5);
+            if(city.Site.Interferes(CityGeometry.Quad(centre,u,w*.5,h*.5)))return false;
+            var land=city.Graph.Survey??city.Site.Terrain;
+            if(land!=null)
+                for(double x=1;x<w;x+=3)
+                for(double y=1;y<h;y+=3)
+                {
+                    var q=origin+u*x+v2*y;
+                    if(CityGeometry.Contains(ring,q) && (land.IsWater(q.X,q.Y) || land.IsSteep(q.X,q.Y)))return false;
+                }
+            return true;
         }
     }
 }

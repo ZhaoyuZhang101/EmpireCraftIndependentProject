@@ -24,9 +24,16 @@ namespace Orbis.Flat
                 if(GardenStrip(b))count+=4;
             }
             foreach(var garden in layout.Commons)
-                if((garden.Centre-centre).Length<extent*1.415+50)
-                    count+=garden.Bound.Length*2+28+(garden.Circuit.Length-1)*(low?2:4)+(garden.Pavilion!=null?4:0);
+                if(GardenVisible(garden,centre,extent))
+                    count+=garden.Bound.Length*2+28+(garden.Circuit.Length-1)*(low?2:4)+
+                        (garden.Pavilion!=null?4:0)+garden.Entrances.Length*24+8;
             return count;
+        }
+
+        static bool GardenVisible(CityCommon garden,CityPoint centre,double extent)
+        {
+            var v=garden.Centre-centre;
+            return Math.Max(Math.Abs(v.X),Math.Abs(v.Y))<=extent+Math.Max(50,garden.Radius);
         }
 
         static bool FrontVisible(CityBuilding b,CityPoint centre,double extent)
@@ -67,12 +74,16 @@ namespace Orbis.Flat
             foreach(var garden in layout.Commons)
             {
                 var p=garden.Centre;
-                if(Math.Max(Math.Abs(p.X-centre.X),Math.Abs(p.Y-centre.Y))>extent+50)
+                if(!GardenVisible(garden,centre,extent))
                 {WholePlan=false;continue;}
                 var along=(p-garden.Kerb).Normalized;
                 var lawn=new List<CityPoint>(garden.Bound);
-                Floor(lawn,.035f,C(114,132,81),Surface.Grass,along);
-                for(int i=0;i<lawn.Count;i++)lawn[i]=CityPoint.Lerp(lawn[i],p,.042);
+                if(garden.LawnInset==null || garden.LawnInset.Length>0)
+                {
+                    Floor(lawn,.035f,C(114,132,81),Surface.Grass,along);
+                    for(int i=0;i<lawn.Count;i++)
+                        lawn[i]=garden.LawnInset==null?CityPoint.Lerp(lawn[i],p,.042):garden.LawnInset[i];
+                }
                 Floor(lawn,.041f,C(137,163,95),Surface.Grass,along);
                 var landing=new List<CityPoint>(14);
                 for(int i=0;i<14;i++)landing.Add(p+CityPoint.FromAngle(i*Math.PI/7,3.4));
@@ -140,11 +151,14 @@ namespace Orbis.Flat
         void PaveGreenways(CityGrowth city,CityLayout layout,CityPoint centre,double extent)
         {
             PaveFrontages(city,layout,centre,extent);
+            HashSet<CityCommon> connected=null;
             foreach(var spine in layout.Greenways)
             {
                 if(spine.Length<2)continue;
                 var a=spine[0];var exit=spine[1];
-                if(Math.Max(Math.Abs(a.X-centre.X),Math.Abs(a.Y-centre.Y))>extent+170)
+                var garden=layout.CommonFor(spine);
+                if(Math.Max(Math.Abs(a.X-centre.X),Math.Abs(a.Y-centre.Y))>extent+170 &&
+                    (garden==null || !GardenVisible(garden,centre,extent)))
                     {WholePlan=false;continue;}
                 var u=(exit-a).Normalized;
                 var end=a+u*Math.Min(25,(exit-a).Length);
@@ -162,6 +176,7 @@ namespace Orbis.Flat
                 if(first>=0)
                 {
                     Cut(first,start);
+                    if(garden!=null)(connected??=new HashSet<CityCommon>()).Add(garden);
                     ParkConnections++;
                 }
                 else
@@ -177,7 +192,10 @@ namespace Orbis.Flat
                         pad=Math.Max(pad,city.Graph.PavedHalfWidth(e.Class));
                     }
                     if(pad==0 || (exit-a).Length<pad+.1)continue;
-                    start=a+u*pad;
+                    // At a round road end the two corners of a straight
+                    // ramp miss the curved kerb. Tuck the apron under the
+                    // higher road surface without moving the A* junction.
+                    start=a+u*(garden!=null?pad-2.05:pad);
                 }
                 var last=start;
                 for(int k=1;k<spine.Length;k++)
@@ -195,7 +213,7 @@ namespace Orbis.Flat
                     var curb=CityGeometry.Quad(mid,axis,length*.5+.08,1.45);
                     Floor(new List<CityPoint>(curb),.045f,C(132,124,102),Surface.Setts,axis);
                     Floor(new List<CityPoint>(path),.052f,C(221,207,176),Surface.Flags,axis);
-                    if(first>=0)Footways.Add((last,p,1.18f));
+                    if(first>=0 && (garden==null || k==1))Footways.Add((last,p,1.18f));
                     last=p;
                 }
                 // A rounded gravel landing, not a street with a painted
@@ -203,8 +221,15 @@ namespace Orbis.Flat
                 var cap=new List<CityPoint>(16);
                 for(int i=0;i<16;i++)cap.Add(last+CityPoint.FromAngle(i*Math.PI/8,1.36));
                 Floor(cap,.053f,C(218,204,174),Surface.Flags,u);
-                foreach(var garden in layout.Commons)
-                    if(garden.Walk==spine){PaveCircuit(garden,first>=0);break;}
+            }
+            // A secondary gate can be the only one meeting a sidewalk.
+            // Publish one ring after all street-side cuts have been made.
+            foreach(var garden in layout.Commons)
+            {
+                if(!GardenVisible(garden,centre,extent))continue;
+                bool linked=connected?.Contains(garden)==true;
+                if(linked)Footways.Add((garden.Circuit[0],garden.Centre,1.18f));
+                PaveCircuit(garden,linked);
             }
         }
     }

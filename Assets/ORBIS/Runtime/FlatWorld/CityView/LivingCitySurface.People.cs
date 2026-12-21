@@ -370,7 +370,7 @@ namespace Orbis.Flat
                 EndPavementSurvey();
                 routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,FixedFootpath,footways,crossings,
                     walkSheets.Count==0 ? null : OnApproach,(ownWalks?.Count??0,min,max),occupiedWalks,allVisible,trunkWalks,
-                    water,clear ? null : FixedFootBarrier,prepared,workStarts!=null);
+                    water,clear ? null : FixedFootBarrier,prepared,workStarts!=null,plan.Layout.Commons);
                 ProfileActivation(routes,prepared?.Rows??0);
                 occupiedWalks.Clear();
                 continuingWalks.Clear();

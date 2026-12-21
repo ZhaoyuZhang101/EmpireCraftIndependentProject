@@ -72,6 +72,7 @@ namespace Orbis.Flat
             var view=demo.Streets;
             CheckStreetRuler(site,"district",2.35f);
             Shot("earth-district");
+            if(map.Width==256)await CheckParkBlock(unit);
             await CentreOn(site.Location,unit*13);
             await Frames(16);
             CheckStreetRuler(site,"detail",13);

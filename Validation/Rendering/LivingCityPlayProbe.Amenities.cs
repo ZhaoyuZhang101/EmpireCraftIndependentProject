@@ -10,14 +10,15 @@ namespace Orbis.Flat
     {
         // Check the actual two pavements across the bevel. A centreline
         // can be connected while both corners of the entrance are floating.
-        internal int CheckParkLip(CityCommon garden)
+        internal int CheckParkLip(CityCommon garden)=>CheckParkLip(garden.Kerb,garden.Axis);
+        internal int CheckParkLip(CityPoint kerb,CityPoint u)
         {
-            var u=garden.Axis;var v=u.Perp;
+            var v=u.Perp;
             int misses=0;
             for(int across=-8;across<=8;across++)
             for(int along=-20;along<=10;along++)
             {
-                var q=garden.Kerb+u*(along*.10)+v*(across*.16);
+                var q=kerb+u*(along*.10)+v*(across*.16);
                 bool hit=false;
                 static double Side(Vector3 a,Vector3 b,CityPoint p)=>
                     (b.x-a.x)*(p.Y-a.z)-(b.z-a.z)*(p.X-a.x);
