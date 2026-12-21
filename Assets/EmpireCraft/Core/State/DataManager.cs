@@ -135,6 +135,7 @@ public static class DataManager
         var clanById = EmpireWorld.Current.Clans.ToDictionary(c => c.Key);
         var warById = EmpireWorld.Current.LiveWars.ToDictionary(w => w.Key);
         var religionById = EmpireWorld.Current.Religions.ToDictionary(r => r.Key);
+        PortedSave.RestoreCityLeaders(EmpireWorld.Current, saveData.city_leaders);
         CulturePatch.ImportCultureBindings(saveData.cultureBindings);
         // 没记绑定的旧档里混进字表名的起名模板重套(见 TemplateNameRepair)
         Guarded("起名模板修复", TemplateNameRepair.RepairCultures);
@@ -628,6 +629,7 @@ public static class DataManager
         saveData.empireDatas = new List<EmpireData>(ModClass.EMPIRE_MANAGER.Count);
         saveData.empireCoreDatas = EmpireCoreManager.EmpireCores.Values.Where(c => c != null).ToList();
         saveData.kingdomTitleDatas = new List<KingdomTitleData>(ModClass.KINGDOM_TITLE_MANAGER.Count);
+        saveData.city_leaders = PortedSave.CityLeadersOf(EmpireWorld.Current);
         saveData.cultureBindings = CulturePatch.ExportCultureBindings();
         saveData.cultureInstitutionStates = InstitutionSystem.ExportCultureStates();
         saveData.cultureTechStates = TechnologySystem.ExportStates();

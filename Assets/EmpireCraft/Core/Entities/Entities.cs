@@ -172,7 +172,7 @@ namespace EmpireCraft.Core
         // rules (the city's OccupiedStatus), so these stay empty; the mod clears them alongside its own.
         public readonly Dictionary<Realm,int> _capturing_units=new Dictionary<Realm,int>();
         public Realm being_captured_by=>null;
-        // The local governor. Not saved yet: nothing appoints one until the office systems are ported.
+        // The live governor is saved separately from the local office, which may have no holder.
         public Person Leader;
         public bool HasLeader()=>Leader!=null&&Leader.Alive;
         public void SetLeader(Person leader,bool announce=false)

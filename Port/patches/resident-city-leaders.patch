@@ -1,0 +1,20 @@
+diff --git a/Scripts/Data/DataManager.cs b/Scripts/Data/DataManager.cs
+--- a/Scripts/Data/DataManager.cs
++++ b/Scripts/Data/DataManager.cs
+@@ -137,2 +137,3 @@
+         var religionById = EmpireWorld.Current.Religions.ToDictionary(r => r.Key);
++        PortedSave.RestoreCityLeaders(EmpireWorld.Current, saveData.city_leaders);
+         CulturePatch.ImportCultureBindings(saveData.cultureBindings);
+@@ -596,2 +597,3 @@
+         saveData.kingdomTitleDatas = new List<KingdomTitleData>(ModClass.KINGDOM_TITLE_MANAGER.Count);
++        saveData.city_leaders = PortedSave.CityLeadersOf(EmpireWorld.Current);
+         saveData.cultureBindings = CulturePatch.ExportCultureBindings();
+diff --git a/Scripts/Data/SaveData.cs b/Scripts/Data/SaveData.cs
+--- a/Scripts/Data/SaveData.cs
++++ b/Scripts/Data/SaveData.cs
+@@ -21,2 +21,5 @@
+     public List<CityExtraData> cityExtraData = new List<CityExtraData>();
++    // Entity governors can exist independently of the office roster.
++    public Dictionary<int, int> city_leaders;
++    public bool ShouldSerializecity_leaders() => city_leaders?.Count > 0;
+     public List<ClanExtraData> clanExtraData = new List<ClanExtraData>();

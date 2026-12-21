@@ -30,7 +30,7 @@ namespace EmpireCraft.Core
         // version 20 with named freight captains, version 19 with a later alliance accession,
         // version 18 with household journeys and identity, version 17 with personal histories,
         // version 16 with custom per-culture province names, version 15 with founded pioneer cities, version 14 with pioneer parties, version 12 with road parties, version 11 with personal vitals, version 10 with AW3 fusion data, version 9 with chronicle history, version 8 when there
-        // is ported state to carry, otherwise version 7.
+        // is ported state or an entity governor to carry, otherwise version 7.
         public static byte[] Encode(EmpireWorld w,int version=-1)
         {
             // A month being settled over several frames is finished first: a save never holds half of one.
@@ -44,7 +44,7 @@ namespace EmpireCraft.Core
             if(version<0 && w.CustomProvinceNameCount>0) version=16;
             if(version<0 && w.Cities.Exists(city=>city.PioneerMotherRealmId>=0)) version=15;
             if(version<0 && w.Pioneers.Count>0) version=14;
-            if(version<0)version=w.OverlandDispatches.Count>0?12:vitalCount>0?11:(w.AW3!=null&&w.AW3.HasData?10:(w.Chronicle!=null&&w.Chronicle.HasData?9:(w.PendingPortedState!=null||PortedSave.Applies(w)?8:7)));
+            if(version<0)version=w.OverlandDispatches.Count>0?12:vitalCount>0?11:(w.AW3!=null&&w.AW3.HasData?10:(w.Chronicle!=null&&w.Chronicle.HasData?9:(w.PendingPortedState!=null||PortedSave.Applies(w)||PortedSave.HasCityLeaders(w)?8:7)));
             if(version<1||version>Version)throw new ArgumentOutOfRangeException(nameof(version));
             b.Write(Magic);b.Write(version);
             b.Write(w.Map.Seed??"");b.Write(w.Map.Width);b.Write(w.Map.Height);b.Write(MapFingerprint(w.Map));

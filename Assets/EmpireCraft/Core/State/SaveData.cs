@@ -19,6 +19,9 @@ public class SaveData
     public List<ActorExtraData> actorsExtraData = new List<ActorExtraData>();
     public List<KingdomExtraData> kingdomExtraData = new List<KingdomExtraData>();
     public List<CityExtraData> cityExtraData = new List<CityExtraData>();
+    // Entity governors can exist independently of the office roster.
+    public Dictionary<int, int> city_leaders;
+    public bool ShouldSerializecity_leaders() => city_leaders?.Count > 0;
     public List<ClanExtraData> clanExtraData = new List<ClanExtraData>();
     // 时代名著挂在原版书上的扩展(见 BookExtension)
     public List<BookExtension.BookExtraData> bookExtraData = new List<BookExtension.BookExtraData>();

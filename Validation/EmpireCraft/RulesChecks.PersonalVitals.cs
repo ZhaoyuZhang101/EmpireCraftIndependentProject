@@ -5,6 +5,87 @@ using Orbis.Flat;
 
 public static partial class RulesChecks
 {
+    // The local office may be vacant even when an entity governs the city.
+    // Exercise live links that differ from the last census, including person zero.
+    public static void CityLeaderReload()
+    {
+        checks = 0;
+        GameData.Folder = DataFolder();
+        RuleData.Load();
+        bool enabled = PortedSystems.Enabled;
+        try
+        {
+            foreach (bool ported in new[] { false, true })
+            {
+                WorldLaws.Reset();
+                PortedSystems.Reset();
+                PortedSystems.Enabled = ported;
+                var w = new EmpireWorld(RoadMap("local governors"), 905);
+                w.Activate();
+                var realm = RoadRealm(w, 31, 15, "南城");
+                var city = realm.Capital;
+                var other = WorldOps.FoundCity(w, w.Map.Index(41, 15), realm, "东城");
+                var first = realm.Ruler;
+                var local = WorldOps.Birth(w, "本地", Sex.Female, first.Clan, city, ageYears: 31);
+                var visitor = WorldOps.Birth(w, "远客", Sex.Male, first.Clan, other, ageYears: 25);
+                Check(first.Id == 0 && first.City == city && city.Id == 0, "exercise both zero keys");
+                int localId = local.Id, visitorId = visitor.Id;
+
+                void RoundTrip(int id, string reason)
+                {
+                    int people = w.People.Count;
+                    var bytes = EmpireSave.Encode(w);
+                    var next = EmpireSave.Decode(bytes, w.Map.Clone());
+                    Check(EmpireSave.Encode(next).SequenceEqual(bytes), "inactive governor save changed");
+                    PortedSystems.Enabled = !ported;
+                    next.Activate();
+                    PortedSystems.Enabled = ported;
+                    next.Activate();
+                    w = next;
+                    city = w.Cities[0];
+                    other = w.Cities[1];
+                    Check(city.Leader == w.PersonByKey(id) && other.Leader == null && w.People.Count == people,
+                        $"city leader {reason}, ported={ported}, expected {id}, got {city.Leader?.Id}");
+                }
+
+                city.SetLeader(first);
+                RoundTrip(0, "zero");
+                RoundTrip(0, "second load");
+                w.Lives.Refresh();
+                Check(w.Lives.For(w.People[0]).Has(LifeRole.Governor), "census has governor");
+                city.RemoveLeader();
+                RoundTrip(-1, "dismissal after census");
+                city.SetLeader(w.People[localId]);
+                RoundTrip(localId, "appointment after census");
+                WorldOps.Death(w, w.People[localId]);
+                RoundTrip(-1, "death");
+                city.SetLeader(w.People[visitorId]);
+                RoundTrip(-1, "resident of another city");
+                Check(PortedSystems.TotalFaults == 0, "governor round trips must not fault");
+            }
+
+            PortedSystems.Enabled = true;
+            var map = FlatGenerator.Generate(256, 128, "EMPIRE-FINGERPRINT", TerrainPreset.Continents, default);
+            WorldLaws.Reset();
+            var start = EmpireRunner.Open(map, FMath.Seed(map.Seed));
+            EmpireSimulation.Month(start);
+            var saved = start.Cities.Select(c => c.Leader?.Id).ToArray();
+            Check(saved.Any(id => id.HasValue), "real opening appointed governors");
+            var clone = EmpireSave.Decode(EmpireSave.Encode(start), map.Clone());
+            clone.Activate();
+            Check(saved.SequenceEqual(clone.Cities.Select(c => c.Leader?.Id)), "active city governors restored");
+            EmpireSimulation.Month(clone);
+            Check(saved.SequenceEqual(clone.Cities.Select(c => c.Leader?.Id)), "do not replace each governor next month");
+            Check(PortedSystems.TotalFaults == 0 && EmpireInvariants.Check(clone).Count == 0, "real governor world");
+            Console.WriteLine($"PASS city leader reload ({saved.Length} cities, {checks} checks)");
+        }
+        finally
+        {
+            PortedSystems.Enabled = enabled;
+            EmpireWorld.Current = null;
+        }
+    }
+
     public static void PersonalVitals()
     {
         var map = FlatGenerator.Generate(128, 64, "PERSONAL-VITALS", TerrainPreset.Continents, default);

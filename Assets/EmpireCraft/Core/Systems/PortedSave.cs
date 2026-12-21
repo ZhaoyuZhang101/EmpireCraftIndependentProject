@@ -1,6 +1,9 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Collections.Generic;
+using System.Text;
+using Newtonsoft.Json;
 
 namespace EmpireCraft.Core
 {
@@ -20,9 +23,61 @@ namespace EmpireCraft.Core
     {
         public static bool Applies(EmpireWorld w) => PortedSystems.Enabled && w != null && ReferenceEquals(EmpireWorld.Current, w);
 
+        // The last census may predate a dismissal or appointment. Save the actual links.
+        static bool Local(EmpireWorld w, City c, Person p) =>
+            c != null && p != null && p.City == c && w.CityByKey(c.Id) == c && w.PersonByKey(p.Id) == p;
+
+        internal static bool HasCityLeaders(EmpireWorld w) => w.Cities.Exists(c => Local(w, c, c.Leader));
+
+        internal static Dictionary<int, int> CityLeadersOf(EmpireWorld w)
+        {
+            Dictionary<int, int> result = null;
+            foreach (var c in w.Cities)
+                if (Local(w, c, c.Leader)) (result ??= new Dictionary<int, int>()).Add(c.Id, c.Leader.Id);
+            return result;
+        }
+
+        internal static void RestoreCityLeaders(EmpireWorld w, Dictionary<int, int> leaders)
+        {
+            if (leaders == null) return;
+            foreach (var pair in leaders)
+            {
+                var city = w.CityByKey(pair.Key);
+                var person = w.PersonByKey(pair.Value);
+                // Reattach directly. SetLeader would also replace a freight captain.
+                if (Local(w, city, person)) city.Leader = person;
+            }
+        }
+
+        // A standalone world only needs the local links. Keep the existing compressed
+        // JSON section and avoid importing unrelated static systems on activation.
+        static bool RestoreLeadersOnly(EmpireWorld w, byte[] raw)
+        {
+            using var stream = new MemoryStream(raw);
+            using var text = new StreamReader(stream, Encoding.UTF8);
+            using var reader = new JsonTextReader(text);
+            try
+            {
+                if (!reader.Read() || reader.TokenType != JsonToken.StartObject ||
+                    !reader.Read() || reader.TokenType != JsonToken.PropertyName ||
+                    (string)reader.Value != nameof(SaveData.city_leaders)) return false;
+                if (!reader.Read() || reader.TokenType != JsonToken.StartObject) return false;
+                var links = JsonSerializer.CreateDefault().Deserialize<Dictionary<int, int>>(reader);
+                if (!reader.Read() || reader.TokenType != JsonToken.EndObject || reader.Read()) return false;
+                RestoreCityLeaders(w, links);
+                return true;
+            }
+            catch (JsonException) { return false; } // DataManager handles malformed save files.
+        }
+
         public static byte[] Capture(EmpireWorld w)
         {
-            if (!Applies(w)) return Array.Empty<byte>();
+            if (!Applies(w))
+            {
+                var links = w == null ? null : CityLeadersOf(w);
+                return links == null ? Array.Empty<byte>() :
+                    Pack(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new { city_leaders = links })));
+            }
             string folder = Folder();
             try
             {
@@ -36,10 +91,12 @@ namespace EmpireCraft.Core
         public static void Restore(EmpireWorld w, byte[] packed)
         {
             if (packed == null || packed.Length == 0 || !ReferenceEquals(EmpireWorld.Current, w)) return;
+            byte[] raw = Unpack(packed);
+            if (RestoreLeadersOnly(w, raw)) return;
             string folder = Folder();
             try
             {
-                File.WriteAllBytes(Path.Combine(folder, DataManager.EmpireCraftSaveFileName), Unpack(packed));
+                File.WriteAllBytes(Path.Combine(folder, DataManager.EmpireCraftSaveFileName), raw);
                 DataManager.LoadAll(folder);
                 ProvincialEconomy.Restore(w);
             }
