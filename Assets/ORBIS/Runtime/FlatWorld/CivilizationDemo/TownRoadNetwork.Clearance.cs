@@ -83,6 +83,22 @@ namespace Orbis.Flat
                     return true;
                 }
             }
+            // There may be no straight line from a public trunk through
+            // the farm belt. Keep the paid route and curve only its last leg.
+            if(link.Plan==null && link.Construction!=null && !link.Construction.UsesMountainPass &&
+                x.Village!=y.Village && path.Length>=3)
+            {
+                var village=x.Village?x:y;
+                var survey=x.Village?a:b;
+                var paid=link.Construction.Tiles;
+                if(paid.Length>2 && paid[x.Village?0:paid.Length-1]==village.Tile &&
+                    village.District!=null && village.Scale>0 && survey?.OpenVillage==true &&
+                    !survey.MeasuredGates && survey.Crops!=null && !survey.Pioneer)
+                {
+                    var bend=route.VillageFieldBend(path,x.Village,village,survey,width,startWidth,endWidth,corridor);
+                    if(bend!=null){path=bend;return true;}
+                }
+            }
             return false;
         }
 

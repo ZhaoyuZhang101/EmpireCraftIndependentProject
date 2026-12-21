@@ -95,6 +95,66 @@ namespace Orbis.Flat
 
     public sealed partial class TownMapRoad
     {
+        // Leave a public trunk on its tangent, turn inside the same dry
+        // village tile, then meet the first unmodified A* waypoint.
+        internal PlanetLocation[] VillageFieldBend(PlanetLocation[] path,bool first,TownSite village,
+            CityStreetAccess access,float width,float start,float end,
+            List<(TownSite site,CityStreetAccess access)> neighbours)
+        {
+            int tile=village.Tile;
+            if(approachMetre<=0 || (uint)tile>=(uint)world.Water.Length || world.Water[tile]!=WaterKind.Land ||
+                world.Buildings[tile]==Structure.Bridge)return null;
+            var next=path[first?1:path.Length-2];
+            var target=Local(village,next);
+            double half=tileAngle*Math.Max(width,Math.Max(start,end));
+            double best=double.PositiveInfinity;
+            PlanetLocation[] result=null;
+            foreach(var tip in access.Ends)
+            {
+                if(tip.Kind!=StreetClass.Trunk || tip.Point.Length<1)continue;
+                var mouth=tip.World(village);
+                if(TileAt(mouth)!=tile)continue;
+                for(double lead=48;lead<=108;lead+=30)
+                {
+                    var corner=tip.Point+tip.Out*lead;
+                    var leg=target-corner;
+                    double turn=Math.Atan2(CityPoint.Cross(tip.Out,leg),CityPoint.Dot(tip.Out,leg));
+                    double sweep=Math.Abs(turn);
+                    if(sweep<.05 || sweep>2.1)continue;
+                    double tan=Math.Tan(sweep*.5);
+                    double radius=Math.Min(44,Math.Min(lead-8,leg.Length*.4)/tan);
+                    if(radius<24)continue;
+                    double trim=radius*tan;
+                    double cost=lead+leg.Length-2*trim+radius*sweep;
+                    if(cost>=best)continue;
+                    var entry=corner-tip.Out*trim;
+                    var pivot=entry+tip.Out.Perp*(Math.Sign(turn)*radius);
+                    int count=Math.Max(2,(int)Math.Ceiling(sweep/(Math.PI/20)));
+                    var trial=new List<PlanetLocation>(path.Length+count+1){mouth};
+                    for(int i=0;i<=count;i++)
+                    {
+                        var p=pivot+(entry-pivot).Rotate(turn*i/count);
+                        var q=village.Offset(new UnityEngine.Vector2((float)p.X,(float)p.Y));
+                        if(!ClearSpan(new Leg(trial[trial.Count-1],q,0),tile,half))break;
+                        trial.Add(q);
+                    }
+                    if(trial.Count!=count+2 || !ClearSpan(new Leg(trial[trial.Count-1],next,0),-1,half))continue;
+                    if(first)trial.AddRange(new ArraySegment<PlanetLocation>(path,1,path.Length-1));
+                    else
+                    {
+                        trial.Reverse();
+                        trial.InsertRange(0,new ArraySegment<PlanetLocation>(path,0,path.Length-1));
+                    }
+                    var fitted=PreparePath(trial,half);
+                    if(fitted.Length==0 || !DryStreet(BuildRows(fitted,tileAngle,width,start,end),neighbours))continue;
+                    best=cost;
+                    result=trial.ToArray();
+                    break;
+                }
+            }
+            return result;
+        }
+
         // Two equal and opposite circular arcs leave the lane on its
         // bearing and meet the existing straight again at full tangency.
         // The lateral displacements cancel when 2 cos(beta)=1+cos(turn).

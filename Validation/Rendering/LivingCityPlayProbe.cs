@@ -79,6 +79,40 @@ namespace Orbis.Flat
         }
     }
 
+    internal sealed partial class CityMapLayer
+    {
+        // A private layer gives the probe a deterministic publication order.
+        internal void ValidationMarketSheet(TownSite town,CityStreetAccess access)
+        {
+            entries.Add(town.Key,new Entry{Site=town,Access=access});
+            StreetRevision++;
+        }
+    }
+
+    internal sealed partial class TownRoadNetwork
+    {
+        internal Link ValidationMarketLane(TownSite a,TownSite b,int[] route)
+        {
+            var tiles=(int[])route.Clone();
+            var job=EC.RoadConstructionProject.Create(1,map,a.Key,b.Key,a.Name,b.Name,a.Realm,a.Family,tiles);
+            var initial=new TownMapRoad(root,map,GateRoad(a,b,tiles),angle,null,tiles,
+                RegionalHalfWidth(a,b,false),.63f*a.Scale/angle,.63f*b.Scale/angle);
+            initial.SetBuildProgress(job.Progress);
+            var link=new Link{A=a,B=b,Road=initial,Construction=job,CrewId=job.ProjectId};
+            links.Add(link);
+            return link;
+        }
+
+        internal bool ValidationPublishLane(Link link)
+        {
+            var prior=link.Road;
+            JoinPublishedStreets();
+            return link.Road!=prior && link.Road.IsPrinted && link.Road.DryMarket(corridor) &&
+                link.AccessA==StreetMaps.Access(link.A.Key) && link.AccessB==StreetMaps.Access(link.B.Key) &&
+                link.RejectedA==null && link.RejectedB==null;
+        }
+    }
+
     [InitializeOnLoad]
     public static partial class LivingCityPlayProbe
     {
@@ -836,6 +870,112 @@ namespace Orbis.Flat
             maps.Surroundings(road.At(.5f),road.TotalLength*.5+Mathf.PI*2/app.World.Width,nearby);
             foreach(var other in nearby)
                 if(other.site.Key!=a.Key && other.site.Key!=b.Key)Capture(other.site,other.access);
+        }
+
+        // -cityMode MarketLane. Check the entire rounded ribbon, including
+        // the unbuilt portion, independently of the route finder's clearance.
+        static (int roofs,int fields,int walls) MarketContacts(TownMapRoad road,TownSite town,CityStreetAccess access)
+        {
+            CityPoint Point(PlanetLocation p){var v=town.LocalMetres(p);return new CityPoint(v.x,v.y);}
+            var strip=new List<CityPoint[]>();
+            for(int i=1;i<road.SurveyRows;i++)
+            {
+                var p=road.StripAt(i-1);var q=road.StripAt(i);
+                strip.Add(new[]{Point(p.left),Point(p.right),Point(q.right),Point(q.left)});
+            }
+            int Hits(CityParcelIndex index)
+            {
+                int hits=0;
+                index?.VisitFootprints(poly=>{if(strip.Any(q=>CityGeometry.ConvexOverlap(poly,q)))hits++;});
+                return hits;
+            }
+            return (Hits(access.Parcels),Hits(access.Crops),Hits(access.Curtains));
+        }
+
+        static void CheckMarketLane()
+        {
+            app.SetFieldSaveTestPause(true);
+            var sites=demo.ChartSites;
+            var towns=new[]{17,-58,-41,-18}.Select(key=>sites.Single(s=>s.Key==key)).ToArray();
+            var seat=towns[0];var village=towns[1];
+            Check(app.World.Width==512 && seat.Tile==59793 && village.Tile==61849 &&
+                seat.City==village.City && !seat.Village && village.Village,"wrong market lane world");
+            var sheets=new Dictionary<TownSite,CityStreetAccess>();
+            foreach(var town in towns)
+            {
+                // Rebuild the two E2 sheets and the two E0 neighbours from
+                // this world, without changing PreviewEra or moving the camera.
+                int era=town==seat || town==village ? 2 : 0;
+                var local=demo.DevelopmentAt(town.Key);
+                int live=CityViewBuilder.StreetEra(town,local);
+                var ground=CityViewBuilder.MakeSite(town,local,sites,null,era);
+                var steps=ground.UnwalledVillage ? new List<(int,int)>{(era,town.Population)} :
+                    CityViewBuilder.Plan(CityViewBuilder.History(town,live,record:false),live,era);
+                var sizes=CityViewStage.MeasureModels(town.ArchitectureFamily??town.Family);
+                var plan=CityViewBuilder.Grow(ground,town.Name,steps,sizes);
+                if(plan.Error!=null)throw plan.Error;
+                var access=new CityStreetAccess(plan.City,plan.Layout,CityMapRaster.Extent(plan.City,plan.Layout));
+                sheets.Add(town,access);
+                Report($"MARKET-SHEET #{town.Key} E{access.Era} measured={access.MeasuredGates} "+
+                    $"structures={access.Structures} streets={plan.City.Graph.Edges.Count(e=>e.Alive)}");
+                Check(access.Era==era && access.HasStreets && (town==seat ? access.StoneGates && access.Curtains!=null :
+                    access.OpenVillage && access.Crops!=null) && (town!=village || access.Structures==14),
+                    "missing market gate, village frontage or fields at "+town.Key);
+            }
+
+            bool Run(TownSite a,TownSite b,int[] route,bool villageFirst)
+            {
+                using var maps=new CityMapLayer(null);
+                using var roads=new TownRoadNetwork(null,app.World,null,null,seat.City.World){StreetMaps=maps};
+                var link=roads.ValidationMarketLane(a,b,route);
+                var job=link.Construction;
+                int crew=link.CrewId,workers=job.WorkerCount,stamped=job.StampedTilesCount;
+                var tiles=job.Tiles;
+                bool Inspect()
+                {
+                    bool installed=roads.ValidationPublishLane(link);
+                    var road=link.Road;
+                    bool ledger=job==link.Construction && crew==link.CrewId && crew==job.ProjectId &&
+                        workers==job.WorkerCount && stamped==job.StampedTilesCount && job.Tiles==tiles &&
+                        route.SequenceEqual(tiles) && job.Progress==.05f && road.BuiltProgress==job.Progress &&
+                        link.Building && !link.Open;
+                    bool Joined(TownSite town,PlanetLocation end,TownMapRoad.Leg[] drive)
+                    {
+                        var access=maps.Access(town.Key);
+                        if(access==null)return town==seat && villageFirst;
+                        return drive?.Length>0 && TownRoadNetwork.Separation(drive[0].A,end)<town.Scale*.03 &&
+                            (town.Village ? access.VillageMouth(town,end,out _,out _) : access.StoneMouth(town,end,out _,out _));
+                    }
+                    bool left=Joined(a,road.At(0),link.DriveA),right=Joined(b,road.At(1),link.DriveB);
+                    int roofs=0,fields=0,walls=0;
+                    foreach(var town in towns)
+                    {
+                        if(maps.Access(town.Key) is not CityStreetAccess access)continue;
+                        var hit=MarketContacts(road,town,access);
+                        roofs+=hit.roofs;fields+=hit.fields;walls+=hit.walls;
+                    }
+                    Report($"MARKET-LANE {a.Key}->{b.Key} tile4={tiles[4]} seat={maps.Access(seat.Key)!=null} "+
+                        $"installed={installed} ends={left}/{right} rows={road.SurveyRows} roofs={roofs} fields={fields} "+
+                        $"walls={walls} ledger={ledger} workers={workers} progress={road.BuiltProgress:R}");
+                    return installed && ledger && left && right && road.SurveyRows>=2 && roofs+fields+walls==0;
+                }
+                foreach(var town in towns)if(town!=seat)maps.ValidationMarketSheet(town,sheets[town]);
+                bool passed=!villageFirst || Inspect();
+                maps.ValidationMarketSheet(seat,sheets[seat]);
+                return Inspect() && passed;
+            }
+            // Both discovery orders occurred on the same map. Reversing the
+            // funded list tests orientation separately from the other A* path.
+            var route=new[]{59793,59794,60306,60307,60308,60309,60821,60822,60823,60824,61336,61337,61849};
+            var other=new[]{61849,61848,61336,61335,61334,60822,60821,60309,60308,60307,60306,59794,59793};
+            bool ok=true;
+            foreach(bool villageFirst in new[]{false,true})
+            {
+                ok&=Run(seat,village,route,villageFirst);
+                ok&=Run(village,seat,route.Reverse().ToArray(),villageFirst);
+                ok&=Run(village,seat,other,villageFirst);
+            }
+            Check(ok,"market lane missed a gate, crossed protected ground or changed paid construction");
         }
 
         static async Task SurveyRegionalRoads()
@@ -3130,6 +3270,7 @@ namespace Orbis.Flat
                 {
                     await CheckDrape(); Report("PASS"); code=0; return;
                 }
+                if (Mode=="MarketLane") { CheckMarketLane(); Report("PASS"); code=0; return; }
                 if (Mode=="Regional" || Mode=="RuralSurvey")
                 {
                     await SurveyRegionalRoads(); Report("PASS"); code=0; return;

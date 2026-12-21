@@ -181,8 +181,95 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // -cityMode MarketLaneView. Keep the real map, material and 5% work front.
+        // Use a separate, paused project to lock the surveyed route and its direction.
+        static async Task MarketLaneView()
+        {
+            RegionalCamera();
+            var chart=demo.ChartSites;
+            var seat=chart.Single(s=>s.Key==17);
+            site=chart.Single(s=>s.Key==-58);
+            var route=new[]{59793,59794,60306,60307,60308,60309,60821,60822,60823,60824,61336,61337,61849};
+            Check(app.World.Width==512 && seat.Tile==route[0] && site.Tile==route[12] &&
+                site.Village && seat.City==site.City,"wrong market lane world");
+            using var maps=new CityMapLayer(null);
+            foreach(int key in new[]{-41,-18,17,-58})
+            {
+                var town=chart.Single(s=>s.Key==key);
+                int era=CityMapLayer.PreviewEra=key==-41 || key==-18 ? 0 : 2;
+                await CentreOn(town.Location,town.Village ? 1320 : 630);
+                await Wait(()=>demo.CityMaps?.ShownEra(key)==era && demo.CityMaps.Access(key)?.Era==era &&
+                    demo.CityMaps.StreetPlan(key)!=null,"market lane map "+key,120);
+                var access=demo.CityMaps.Access(key);
+                maps.ValidationMarketSheet(town,access);
+                Report($"MARKET-VIEW #{key} E{era} measured={access.MeasuredGates} structures={access.Structures}");
+            }
+            Check(maps.Access(-58).Structures==14 && maps.Access(17).StoneGates,"missing market street");
+            float tile=Mathf.PI*2/app.World.Width;
+            using var roads=new TownRoadNetwork(null,app.World,null,null){StreetMaps=maps};
+            var link=roads.ValidationMarketLane(seat,site,route);
+            var job=link.Construction;
+            int workers=job.WorkerCount;
+            Report("MARKET-VIEW 17->-58 tiles="+string.Join(",",route));
+            async Task Picture(string tag,Vector2 metres,float ppt)
+            {
+                var at=site.Offset(metres);
+                await CentreOn(at,ppt);
+                await Wait(()=>demo.CityMaps.HasNear(-58) && demo.CityMaps.StreetPlan(-58)?.Era==2,
+                    "village detail "+tag,90);
+                await Frames(16);
+                roads.Draw(nav,at,tile*2,0,cam,null,false,false,advancing:false);
+                var road=link.Road;
+                var ink=road.ValidationMapInk;
+                var same=demo.Roads.Links.Where(l=>l.A.Key==17 && l.B.Key==-58 || l.B.Key==17 && l.A.Key==-58)
+                    .Select(l=>l.Road.ValidationMapInk).Where(r=>r && r.enabled).ToArray();
+                Check(ink && ink.enabled && road.ShowSurvey && road.IsPrinted &&
+                    link.AccessA==maps.Access(17) && link.AccessB==maps.Access(-58) &&
+                    link.AccessA.StoneMouth(seat,road.At(0),out _,out _) &&
+                    link.AccessB.VillageMouth(site,road.At(1),out _,out _),"unpublished market survey "+tag);
+                Check(job==link.Construction && job.WorkerCount==workers && job.Tiles.SequenceEqual(route) &&
+                    job.Progress==.05f && road.BuiltProgress==job.Progress && link.Building && !link.Open,
+                    "market road work changed "+tag);
+                Check(nav.TryProjectLocationToScreen(road.At(1),out var mouth) && cam.pixelRect.Contains(mouth),
+                    "village mouth outside picture "+tag);
+                int hits=RoadContacts(road,site,demo.CityMaps.StreetPlan(-58),tag);
+                int pixels=0;
+                try
+                {
+                    // A rediscovered copy could cover this same line. Hide only that pair.
+                    foreach(var r in same)r.enabled=false;
+                    var shown=Shot(tag,true);
+                    ink.enabled=false;
+                    var bare=Shot(tag+"-bare",true);
+                    for(int i=0;i<shown.Length;i++)
+                    {
+                        var a=shown[i];var b=bare[i];
+                        if(Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b)>30)pixels++;
+                    }
+                }
+                finally
+                {
+                    ink.enabled=true;
+                    foreach(var r in same)r.enabled=true;
+                }
+                Report($"MARKET-VIEW {tag} mouth={site.LocalMetres(road.At(1))} screen={mouth} rows={road.SurveyRows} "+
+                    $"hits={hits} progress={job.Progress:R} workers={workers} changed={pixels} duplicates={same.Length}");
+                Check(hits==0 && pixels>=100,"market stroke missing or crossing a roof "+tag);
+            }
+            // The standard paper zoom shows the two original roofs and the village turn.
+            await Picture("market-17-to-58-village",new Vector2(69,-40),1880);
+            try
+            {
+                // The same editor-only paper magnification used by the bridge probe.
+                nav.PaperLimitForValidation=4380;
+                await Picture("market-17-to-58-mouth",new Vector2(157,-57),4380);
+            }
+            finally { nav.PaperLimitForValidation=0; }
+        }
+
         static partial void TryAdditionalSuite(string name,ref Task test)
         {
+            if(name=="MarketLaneView")test=MarketLaneView();
             if(name=="TwinWalls")test=CheckTwinWalls();
             if(name=="CountryPost")test=CheckCountryPost();
             if(name=="StreetBends")test=CheckStreetBends();
