@@ -6,7 +6,14 @@ namespace Orbis.Flat
 {
     public sealed partial class FlatScrollNavigator
     {
-        const float BaseTownLimit = 2000;
+        internal float TownResolutionScale => (float)EmpireCraft.Core.DistrictFootprint.ResolutionScale(world);
+        // Scale the height above the terrain as well as the width. Otherwise a
+        // raised road ends several pixels beyond its flat street in oblique views.
+        internal float TownReferenceTileAngle => TileScale * TownResolutionScale;
+
+        // The first jump is clamped before a street has published its own
+        // zoom limit. Preserve the same metres on screen even on a small Earth.
+        float BaseTownLimit => 2000f / TownResolutionScale;
         // Allow the full outdoor worker view on the same metre scale. The final
         // stop is independent of the number of buildings or available coastline.
         internal float StreetClose => Mathf.Clamp(viewCamera ? viewCamera.pixelHeight/900f : 1f,.75f,2f)*69;
@@ -37,8 +44,7 @@ namespace Orbis.Flat
         // A regional wildlife or meadow symbol may be enlarged to remain
         // readable. A surveyed street always uses its own physical metre.
         internal const float RegionalMetre=(float)EmpireCraft.Core.SettlementGround.MetreInTiles;
-        internal float GroundMetre => world?.NaturalProvinces!=null
-            ? (float)EmpireCraft.Core.DistrictFootprint.TilesPerMetre : RegionalMetre;
+        internal float GroundMetre => (float)EmpireCraft.Core.DistrictFootprint.TilesPerMetre(world);
 
         // Transition from minimum-size transport symbols to the same physical metre
         // as the houses. A full-size worker is already on this scale.

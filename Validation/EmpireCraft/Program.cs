@@ -58,7 +58,7 @@ public static class Program
                 RulesChecks.EmpiresArise(); RulesChecks.TribalAccords(); RulesChecks.FullSave(); RulesChecks.RegimeVariantsCheck(); RulesChecks.NationWikiCheck();
                 RulesChecks.WealthAcrossWorlds(); RulesChecks.FeudalPowerAcrossWorlds(); RulesChecks.Scheduling(); RulesChecks.Data(); RulesChecks.Accounts(); RulesChecks.Runner(); RulesChecks.Chronicle();
                 RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.CapitalDistricts(); RulesChecks.CapitalCalendar(); RulesChecks.DistrictJourneys();
-                RulesChecks.CitySpacingAndEnvelopeChecks(); RulesChecks.DistrictMigrations(); RulesChecks.MultiProvinceSharedCityNameChecks();
+                RulesChecks.CitySpacingAndEnvelopeChecks(); RulesChecks.EarthDistrictScale(); RulesChecks.DistrictMigrations(); RulesChecks.MultiProvinceSharedCityNameChecks();
                 RulesChecks.VillageIndependenceAndSuffixChecks(); RulesChecks.OpeningSettlements(); RulesChecks.NaturalProvincePolitics();
                 RulesChecks.ProvinceSettlementWar(); RulesChecks.TownWalls(); RulesChecks.TownGarrisonDuty(); RulesChecks.TownWallArtillery(); RulesChecks.SiegeHungerEnds();
                 RulesChecks.NomadSeasons(); RulesChecks.NomadRaid();

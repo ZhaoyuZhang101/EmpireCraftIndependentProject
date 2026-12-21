@@ -19,7 +19,18 @@ namespace EmpireCraft.Core
         // Independent of the order of the saved tile list. A remote conquest
         // cannot invalidate every city's completed housing register.
         public readonly ulong DeedSignature;
-        public const double TilesPerMetre=.00152;
+
+        // On Earth the same model must subtend the same angle at every
+        // resolution. Keep the largest playable globe's original metre.
+        // Fictional maps retain their tile-based districts, and unsurveyed
+        // maps still use the old regional scale.
+        const double ReferenceTilesPerMetre=.00152;
+        public static double ResolutionScale(WorldData map) =>
+            map?.NaturalProvinces!=null && map.Preset==TerrainPreset.Earth
+                ? (double)map.Width/WorldData.MaxWidth : 1;
+
+        public static double TilesPerMetre(WorldData map) =>
+            map?.NaturalProvinces==null ? SettlementGround.MetreInTiles : ReferenceTilesPerMetre*ResolutionScale(map);
 
         // A founding/harvest survey needs a generous dry buffer. Keep that
         // clearance independent from the actual metric street projection.
@@ -28,7 +39,7 @@ namespace EmpireCraft.Core
         public static SettlementGround.Footing Project(WorldData map,SettlementGround.Footing survey)
         {
             if(map?.NaturalProvinces==null || survey.Scale<=0) return survey;
-            float scale=(float)(TilesPerMetre*2*Math.PI/map.Width);
+            float scale=(float)(TilesPerMetre(map)*2*Math.PI/map.Width);
             return new SettlementGround.Footing(survey.Longitude,survey.Latitude,scale,survey.RiverScore);
         }
 

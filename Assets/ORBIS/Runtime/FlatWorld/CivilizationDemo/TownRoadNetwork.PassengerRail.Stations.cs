@@ -49,8 +49,7 @@ namespace Orbis.Flat
                         Mathf.SmoothStep(1,0,Mathf.InverseLerp(1.86f,2.13f,ppm))*nav.ParchmentSceneryWeight;
                     if(fade<=.025f)return;
                     var location=Terminus(town,plan);
-                    if(!nav.InPassengerWindow(location,out var screen) ||
-                        !nav.TryDrapeCityVertex(PlanetCoordinateSystem.SurfaceNormal(location),.0016f*angle,out var at))return;
+                    if(!nav.TryPassengerPin(location,out var at,out var screen))return;
                     float radius=Mathf.Lerp(7,13,Mathf.InverseLerp(18,69,nav.PixelsPerTile));
                     foreach(var placed in passengerPins)
                     {

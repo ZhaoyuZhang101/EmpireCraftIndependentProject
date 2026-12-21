@@ -595,10 +595,12 @@ namespace Orbis.Flat
             suppressBattleAutoReopen = false;
             SetDetail(null);
             if (armies != null) armies.InspectedFieldBattleKey = -1;
-            activeBattle = new TownBattlefieldView(transform, encounter, tileAngle / 62f, eraOverride);
+            activeBattle = new TownBattlefieldView(transform, encounter,
+                TownBattlefieldView.NominalMetre(empire.Map, tileAngle), eraOverride);
             // Grand Battlefield camera vista: wide panoramic framing showing ALL 16 regiments & rear 3-gun batteries!
             float openPxPerTile = activeBattle.Sim.Era != RtsBattleEra.Classic ? 820f : 1580f;
-            nav.BeginTownView(encounter.Location, openPxPerTile, host.CalendarDay);
+            float scale = nav.TownResolutionScale;
+            nav.BeginTownView(encounter.Location, openPxPerTile / scale, host.CalendarDay);
             armies?.HideAll();
             string battleTag = encounter.Ck3Sim != null
                 ? $"（接管第{encounter.Ck3Sim.BattleDay}日·{Ck3BattleSimulation.PhaseLabel(encounter.Ck3Sim.Phase)}）"
@@ -610,7 +612,11 @@ namespace Orbis.Flat
         {
             if (siege == null || !nav) return;
             CloseFieldBattle(returnToMap: false);
-            nav.BeginTownView(siege.Location, 1080f, host.CalendarDay);
+            // A strategic cell centre can be well outside a coastal town.
+            var target = FindSiteForCity(siege.CityId);
+            bool surveyed = target?.District != null && target.Tile == siege.Tile;
+            float scale = surveyed ? nav.TownResolutionScale : 1f;
+            nav.BeginTownView(surveyed ? target.Location : siege.Location, 1080f / scale, host.CalendarDay);
             refreshIn = 0f;
             host?.SetTownStatus(FlatCityMaps
                 ? $"{siege.CityName}被围：{siege.AttackerRealm?.Name}约{siege.AttackerTotal:N0}人攻城，{siege.DefenderRealm?.Name}守军约{siege.DefenderTotal:N0}人。"
@@ -799,14 +805,16 @@ namespace Orbis.Flat
             float radius = focus == null ? 0 : focus.Scale * focusOuterMetres / tileAngle;
             float inputMargin = Mathf.Clamp(100f / nav.PixelsPerTile, .07f, .3f);
             bool overTown = RegionVisible && (aimed || distance < radius + inputMargin + (detailed == null ? 0 : .06f));
-            float detailLimit = Mathf.Max(280f, Mathf.Min(760, nav.NativeMaximumPixelsPerTile * 1.1f));
-            bool overFieldBattle = activeBattle != null || (RegionVisible && armies != null && armies.TryFindBattleNear(center, tileAngle * 1.15f, out _));
+            float resolution = nav.TownResolutionScale;
+            float detailLimit = Mathf.Clamp(nav.NativeMaximumPixelsPerTile * 1.1f, 280f / resolution, 760f / resolution);
+            float battleRadius = tileAngle * resolution * 1.15f;
+            bool overFieldBattle = activeBattle != null || (RegionVisible && armies != null && armies.TryFindBattleNear(center, battleRadius, out _));
             if (activeBattle != null && (!nav.IsFlat || nav.PixelsPerTile < detailLimit * (activeBattle.Sim.Era != RtsBattleEra.Classic ? 0.45f : 0.62f)))
                 CloseFieldBattle(returnToMap: false);
             if (suppressBattleAutoReopen && (!nav.IsFlat || nav.PixelsPerTile < detailLimit * 0.72f))
                 suppressBattleAutoReopen = false;
             if (activeBattle == null && !suppressBattleAutoReopen && !overTown && RegionVisible && nav.PixelsPerTile >= detailLimit * 0.95f &&
-                armies != null && armies.TryFindBattleNear(center, tileAngle * 1.15f, out var zoomEncounter))
+                armies != null && armies.TryFindBattleNear(center, battleRadius, out var zoomEncounter))
             {
                 OpenFieldBattle(zoomEncounter);
             }

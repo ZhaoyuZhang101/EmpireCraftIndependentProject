@@ -16,6 +16,11 @@ namespace Orbis.Flat
     /// </summary>
     internal sealed partial class TownBattlefieldView : IDisposable
     {
+        // Preserve the field's own framing at the reference resolution.
+        // Littoral fitting may shrink it further to follow a narrow inlet.
+        internal static float NominalMetre(WorldData map, float tileAngle) =>
+            tileAngle * (float)DistrictFootprint.ResolutionScale(map) / 62f;
+
         sealed class RegimentVisual
         {
             public RtsUnit Unit;
@@ -45,7 +50,7 @@ namespace Orbis.Flat
         readonly EeUnitMeshBank unitModels = new EeUnitMeshBank();
         readonly PlanetLocation center;
         readonly PlanetLocalProjection fieldProjection;
-        readonly float scale; // radians per settlement metre (matches city detail scale!)
+        readonly float scale; // radians per battlefield metre
         readonly Material glintMat, smokeMat, groundMat, gunpowderSmokeMat;
         readonly Mesh arrowMesh, cannonballMesh, smokeMesh, dustMesh, flashMesh, ringMesh, routBannerMesh;
         readonly Dictionary<int, RegimentVisual> regiments = new Dictionary<int, RegimentVisual>();

@@ -55,7 +55,7 @@ public static partial class RulesChecks
         {
             double lon = b.Longitude-a.Longitude;
             double east = (lon-2*Math.PI*Math.Round(lon/(2*Math.PI))) * Math.Cos((a.Latitude+b.Latitude)*.5);
-            return Math.Sqrt(east*east + Math.Pow(b.Latitude-a.Latitude,2))*map.Width/(2*Math.PI*DistrictFootprint.TilesPerMetre);
+            return Math.Sqrt(east*east + Math.Pow(b.Latitude-a.Latitude,2))*map.Width/(2*Math.PI*DistrictFootprint.TilesPerMetre(map));
         }
         Check(SettlementGround.TryFooting(map,port.Tile,false,out var footing),"Warehouse footing is on land");
         double doorEast = (start.HomeLongitude-footing.Longitude)*Math.Cos(footing.Latitude);

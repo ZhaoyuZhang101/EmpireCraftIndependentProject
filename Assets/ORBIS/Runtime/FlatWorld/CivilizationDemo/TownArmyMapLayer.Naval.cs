@@ -40,12 +40,13 @@ namespace Orbis.Flat
             }
             if (!shores.TryGetValue((sea, land), out shore))
             {
-                FlatBattleShore.TryFit(map, sea, land, true, tileAngle / 62f, out shore);
+                float metre = TownBattlefieldView.NominalMetre(map, tileAngle);
+                FlatBattleShore.TryFit(map, sea, land, true, metre, out shore);
                 for (int d = 0; shore == null && d < 4; d++)
                 {
                     int neighbor = map.Neighbor(land, d);
                     if (neighbor != sea && EeCityMilitarySystem.SharesApproach(map, sea, neighbor))
-                        FlatBattleShore.TryFit(map, neighbor, land, true, tileAngle / 62f, out shore);
+                        FlatBattleShore.TryFit(map, neighbor, land, true, metre, out shore);
                 }
                 shores[(sea, land)] = shore;
             }

@@ -118,7 +118,7 @@ namespace EmpireCraft.Core
             // survey has no existing farm rights yet.
             double farmRange=!opening && rural?.Count>0 ?
                 (CityLayout.FarmLaneReach+Yard)/(village?.5:.38):0;
-            double metresToTiles=district ? DistrictFootprint.TilesPerMetre : SettlementGround.MetreInTiles;
+            double metresToTiles=district ? DistrictFootprint.TilesPerMetre(map) : SettlementGround.MetreInTiles;
             int reach = (int)Math.Ceiling(Math.Max(radius + Stockade + widestGap,farmRange) * metresToTiles + 1);
             if(district)reach=Math.Max(reach,3);
             double lat = Math.Min(Math.PI * .5, Math.Abs(foot.Latitude) + (reach + 1) * unit);

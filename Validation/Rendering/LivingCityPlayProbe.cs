@@ -143,6 +143,7 @@ namespace Orbis.Flat
             SessionState.SetString(Key+"mode", args[Array.IndexOf(args, "-cityMode") + 1]);
             File.WriteAllText(Path.Combine(dest, "report.txt"), "Play probe " + Mode + "\n");
             EditorSceneManager.OpenScene("Assets/ORBIS/Scenes/Orbis2DWorld.unity");
+            if(Mode=="EarthScale")ConfigureEarth(args);
             PlayModeWindow.SetCustomRenderingResolution(1600, 900, "Living city");
             EditorApplication.EnterPlaymode();
         }
@@ -303,7 +304,7 @@ namespace Orbis.Flat
             await Frames(42);
             float actor=(layer.Frame.Screen(anchor+Vector3.up*1.68f)-layer.Frame.Screen(anchor)).magnitude;
             Report($"wheel {count} steps, cursor slip {drift:F3}px, adult {actor:F2}px, street {layer.Frame.PixelsPerMetre:F2}px/m");
-            double metre=site.District==null?EmpireCraft.Core.SettlementGround.MetreInTiles:EmpireCraft.Core.DistrictFootprint.TilesPerMetre;
+            double metre=site.District==null?EmpireCraft.Core.SettlementGround.MetreInTiles:EmpireCraft.Core.DistrictFootprint.TilesPerMetre(app.World);
             Check(actor>=80 && actor<=84 && Math.Abs(ppt*69-69/metre)<1,"camera cannot reach original worker scale");
             Check(CityViewTerrain.TownMetresPerCityMetre==1,"original workers must not be scaled to the map plan");
             Check(drift<=3.5f,"street slips away under wheel");
@@ -670,19 +671,7 @@ namespace Orbis.Flat
         }
 
         static float RegionalZoom(float reference) => site.District==null ? reference :
-            (float)(reference * EmpireCraft.Core.SettlementGround.MetreInTiles/EmpireCraft.Core.DistrictFootprint.TilesPerMetre);
-
-        static async Task CentreOn(PlanetLocation centre, float ppt)
-        {
-            // Ignore an in-flight startup focus or wheel event when measuring another zoom level.
-            for(int n=0;n<8;n++)
-            {
-                nav.BeginTownView(centre,ppt,app.CalendarDay);
-                await Frames(12);
-                if(Mathf.Abs(nav.PixelsPerTile-ppt)<.25f)return;
-            }
-            Check(false,$"Camera zoom {nav.PixelsPerTile} did not settle at {ppt}");
-        }
+            (float)(reference * EmpireCraft.Core.SettlementGround.MetreInTiles/EmpireCraft.Core.DistrictFootprint.TilesPerMetre(app.World));
 
         // Independent test on final, rounded road ribbons. Includes routes unrelated to
         // a town as well as incoming lanes, and observes the projected edges at their widest LOD.
@@ -3259,6 +3248,7 @@ namespace Orbis.Flat
                 {
                     await RecordReel(); Report("PASS"); code=0; return;
                 }
+                if (Mode=="EarthScale") { await CheckEarthScale(); Report("PASS"); code=0; return; }
                 if (Mode=="DistrictEnvelope") { await CheckDistrictEnvelope(); Report("PASS"); code=0; return; }
                 if (Mode=="DistrictAtlas") { await CheckDistrictAtlas(); Report("PASS"); code=0; return; }
                 if (Mode=="DistrictCampaign") { await CheckDistrictCampaign(); Report("PASS"); code=0; return; }

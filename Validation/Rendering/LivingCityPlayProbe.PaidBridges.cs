@@ -97,7 +97,7 @@ namespace Orbis.Flat
         internal string VerifyHighwayScale()
         {
             bool district=map.NaturalProvinces!=null;
-            double unit=district?EmpireCraft.Core.DistrictFootprint.TilesPerMetre:EmpireCraft.Core.SettlementGround.MetreInTiles;
+            double unit=district?EmpireCraft.Core.DistrictFootprint.TilesPerMetre(map):EmpireCraft.Core.SettlementGround.MetreInTiles;
             double metre=unit*angle;
             TownSite End(int key)=>new TownSite(key,0,"Test","",false,1,default,
                 unsurveyed:new PlanetLocation(key*angle*2,0));

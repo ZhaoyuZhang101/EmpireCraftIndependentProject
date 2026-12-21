@@ -21,7 +21,7 @@ namespace Orbis.Flat
             nav.EndPartyTracking();
             if(nav.IsAtlas)nav.GoGlobe(host.CalendarDay);
             nav.BeginTownView(target.Offset(position*CityViewTerrain.TownMetresPerCityMetre),
-                tileAngle/(target.Scale*CityViewTerrain.TownMetresPerCityMetre)*14f,host.CalendarDay);
+                VisitScale(target,14),host.CalendarDay);
             refreshIn=0;
         }
     }

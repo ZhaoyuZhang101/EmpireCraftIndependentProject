@@ -235,7 +235,7 @@ namespace Orbis.Flat
             this.tileAngle = tileAngle;
             this.alignment=alignment;
             if(TownSiteCatalog.DistrictScale(w) && (alignment!=Alignment.Road || constructionTiles!=null))
-                approachMetre=tileAngle*EmpireCraft.Core.DistrictFootprint.TilesPerMetre;
+                approachMetre=tileAngle*TilesPerRoadMetre(w);
             if (constructionTiles?.Length >= 2)
             {
                 if (empireCorridor) empireTiles = new HashSet<int>(constructionTiles);
@@ -973,7 +973,7 @@ namespace Orbis.Flat
             projectedBuildProgress=builtProgress;
             double builtCutoff = length * builtProgress + 1e-6;
             float tile = (float)tileAngle;
-            float lift = Mathf.Clamp(tile * .0025f, 1.5e-6f, .00013f);
+            float lift = Mathf.Clamp(nav.TownReferenceTileAngle * .0025f, 1.5e-6f, .00013f);
             float maxHalf = tile * .85f;
             bool positionsChanged = false, topologyChanged = false;
             int previousMask = 0;

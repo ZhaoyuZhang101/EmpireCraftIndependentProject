@@ -84,7 +84,7 @@ namespace Orbis.Flat
                 int pid=map.NaturalProvinces.ProvinceAt(s.Tile);
                 if(s.Rural?.fort!=true)
                     Check(pid>0 && ledger.Add(pid) && world.TileCity[s.Tile]==s.City.Id,"duplicate or detached civil seat at "+s.Name);
-                Check(s.District!=null && Math.Abs(s.Scale*map.Width/(2*Math.PI)-DistrictFootprint.TilesPerMetre)<1e-8,"different metre "+s.Name);
+                Check(s.District!=null && Math.Abs(s.Scale*map.Width/(2*Math.PI)-DistrictFootprint.TilesPerMetre(map))<1e-8,"different metre "+s.Name);
                 if(!s.Village)
                     foreach(var b in capitals)if(b.Key!=s.Key)min=Math.Min(min,world.Distance(s.Tile,b.Tile));
             }
@@ -161,7 +161,7 @@ namespace Orbis.Flat
                     if(house.Facility==null && house.Kind!=CityBuildingKind.Watchtower)core=Math.Max(core,dist);
                     buildings++;homes++;
                 }
-                if(far!=null)Report($"FARTHEST {site.Key} age={era} kind={far.Kind} at={far.Centre.X:F1},{far.Centre.Y:F1} facility={far.Facility!=null} tower={plan.Layout.CountryPost!=null} urban={core*2*DistrictFootprint.TilesPerMetre:F3}");
+                if(far!=null)Report($"FARTHEST {site.Key} age={era} kind={far.Kind} at={far.Centre.X:F1},{far.Centre.Y:F1} facility={far.Facility!=null} tower={plan.Layout.CountryPost!=null} urban={core*2*DistrictFootprint.TilesPerMetre(map):F3}");
                 foreach(var l in demo.Roads.Links)
                 {
                     bool firstEnd=l.A.Key==site.Key;
@@ -196,7 +196,7 @@ namespace Orbis.Flat
                     if(peak>23.2)oversize++;
                 }
                 Check(plan.City.Hamlets.Count==0,"unregistered satellites");
-                Report($"ENVELOPE {site.Name} #{site.Key} {site.City.Id} e={era} people={plan.Population} provinces={site.District.ProvinceCount} roads={edges} buildings={buildings} fields={fields} span={max*2*DistrictFootprint.TilesPerMetre:F3} errors={misses}");
+                Report($"ENVELOPE {site.Name} #{site.Key} {site.City.Id} e={era} people={plan.Population} provinces={site.District.ProvinceCount} roads={edges} buildings={buildings} fields={fields} span={max*2*DistrictFootprint.TilesPerMetre(map):F3} errors={misses}");
                 if(target==first || site.Village && target==sample.First(k=>k.Town.Village).Town || !site.Village && era==5)
                     Shot($"district-{site.Key}-age-{era}");
                 Check(buildings>0 && edges>0,"empty settlement "+site.Key+" era "+era);

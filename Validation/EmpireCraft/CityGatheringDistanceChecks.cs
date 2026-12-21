@@ -53,7 +53,7 @@ public static partial class RulesChecks
                     {yard=stem;found=true;break;}
                 Check(found,"missing real warehouse site in the pine stand");
                 CityGatheringSites.SetWorkGeometry(city,yard.Longitude,yard.Latitude,yard.Longitude,yard.Latitude,
-                    0,yard.Longitude,yard.Latitude,(float)(DistrictFootprint.TilesPerMetre*2*Math.PI/map.Width));
+                    0,yard.Longitude,yard.Latitude,(float)(DistrictFootprint.TilesPerMetre(map)*2*Math.PI/map.Width));
             }
             var workers=new List<GatheringWorkerView>();
             GatheringWorkerView Worker(double day)
@@ -71,11 +71,11 @@ public static partial class RulesChecks
                 Check(source<=9,"owned tile enumeration sent a forester past a reachable stand");
                 double east=(trip.SourceLon-trip.HomeLon)*Math.Cos((trip.SourceLat+trip.HomeLat)*.5);
                 double north=trip.SourceLat-trip.HomeLat;
-                double metres=Math.Sqrt(east*east+north*north)*map.Width/(2*Math.PI*DistrictFootprint.TilesPerMetre);
+                double metres=Math.Sqrt(east*east+north*north)*map.Width/(2*Math.PI*DistrictFootprint.TilesPerMetre(map));
                 Check(metres>=96,$"the yard still hides an active cutting job ({metres:F2} m from the stores)");
                 Check(FlatPhysicalTrees.TryGet(map,trip.SourceTile,trip.Target,out var stem) && stem.Species!=TreeSpecies.Shrub,
                     "A timber crew must work an actual standing tree");
-                double scale=2*Math.PI*DistrictFootprint.TilesPerMetre/map.Width;
+                double scale=2*Math.PI*DistrictFootprint.TilesPerMetre(map)/map.Width;
                 // Loading the actual street footprint must not change the source
                 // that the simulation already booked. Atlas crowns are 11x wider.
                 FlatPhysicalTrees.SetTownFootprints(map,new[]{new FlatTreeFootprint(trip.HomeLon,trip.HomeLat,80*scale,scale)});
@@ -91,7 +91,7 @@ public static partial class RulesChecks
             {
                 double east=(a.Longitude-b.Longitude)*Math.Cos(.5*(a.Latitude+b.Latitude));
                 double north=a.Latitude-b.Latitude;
-                return Math.Sqrt(east*east+north*north)*map.Width/(2*Math.PI*DistrictFootprint.TilesPerMetre);
+                return Math.Sqrt(east*east+north*north)*map.Width/(2*Math.PI*DistrictFootprint.TilesPerMetre(map));
             }
             double second=1d/FlatSolarClock.SecondsPerDayAtNormalSpeed;
             double walk=Distance(start,Worker(second));

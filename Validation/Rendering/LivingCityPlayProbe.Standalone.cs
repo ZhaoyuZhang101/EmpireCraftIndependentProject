@@ -84,7 +84,7 @@ namespace Orbis.Flat
         {
             if(!ok || error!=null)throw new InvalidOperationException(error??message);
         }
-        static async Task Wait(Func<bool> ok,string phase,int timeout)
+        static async Task Wait(Func<bool> ok,string phase,int timeout=160)
         {
             double limit=Time.realtimeSinceStartupAsDouble+timeout;
             while(!ok())
@@ -238,6 +238,18 @@ namespace Orbis.Flat
             }
         }
 
+        // EarthScale uses the same six menu sizes as the Editor test. Passing
+        // -earthWidth also allows the existing Drive and Bench modes to use Earth.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void SelectBenchmarkMap()
+        {
+            var args=Environment.GetCommandLineArgs();
+            int mode=Array.IndexOf(args,"-cityMode");
+            if(mode>=0 && mode+1<args.Length && Array.IndexOf(args,"-cityReport")>=0 &&
+                (args[mode+1]=="EarthScale" || Array.IndexOf(args,"-earthWidth")>=0))
+                ConfigureEarth(args);
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static async void StartBenchmark()
         {
@@ -256,7 +268,7 @@ namespace Orbis.Flat
                 };
                 Directory.CreateDirectory(Folder);
                 File.WriteAllText(Path.Combine(Folder,"report.txt"),$"Player {Mode} Unity {Application.unityVersion} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName} quality={QualitySettings.names[QualitySettings.GetQualityLevel()]}\n");
-                Check(Mode is "Drive" or "Bench" or "DayBench" or "TraceDrive" or "LayerCost" or "Coverage" or "CoverageNight" or "GateFlags","unknown benchmark");
+                Check(Mode is "EarthScale" or "Drive" or "Bench" or "DayBench" or "TraceDrive" or "LayerCost" or "Coverage" or "CoverageNight" or "GateFlags","unknown benchmark");
                 CheckStreetInstances();
                 await Wait(()=>(app=UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()) && app.World!=null && !app.Busy &&
                     (demo=UnityEngine.Object.FindFirstObjectByType<TownCivilizationDemo>()) && demo.DemonstrationSite!=null,"world",420);
@@ -293,7 +305,8 @@ namespace Orbis.Flat
                         Report($"CAMERA manual={rendered} stage=PostLateUpdate frames-in-flight=1");
                     }
                     Check(rendered>=6 && cam.cameraType==CameraType.Game,"Game camera was skipped");
-                    if(Mode=="GateFlags")await CheckPlayerGate();
+                    if(Mode=="EarthScale")await CheckEarthScale();
+                    else if(Mode=="GateFlags")await CheckPlayerGate();
                     else await Measure();
                     await Frames(8);
                     Check(cam.pixelWidth==width && cam.pixelHeight==height,"benchmark frame size changed");

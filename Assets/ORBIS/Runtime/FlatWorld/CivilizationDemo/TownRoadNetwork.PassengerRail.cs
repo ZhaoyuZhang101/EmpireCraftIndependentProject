@@ -13,6 +13,20 @@ namespace Orbis.Flat
         // the UI speed setting must never be applied again to a train's progress.
         internal double PassengerDay=>currentDay;
 
+        // Use the marker's actual draped position for its hit test. Generic
+        // labels have an additional lift that can exceed a pin's entire radius.
+        internal bool TryPassengerPin(PlanetLocation location,out Vector3 at,out Vector2 screen)
+        {
+            screen=default;
+            at=default;
+            if(!viewCamera || IsGlobe && !TryProjectLocationToScreen(location,out _) ||
+                !TryDrapeCityVertex(PlanetCoordinateSystem.SurfaceNormal(location),.0016f*TownReferenceTileAngle,out at))
+                return false;
+            var point=viewCamera.WorldToScreenPoint(at);
+            screen=point;
+            return point.z>0 && viewCamera.pixelRect.Contains(screen);
+        }
+
         internal bool InPassengerWindow(PlanetLocation at) => InPassengerWindow(at,out _);
         internal bool InPassengerWindow(PlanetLocation at,out Vector2 screen) =>
             TryProjectLocationToScreen(at,out screen) && viewCamera.pixelRect.Contains(screen);
@@ -24,7 +38,7 @@ namespace Orbis.Flat
         // Preserve the legacy ribbon dimensions on unprojected scenarios.
         internal const float LegacyRailHalfTiles=.038f;
         internal static float RailScale(WorldData map)=>!TownSiteCatalog.DistrictScale(map)?1:
-            (float)(CityStreetGraph.RailHalfWidth*DistrictFootprint.TilesPerMetre/LegacyRailHalfTiles);
+            (float)(CityStreetGraph.RailHalfWidth*DistrictFootprint.TilesPerMetre(map)/LegacyRailHalfTiles);
 
         sealed class Entry
         {

@@ -29,8 +29,8 @@ namespace Orbis.Flat
         Vector4 previousStreetEnds;
         CityStreetAccess inkLeft,inkRight;
         float collectorRadius;
-        internal static double TilesPerRoadMetre(WorldData map)=>map.NaturalProvinces!=null
-            ? EmpireCraft.Core.DistrictFootprint.TilesPerMetre : EmpireCraft.Core.SettlementGround.MetreInTiles;
+        internal static double TilesPerRoadMetre(WorldData map)=>
+            EmpireCraft.Core.DistrictFootprint.TilesPerMetre(map);
 
         // The surveyed end widths can be narrower than the middle, even
         // before both street sheets arrive. A mitred row or an enlarged map

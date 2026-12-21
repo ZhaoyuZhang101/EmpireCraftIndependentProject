@@ -1037,7 +1037,7 @@ namespace Orbis.Flat
             if (newGrid) e.Grid = new DrapeGrid(e, cells);
             var grid = e.Grid;
             var inverse = parent.worldToLocalMatrix;
-            float lift = Mathf.Clamp(tileAngle * .0016f, 1.0e-6f, .00009f);
+            float lift = Mathf.Clamp(tileAngle * nav.TownResolutionScale * .0016f, 1.0e-6f, .00009f);
             bool facesChanged = newGrid;
             for (int k = 0; k < grid.Vertices.Length; k++)
             {

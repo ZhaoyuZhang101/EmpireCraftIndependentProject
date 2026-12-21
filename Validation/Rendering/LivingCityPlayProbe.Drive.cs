@@ -380,6 +380,18 @@ namespace Orbis.Flat
     {
         // An independent geographic ruler and the actual street clip matrix.
         // Invoke outside timed windows. Never insert a resident or a test tree.
+        static async Task CentreOn(Orbis.Planet.PlanetLocation centre, float ppt)
+        {
+            // Ignore an in-flight startup focus or wheel event when measuring another zoom level.
+            for(int n=0;n<8;n++)
+            {
+                nav.BeginTownView(centre,ppt,app.CalendarDay);
+                await Frames(12);
+                if(Mathf.Abs(nav.PixelsPerTile-ppt)<.25f)return;
+            }
+            Check(false,$"Camera zoom {nav.PixelsPerTile} did not settle at {ppt}");
+        }
+
         static void CheckStreetRuler(TownSite target,string label,float expected)
         {
             var city=demo.Streets;

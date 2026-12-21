@@ -87,7 +87,10 @@ namespace Orbis.Flat
             float pixels=0;
             var inverse=root.transform.worldToLocalMatrix;
             var local=root.transform.localToWorldMatrix;
-            float tile=(float)tileAngle,lift=Mathf.Clamp(tile*.0025f,1.5e-6f,.00013f);
+            float tile=(float)tileAngle;
+            float reference=world.NaturalProvinces!=null && world.Preset==TerrainPreset.Earth
+                ? 2*Mathf.PI/4096 : tile;
+            float lift=Mathf.Clamp(reference*.0025f,1.5e-6f,.00013f);
             float maxHalf=tile*.85f;
             Vector3 last=default;
             for(int i=0;i<rows.Length;i++)

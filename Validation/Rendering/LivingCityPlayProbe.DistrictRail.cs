@@ -84,7 +84,7 @@ namespace Orbis.Flat
             for(int j=0;j<i;j++)
             {
                 var a=railPortalLocations[i];var b=railPortalLocations[j];
-                if(Separation(a.point,b.point)>angle*DistrictFootprint.TilesPerMetre*10)continue;
+                if(Separation(a.point,b.point)>angle*DistrictFootprint.TilesPerMetre(map)*10)continue;
                 double dot=Orbis.Planet.PlanetVector.Dot(a.axis,b.axis);
                 if(dot>0 && dot*dot>.91*Orbis.Planet.PlanetVector.Dot(a.axis,a.axis)*Orbis.Planet.PlanetVector.Dot(b.axis,b.axis))
                     throw new InvalidOperationException("district railway printed a shared portal twice");
