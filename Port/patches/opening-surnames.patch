@@ -1,0 +1,7 @@
+diff --git a/Scripts/Data/DataManager.cs b/Scripts/Data/DataManager.cs
+--- a/Scripts/Data/DataManager.cs
++++ b/Scripts/Data/DataManager.cs
+@@ -377,2 +377,3 @@
+         RuralSettlementSystem.Load(saveData.rural_settlements);
++        if (beforeFirstOffices) SettlementNaming.RestoreOpeningSurnames(saveData.rural_settlements);
+         FactorySystem.Load(saveData.factories);

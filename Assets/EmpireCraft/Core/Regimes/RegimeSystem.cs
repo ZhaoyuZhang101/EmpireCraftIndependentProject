@@ -220,15 +220,18 @@ public class Regime
                 ? factions.Select(f => f.DeepClone()).ToList()
                 : Factions.Select(f => f.DeepClone()).ToList());
 
-    public Regime Clone(Realm kingdom)
+    public Regime Clone(Realm kingdom) => Clone(kingdom, null);
+    internal Regime Clone(Realm kingdom, string[] savedIds)
     {
         if (kingdom?.Record == null || kingdom.IsGone()) return null;
+        int cursor = 0;
+        string SavedId() => savedIds != null && cursor < savedIds.Length ? savedIds[cursor++] : null;
         var res = new Regime
         {
             type = this.type,
             CentreMind = new FixedFaction()
             {
-                _id = RecordIds.NewGuid().ToString(),
+                _id = SavedId() ?? RecordIds.NewGuid().ToString(),
             },
             description = this.description,
             control_kingdom_id = kingdom.Key,
@@ -253,14 +256,14 @@ public class Regime
             virtual_peerages = this.virtual_peerages?.ToList() ?? new List<PeeragesLevel>(),
             virtual_peerage_names = this.virtual_peerage_names?.ToList() ?? new List<string>(),
             virtual_honorary_peerages = this.virtual_honorary_peerages?.ToList() ?? new List<string>(),
-            Factions = (this.Factions ?? new List<FixedFaction>()).Select(f => f.Clone()).ToList()
+            Factions = (this.Factions ?? new List<FixedFaction>()).Select(f => f.Clone(SavedId())).ToList()
         };
         List<FixedFaction> factions = null;
         var hasConfig = FactionManager.Config?.PlayerRegimeFactions != null &&
                         FactionManager.Config.PlayerRegimeFactions.TryGetValue(type, out factions);
         res.PlayerFactions = hasConfig
-            ? factions.Select(f => f.DeepClone()).ToList()
-            : res.Factions.Select(f => f.DeepClone()).ToList();
+            ? factions.Select(f => f.DeepClone(SavedId())).ToList()
+            : res.Factions.Select(f => f.DeepClone(SavedId())).ToList();
         // 同一政体按文化另起派系名(印度走阿拉伯政体，不分逊尼派、什叶派，见 DynastyNaming.CultureVariant)
         foreach (FixedFaction faction in res.Factions.Concat(res.PlayerFactions))
             if (faction != null && DynastyNaming.CultureVariant(kingdom, $"faction_name_{type}_{faction.Type}") is string nameKey)

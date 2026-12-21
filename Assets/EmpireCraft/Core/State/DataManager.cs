@@ -140,6 +140,10 @@ public static class DataManager
         Guarded("起名模板修复", TemplateNameRepair.RepairCultures);
         LogService.LogInfo("准备各项数据");
         OfficeManager.Offices = saveData.officeObjects;
+        bool beforeFirstOffices = !isOldSave && EmpireWorld.Current.Month == 0 && EmpireWorld.Current.Lives.LastMonth < 0 &&
+            saveData.officeObjects.Count == 0 && saveData.kingdomExtraData.Count > 0 &&
+            saveData.kingdomExtraData.All(entry => entry?.office_id == -1L && entry.opening_faction_ids?.Length > 0) &&
+            saveData.cityExtraData.All(entry => entry?.office_id == -1L);
         // 批量同步
         // 人物扩展数据按人物编号放(见 PersonExtras)：地图上的人、族谱里的虚拟族人都接回来
         foreach (var entry in saveData.actorsExtraData)
@@ -167,7 +171,7 @@ public static class DataManager
                 {
                     if (entry.saved_regime_options == null) legacyRegimeKingdoms.Add(entry.id);
                     kingdom.SyncData(entry);
-                    if (kingdom.GetOffice() == null)
+                    if (!beforeFirstOffices && kingdom.GetOffice() == null)
                     {
                         // 缺官职只重建官职与模板。科技首扫还没按存下的政体补制度，不在这里按制度重定政体。
                         kingdom.LoadRegime();
@@ -188,7 +192,7 @@ public static class DataManager
             if (cityById.TryGetValue(entry.id, out var city))
             {
                 city.SyncData(entry);
-                if (city.GetOfficeID() == -1L && city.Realm != null && !city.Realm.IsGone())
+                if (!beforeFirstOffices && city.GetOfficeID() == -1L && city.Realm != null && !city.Realm.IsGone())
                 {
                     Regime regime = city.Realm.GetRegime();
                     if (regime?.bureau_config?.cities != null)
@@ -345,7 +349,7 @@ public static class DataManager
         Guarded("兼属", DeJureShareSystem.AfterLoad);
         // 本朝法理里因水土设的羁縻改回直辖(一次)
         Guarded("水土羁縻", ShuiTuSystem.RestoreHomelandJimi);
-        Guarded("文化数据迁移", CultureService.MigrateWorldCultureData);
+        if (!beforeFirstOffices) Guarded("文化数据迁移", CultureService.MigrateWorldCultureData);
         Guarded("旧档科技补记", () => TechnologySystem.RestoreMissingCultureResearch(saveData.cultureTechStates));
         SpecificClanManager._specificClans = saveData.specificClans;
         SpecificClanManager.RebuildCache();
@@ -354,7 +358,8 @@ public static class DataManager
         Guarded("补回历代君主", ReignRecordSystem.RecoverMissingAccessions);
         // Run after culture bindings, extra data and genealogy links are restored.
         foreach (Person actor in EmpireWorld.Current.Living)
-            if (actor?.Record != null && !AncientWarfareCompatibility.OwnsObject(actor))
+            if (actor?.Record != null && !AncientWarfareCompatibility.OwnsObject(actor) &&
+                (!beforeFirstOffices || actor.GetOrCreate(true)?.name != null))
                 actor.GetModName()?.RepairOrder(actor);
         // 已经按坏模板起出来的"Unitnamesmale1""Clannames"按文化重起(要在宗族、族谱读进来以后，整理国家之前)
         Guarded("字表名修复", TemplateNameRepair.RepairNames);
@@ -377,6 +382,7 @@ public static class DataManager
         MapWallSystem.Load(saveData.map_walls);
         RoadPaintSystem.Load(saveData.painted_roads);
         RuralSettlementSystem.Load(saveData.rural_settlements);
+        if (beforeFirstOffices) SettlementNaming.RestoreOpeningSurnames(saveData.rural_settlements);
         FactorySystem.Load(saveData.factories);
         // 无人区先记下存档里的，进世界头一帧按它沿用编号名字法理、再按地形校一遍(见 WildernessSystem.Tick)
         WildernessSystem.Load(saveData.wild_regions, saveData.wild_next_id);
@@ -434,7 +440,7 @@ public static class DataManager
                 worldKingdom.GetInitialRandomKingdomName();
                 if (legacyRegimeKingdoms.Contains(worldKingdom.Key)) worldKingdom.RepairLegacyRegimeRole();
                 TransmigrantSystem.RepairRestoredName(worldKingdom);
-                EmpireCraftKingdomBehCheckKingdomType.SyncKingdomStatus(worldKingdom);
+                if (!beforeFirstOffices) EmpireCraftKingdomBehCheckKingdomType.SyncKingdomStatus(worldKingdom);
             }
             catch (Exception e)
             {
@@ -569,7 +575,16 @@ public static class DataManager
         string savePath = Path.Combine(saveRootPath, EmpireCraftSaveFileName);
         CurrentSaveDataPath = savePath;
         var saveTimer = SimWatch.StartNew();
-        CultureService.MigrateWorldCultureData();
+        // Save the pending first census as it is. Culture migration would assign
+        // a main culture to the opening cohort before PopulationBridge seeds it.
+        var world = EmpireWorld.Current;
+        bool beforeFirstOffices = world.Month == 0 && world.Lives.LastMonth < 0 &&
+            OfficeManager.Offices.Count == 0 && world.LiveRealms.Count > 0 &&
+            world.LiveRealms.All(realm => realm.GetOrCreate(true) is KingdomExtraData entry &&
+                entry.office_id == -1L && entry.regime?.CentreMind != null &&
+                entry.regime.Factions != null && entry.regime.PlayerFactions != null) &&
+            world.Cities.All(city => city.GetOrCreate(true)?.office_id == -1L);
+        if (!beforeFirstOffices) CultureService.MigrateWorldCultureData();
         SaveData saveData = new SaveData();
         // 地图上在世的人 + 族谱里在世的虚拟族人(官身跟人走，见 PersonExtras)
         saveData.actorsExtraData = PersonExtras.ForSave();
@@ -589,6 +604,10 @@ public static class DataManager
         {
             if (kingdom?.Record == null || kingdom.IsGone()) continue;
             KingdomExtraData extra = kingdom.GetOrCreate();
+            // Before the first month, the regime templates exist but the posts do not.
+            // A fresh clone at load must keep the faction keys they already consumed.
+            extra.opening_faction_ids = beforeFirstOffices
+                ? new[] { extra.regime.CentreMind._id }.Concat(extra.regime.Factions.Select(f => f._id)).ToArray() : null;
             if (extra?.regime?.options != null)
             {
                 extra.saved_regime_options = extra.regime.options.Where(option => option.Value != null && option.Value.Length > 0)
@@ -709,6 +728,7 @@ public static class DataManager
         foreach (KingdomExtraData extra in saveData.kingdomExtraData)
             if (extra?.regime != null)
             {
+                extra.opening_faction_ids = null;
                 extra.saved_factions = null;
                 extra.saved_regime_options = null;
             }

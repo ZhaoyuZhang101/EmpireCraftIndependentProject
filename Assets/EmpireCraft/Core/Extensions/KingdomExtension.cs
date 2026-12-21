@@ -462,6 +462,8 @@ public static partial class KingdomExtension
         // 政体对象不进存档(性能考虑)，读档时按模板重建；但派系/政党是游戏中逐渐形成的(改组、组党、改名、
         // 党员归属、议席与执政联盟都按派系 id 记录)，单独存一份，读档重建政体时还原(见 LoadRegime)
         public List<FixedFaction> saved_factions;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string[] opening_faction_ids;
         public RegimeType saved_factions_regime;
         // 政体选项(外交权、兵权、选官方式、税级、供养中央军……)也随王国一起存，读档重建政体时还原(见 LoadRegime)。
         // 以前不存，读一次档全部回到模板默认：律令制默认有外交权、科举选任，州郡、封国全被判成军府
@@ -2602,7 +2604,12 @@ public static partial class KingdomExtension
                 RegimeManager.regimes.TryGetValue(RegimeType.Feudalism, out baseRegime);
             }
         }
-        Regime regime = baseRegime?.Clone(k);
+        // Player factions already keep their keys in saved_factions.
+        string[] prior = EmpireWorld.Current?.Month == 0 && ed.opening_faction_ids != null &&
+            ed.saved_factions != null && ed.saved_factions_regime == type
+            ? ed.opening_faction_ids.Concat(ed.saved_factions.Select(f => f?._id)).ToArray() : null;
+        Regime regime = baseRegime?.Clone(k, prior);
+        ed.opening_faction_ids = null;
         // 读档后第一次建政体：还原存档里的派系与政党(只用一次；之后改换政体照常按新政体的模板重建)
         if (regime != null && ed.saved_factions != null)
         {

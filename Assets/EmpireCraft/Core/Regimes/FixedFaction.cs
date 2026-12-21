@@ -458,11 +458,12 @@ public partial class FixedFaction
     }
 #endif
 
-    public FixedFaction Clone()
+    public FixedFaction Clone() => Clone(null);
+    internal FixedFaction Clone(string savedId)
     {
         FixedFaction newFaction = new FixedFaction()
         {
-            _id = RecordIds.NewGuid().ToString(),
+            _id = savedId ?? RecordIds.NewGuid().ToString(),
             RequiredTraits = _requiredTraits.ToList(),
             _requiredTraits = _requiredTraits,
             only_king = only_king,
@@ -496,11 +497,12 @@ public partial class FixedFaction
         newFaction.TemporaryFactions.ForEach(tf=>tf.Init(newFaction));
         return newFaction;
     }
-    public FixedFaction DeepClone()
+    public FixedFaction DeepClone() => DeepClone(null);
+    internal FixedFaction DeepClone(string savedId)
     {
         FixedFaction newFaction = new FixedFaction()
         {
-            _id = RecordIds.NewGuid().ToString(),
+            _id = savedId ?? RecordIds.NewGuid().ToString(),
             RequiredTraits = RequiredTraits,
             _requiredTraits = _requiredTraits,
             only_king = only_king,

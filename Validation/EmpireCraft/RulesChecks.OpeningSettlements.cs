@@ -6,6 +6,87 @@ using Orbis.Flat;
 
 public static partial class RulesChecks
 {
+    // A real opening already has regime templates but appoints its first officers in month one.
+    // Saving must preserve the families and the identifiers the first census will allocate.
+    public static void OpeningReload()
+    {
+        checks = 0;
+        GameData.Folder = DataFolder();
+        RuleData.Load();
+        const string seed = "ORBIS-2D-2026";
+        var map = FlatGenerator.Generate(512, 256, seed, TerrainPreset.Continents, default);
+
+        EmpireWorld Open()
+        {
+            WorldLaws.Reset();
+            PortedSystems.Reset();
+            PortedSystems.Enabled = true;
+            return EmpireRunner.Open(map.Clone(), FMath.Seed(seed));
+        }
+
+        string[] Census(EmpireWorld w)
+        {
+            var rows = new List<string> { $"month {w.Month} next {w.NextRecordId}" };
+            foreach (var k in w.LiveRealms)
+            {
+                var state = k.GetOrCreate(true);
+                var regime = state.regime;
+                rows.Add($"realm {k.Id} {k.Ruler?.Id} {state.office_id} {regime.CentreMind._id} " +
+                    string.Join(",", regime.Factions.Concat(regime.PlayerFactions).Select(f => f._id)));
+            }
+            foreach (var c in w.Cities)
+                rows.Add($"city {c.Id} {c.Realm?.Id} {c.Population:R} {c.GetOfficeID()}");
+            foreach (var p in w.People)
+            {
+                var state = p.GetOrCreate(true);
+                var life = w.Lives.For(p);
+                rows.Add($"person {p.Id} {p.Name} {p.BirthMonth} {p.DeathMonth} {p.City?.Id} {p.Clan?.Id} " +
+                    $"{p.Father?.Id} {p.Mother?.Id} {p.Spouse?.Id} {state?.personal_identity} {state?.OfficeId} " +
+                    $"{state?.is_on_office} {life?.Roles} " + string.Join(",", p.Children.Select(c => c.Id)));
+            }
+            foreach (var entry in SpecificClanManager._globalPersonLookup.OrderBy(e => e.Key))
+            {
+                var p = entry.Value;
+                rows.Add($"page {entry.Key} {p.actor_id} {p.specific_clan_id} {p.father} {p.mother} {p.is_virtual} {p.is_alive}");
+            }
+            foreach (var entry in OfficeManager.Offices.OrderBy(e => e.Key))
+                rows.Add($"office {entry.Key} {entry.Value.actor_id} {entry.Value.regimeType} {entry.Value.is_local}");
+            return rows.ToArray();
+        }
+
+        void Match(EmpireWorld w, string[] expected)
+        {
+            var actual = Census(w);
+            Check(actual.Length == expected.Length, $"month {w.Month} census size {actual.Length} vs {expected.Length}");
+            for (int i = 0; i < actual.Length; i++)
+                Check(actual[i] == expected[i], $"month {w.Month} expected {expected[i]}, got {actual[i]}");
+            Check(PortedSystems.TotalFaults == 0 && EmpireInvariants.Check(w).Count == 0, $"opening world month {w.Month}");
+        }
+
+        var direct = Open();
+        Check(direct.LiveRealms.Count > 0 && OfficeManager.Offices.Count == 0, "start before the first appointments");
+        var opening = Census(direct);
+        EmpireSimulation.Month(direct);
+        Check(OfficeManager.Offices.Count > 0 && SpecificClanManager._globalPersonLookup.Count > 0 &&
+            direct.People.Any(p => p.Father != null && p.Mother != null), "exercise real offices, genealogy and children");
+        Check(PortedSystems.TotalFaults == 0 && EmpireInvariants.Check(direct).Count == 0, "continuous first month");
+        var firstMonth = Census(direct);
+
+        var source = Open();
+        Match(source, opening);
+        var bytes = EmpireSave.Encode(source);
+        Match(source, opening);
+        var loaded = EmpireSave.Decode(bytes, source.Map.Clone());
+        Check(EmpireSave.Encode(loaded).SequenceEqual(bytes), "inactive opening save must round trip");
+        loaded.Activate();
+        Check(OfficeManager.Offices.Count == 0, "loading advanced the first appointments");
+        Match(loaded, opening);
+        EmpireSimulation.Month(loaded);
+        Match(loaded, firstMonth);
+        Console.WriteLine($"PASS opening reload ({loaded.People.Count} people, {OfficeManager.Offices.Count} offices, {checks} checks)");
+        EmpireWorld.Current = null;
+    }
+
     public static void OpeningSettlements()
     {
         OpeningRiverValleys();

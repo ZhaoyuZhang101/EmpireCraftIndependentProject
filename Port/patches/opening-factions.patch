@@ -1,0 +1,134 @@
+diff --git a/Scripts/Data/DataManager.cs b/Scripts/Data/DataManager.cs
+--- a/Scripts/Data/DataManager.cs
++++ b/Scripts/Data/DataManager.cs
+@@ -142,2 +142,6 @@
+         OfficeManager.Offices = saveData.officeObjects;
++        bool beforeFirstOffices = !isOldSave && EmpireWorld.Current.Month == 0 && EmpireWorld.Current.Lives.LastMonth < 0 &&
++            saveData.officeObjects.Count == 0 && saveData.kingdomExtraData.Count > 0 &&
++            saveData.kingdomExtraData.All(entry => entry?.office_id == -1L && entry.opening_faction_ids?.Length > 0) &&
++            saveData.cityExtraData.All(entry => entry?.office_id == -1L);
+         // 批量同步
+@@ -162,3 +166,3 @@
+                     kingdom.SyncData(entry);
+-                    if (kingdom.GetOffice() == null)
++                    if (!beforeFirstOffices && kingdom.GetOffice() == null)
+                     {
+@@ -183,3 +187,3 @@
+                 city.SyncData(entry);
+-                if (city.GetOfficeID() == -1L && city.Realm != null && !city.Realm.IsGone())
++                if (!beforeFirstOffices && city.GetOfficeID() == -1L && city.Realm != null && !city.Realm.IsGone())
+                 {
+@@ -340,3 +344,3 @@
+         Guarded("水土羁縻", ShuiTuSystem.RestoreHomelandJimi);
+-        Guarded("文化数据迁移", CultureService.MigrateWorldCultureData);
++        if (!beforeFirstOffices) Guarded("文化数据迁移", CultureService.MigrateWorldCultureData);
+         Guarded("旧档科技补记", () => TechnologySystem.RestoreMissingCultureResearch(saveData.cultureTechStates));
+@@ -349,3 +353,4 @@
+         foreach (Person actor in EmpireWorld.Current.Living)
+-            if (actor?.Record != null && !AncientWarfareCompatibility.OwnsObject(actor))
++            if (actor?.Record != null && !AncientWarfareCompatibility.OwnsObject(actor) &&
++                (!beforeFirstOffices || actor.GetOrCreate(true)?.name != null))
+                 actor.GetModName()?.RepairOrder(actor);
+@@ -429,3 +434,3 @@
+                 TransmigrantSystem.RepairRestoredName(worldKingdom);
+-                EmpireCraftKingdomBehCheckKingdomType.SyncKingdomStatus(worldKingdom);
++                if (!beforeFirstOffices) EmpireCraftKingdomBehCheckKingdomType.SyncKingdomStatus(worldKingdom);
+             }
+@@ -564,3 +569,12 @@
+         var saveTimer = SimWatch.StartNew();
+-        CultureService.MigrateWorldCultureData();
++        // Save the pending first census as it is. Culture migration would assign
++        // a main culture to the opening cohort before PopulationBridge seeds it.
++        var world = EmpireWorld.Current;
++        bool beforeFirstOffices = world.Month == 0 && world.Lives.LastMonth < 0 &&
++            OfficeManager.Offices.Count == 0 && world.LiveRealms.Count > 0 &&
++            world.LiveRealms.All(realm => realm.GetOrCreate(true) is KingdomExtraData entry &&
++                entry.office_id == -1L && entry.regime?.CentreMind != null &&
++                entry.regime.Factions != null && entry.regime.PlayerFactions != null) &&
++            world.Cities.All(city => city.GetOrCreate(true)?.office_id == -1L);
++        if (!beforeFirstOffices) CultureService.MigrateWorldCultureData();
+         SaveData saveData = new SaveData();
+@@ -576,2 +590,6 @@
+             KingdomExtraData extra = kingdom.GetOrCreate();
++            // Before the first month, the regime templates exist but the posts do not.
++            // A fresh clone at load must keep the faction keys they already consumed.
++            extra.opening_faction_ids = beforeFirstOffices
++                ? new[] { extra.regime.CentreMind._id }.Concat(extra.regime.Factions.Select(f => f._id)).ToArray() : null;
+             if (extra?.regime?.options != null)
+@@ -696,2 +714,3 @@
+             {
++                extra.opening_faction_ids = null;
+                 extra.saved_factions = null;
+diff --git a/Scripts/GameClassExtensions/KingdomExtension.cs b/Scripts/GameClassExtensions/KingdomExtension.cs
+--- a/Scripts/GameClassExtensions/KingdomExtension.cs
++++ b/Scripts/GameClassExtensions/KingdomExtension.cs
+@@ -464,2 +464,4 @@
+         public List<FixedFaction> saved_factions;
++        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
++        public string[] opening_faction_ids;
+         public RegimeType saved_factions_regime;
+@@ -2604,3 +2606,8 @@
+         }
+-        Regime regime = baseRegime?.Clone(k);
++        // Player factions already keep their keys in saved_factions.
++        string[] prior = EmpireWorld.Current?.Month == 0 && ed.opening_faction_ids != null &&
++            ed.saved_factions != null && ed.saved_factions_regime == type
++            ? ed.opening_faction_ids.Concat(ed.saved_factions.Select(f => f?._id)).ToArray() : null;
++        Regime regime = baseRegime?.Clone(k, prior);
++        ed.opening_faction_ids = null;
+         // 读档后第一次建政体：还原存档里的派系与政党(只用一次；之后改换政体照常按新政体的模板重建)
+diff --git a/Scripts/Regimes/RegimeSystem.cs b/Scripts/Regimes/RegimeSystem.cs
+--- a/Scripts/Regimes/RegimeSystem.cs
++++ b/Scripts/Regimes/RegimeSystem.cs
+@@ -222,5 +222,8 @@
+
+-    public Regime Clone(Realm kingdom)
++    public Regime Clone(Realm kingdom) => Clone(kingdom, null);
++    internal Regime Clone(Realm kingdom, string[] savedIds)
+     {
+         if (kingdom?.Record == null || kingdom.IsGone()) return null;
++        int cursor = 0;
++        string SavedId() => savedIds != null && cursor < savedIds.Length ? savedIds[cursor++] : null;
+         var res = new Regime
+@@ -230,3 +233,3 @@
+             {
+-                _id = RecordIds.NewGuid().ToString(),
++                _id = SavedId() ?? RecordIds.NewGuid().ToString(),
+             },
+@@ -255,3 +258,3 @@
+             virtual_honorary_peerages = this.virtual_honorary_peerages?.ToList() ?? new List<string>(),
+-            Factions = (this.Factions ?? new List<FixedFaction>()).Select(f => f.Clone()).ToList()
++            Factions = (this.Factions ?? new List<FixedFaction>()).Select(f => f.Clone(SavedId())).ToList()
+         };
+@@ -261,4 +264,4 @@
+         res.PlayerFactions = hasConfig
+-            ? factions.Select(f => f.DeepClone()).ToList()
+-            : res.Factions.Select(f => f.DeepClone()).ToList();
++            ? factions.Select(f => f.DeepClone(SavedId())).ToList()
++            : res.Factions.Select(f => f.DeepClone(SavedId())).ToList();
+         // 同一政体按文化另起派系名(印度走阿拉伯政体，不分逊尼派、什叶派，见 DynastyNaming.CultureVariant)
+diff --git a/Scripts/Regimes/FixedFaction.cs b/Scripts/Regimes/FixedFaction.cs
+--- a/Scripts/Regimes/FixedFaction.cs
++++ b/Scripts/Regimes/FixedFaction.cs
+@@ -460,3 +460,4 @@
+
+-    public FixedFaction Clone()
++    public FixedFaction Clone() => Clone(null);
++    internal FixedFaction Clone(string savedId)
+     {
+@@ -464,3 +465,3 @@
+         {
+-            _id = RecordIds.NewGuid().ToString(),
++            _id = savedId ?? RecordIds.NewGuid().ToString(),
+             RequiredTraits = _requiredTraits.ToList(),
+@@ -498,3 +499,4 @@
+     }
+-    public FixedFaction DeepClone()
++    public FixedFaction DeepClone() => DeepClone(null);
++    internal FixedFaction DeepClone(string savedId)
+     {
+@@ -502,3 +504,3 @@
+         {
+-            _id = RecordIds.NewGuid().ToString(),
++            _id = savedId ?? RecordIds.NewGuid().ToString(),
+             RequiredTraits = RequiredTraits,

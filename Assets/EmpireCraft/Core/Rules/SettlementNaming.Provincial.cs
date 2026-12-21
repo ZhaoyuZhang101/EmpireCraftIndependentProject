@@ -8,6 +8,19 @@ namespace EmpireCraft.Core
         static readonly string[] TraditionalEnds = { "家村","家庄","家莊","家寨","家集","家屯","村","庄","莊","寨","屯","湾","灣",
             "坪","营","營","帐","帳","镇","鎮","集","县","縣","町","城","斡耳朵","thorpe","field","ham","dorf","ton","stadt" };
 
+        // The opening villages consulted local families before the first census
+        // added clan records. Restore those lookups without generating new names.
+        internal static void RestoreOpeningSurnames(IEnumerable<RuralSettlement> villages)
+        {
+            if (villages == null) return;
+            foreach (var village in villages)
+            {
+                if (village?.name_origin != Surname || village.named_by_hand || village.fort || village.cleared) continue;
+                var city = RuralSettlementSystem.CityOf(village);
+                if (city != null && !Surnames.ContainsKey(city.Key)) LocalSurnames(city, "");
+            }
+        }
+
         // Strip exactly one suffix. Prefer a longer cultural inflection over
         // a shorter generic one, e.g. '家村' before '村'. Never strip a stem twice.
         static void RememberStem(RuralSettlement s, string culture, SettlementSetting rule, string origin)
