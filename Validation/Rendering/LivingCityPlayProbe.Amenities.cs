@@ -92,7 +92,8 @@ namespace Orbis.Flat
             }
             Dry($"day-{key}");
             if(!details)return;
-            Report(CityLeisureRegression.Run());
+            var green=layout.Commons.OrderBy(g=>g.Centre.Length).FirstOrDefault();
+            Report(CityLeisureRegression.Run(green));
             var census=CityAmenities.Housing(plan.City,layout);
             Report($"RESIDENTIAL #{key} buildings={census.addresses} residents={census.residents}");
             Check(census.addresses>0 && census.residents>=3*census.addresses,"no residential space");
@@ -135,7 +136,6 @@ namespace Orbis.Flat
                 await Focus(first.Centre,24,$"amenity-{first.Kind}-{group.Key.Item2}");
                 CheckAmenityLife(view,first,angle);
             }
-            var green=layout.Commons.OrderBy(g=>g.Centre.Length).FirstOrDefault();
             Check(green!=null && green.Centre.Length<130,"empty residential core by the palace");
             var planted=layout.GardenParts.Where(t=>CityGeometry.Contains(green.Bound,t.Position)).ToList();
             var trees=planted.Count(t=>t.Kind is CityGardenKind.Avenue or CityGardenKind.Grove);

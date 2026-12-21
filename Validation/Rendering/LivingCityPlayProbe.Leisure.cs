@@ -53,7 +53,8 @@ namespace Orbis.Flat
                     throw new InvalidOperationException($"seated before arrival {id}");
                 for(int i=1;i<v.Count;i++)
                 {
-                    var a=OnLot(VisitPlane(v.Path[i-1]));var b=OnLot(VisitPlane(v.Path[i]));
+                    var a=OnLot(VisitPlane(v.Waypoint(i-1,v.Leaving)));
+                    var b=OnLot(VisitPlane(v.Waypoint(i,v.Leaving)));
                     if(!AlongPavement(a,b) || FootpathBarrier(a,b) ||
                         vergeAccess?.Parcels.FirstHitExcept(a,b,.27,v.Site?.Footprint)!=null)
                         throw new InvalidOperationException($"leisure path crosses street or building {id} leg {i}");

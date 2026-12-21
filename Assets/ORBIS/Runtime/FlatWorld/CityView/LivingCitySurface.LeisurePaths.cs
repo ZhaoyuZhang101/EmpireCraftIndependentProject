@@ -40,7 +40,7 @@ namespace Orbis.Flat
             return ServingRail && (rail.Crossing(a,.75f) || rail.Crossing(b,.75f));
         }
 
-        bool SafeVisit(CityAmenityVisit visit)
+        bool SafeVisit(CityAmenityVisit visit,bool leaving=false)
         {
             var access=vergeAccess;
             var except=visit.Site?.Footprint;
@@ -48,7 +48,7 @@ namespace Orbis.Flat
             CityPoint? seat=visit.Site==null ? OnLot(visit.Address) : null;
             for(int j=1;j<visit.Count;j++)
             {
-                var from=VisitPlane(visit.Path[j-1]);var to=VisitPlane(visit.Path[j]);
+                var from=VisitPlane(visit.Waypoint(j-1,leaving));var to=VisitPlane(visit.Waypoint(j,leaving));
                 var a=OnLot(from);var b=OnLot(to);
                 if(access.Parcels.FirstHitExcept(a,b,.28,except)!=null ||
                     access.Crops?.Blocked(a,b,.28)==true || access.Curtains?.Blocked(a,b,.28)==true ||
@@ -92,7 +92,7 @@ namespace Orbis.Flat
                     Math.Abs(CityPoint.Dot(delta,axis.Perp))>(station<.4?1.43:.95) ||
                     TakenForVisit(Plane(garden.Seat(side)),p))continue;
                 visit.Garden(start,garden,side);
-                if(SafeVisit(visit))return true;
+                if(SafeVisit(visit) && SafeVisit(visit,leaving:true))return true;
             }
             const float reach=16;
             for(int iz=Block(p.y-reach);iz<=Block(p.y+reach);iz++)

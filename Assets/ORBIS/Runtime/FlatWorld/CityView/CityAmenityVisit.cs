@@ -21,7 +21,13 @@ namespace Orbis.Flat
         internal bool Back=>Leaving && leg==0;
         int leg;
         float remaining;
-        Vector3 look;
+        Vector3 look,gardenReturn,turn;
+        bool turning;
+
+        // The bench and the accepted A* sample are fixed endpoints. The
+        // garden walk has room for two lanes between those endpoints.
+        internal Vector3 Waypoint(int i,bool leaving)=>
+            leaving && i>0 && i<Count-1 ? Path[i]+gardenReturn : Path[i];
 
         internal static bool Open(CityBuildingKind? kind,int minute,bool night,bool nightMarket,
             bool shower,float rain,float snow,float temperature,float film)
@@ -40,13 +46,13 @@ namespace Orbis.Flat
 
         internal void Clear()
         {
-            Site=null;Person=null;Count=0;
+            Site=null;Person=null;Count=0;gardenReturn=default;
         }
 
         internal void Start(int slot,TownCrowdResident person,float travel,float clock,bool returning)
         {
             Slot=slot;Person=person;Travel=travel;Clock=clock;Returning=returning;
-            leg=0;Leaving=Waiting=false;
+            leg=0;Leaving=Waiting=turning=false;
             At=Path[0];
             Forward=Direction(Path[1]-At);
             remaining=(Pose==LabourCycle.SitMeal?9:Pose==LabourCycle.None?4:7)+person.Appearance%5;
@@ -69,12 +75,22 @@ namespace Orbis.Flat
             if(!Leaving && (Resting || close))
             {
                 // leg denotes the last point actually reached. Turn back
-                // along this very segment even if it is only half walked.
+                // towards it, taking the outbound side of a garden path.
+                // If recalled half way along the straight spine, change
+                // sides within a stride of the turn. A long diagonal back
+                // through the approaching stream could block it again.
+                if(!Resting && leg>0 && leg<Count-2 && gardenReturn!=default &&
+                    (At-Path[leg]).sqrMagnitude>1.21f)
+                {
+                    turn=Vector3.MoveTowards(At,Path[leg],.85f)+gardenReturn;
+                    turning=true;
+                }
                 Leaving=true;
                 if(At!=Path[leg])leg++;
             }
             if(Back)return false;
-            goal=Vector3.MoveTowards(At,Path[leg+(Leaving?-1:1)],dt*Person.Stride);
+            var target=turning?turn:Waypoint(leg+(Leaving?-1:1),Leaving);
+            goal=Vector3.MoveTowards(At,target,dt*Person.Stride);
             return true;
         }
 
@@ -83,11 +99,15 @@ namespace Orbis.Flat
             Waiting=!free;
             if(!free)return;
             int next=leg+(Leaving?-1:1);
-            var target=Path[next];
+            var target=turning?turn:Waypoint(next,Leaving);
             var dir=Direction(target-At);
             if(dir.sqrMagnitude>.1f)Forward=dir;
             At=goal;
-            if(At==target)leg=next;
+            if(At==target)
+            {
+                if(turning)turning=false;
+                else leg=next;
+            }
             if(Resting)Forward=look;
         }
 
@@ -96,12 +116,18 @@ namespace Orbis.Flat
             Count=0;Site=null;
             var axis=garden.Axis;
             var inward=new Vector3((float)axis.X,0,(float)axis.Y);
-            var front=new Vector3(inward.z*side,0,-inward.x*side);
+            var right=new Vector3(inward.z,0,-inward.x);
+            var front=right*side;
             Vector3 AtPoint(CityPoint p)=>new((float)p.X,.062f,(float)p.Y);
             Path[Count++]=start;
             var kerb=AtPoint(garden.Kerb);
             float station=Vector3.Dot(start-kerb,inward);
-            var lane=front*(-.36f);
+            // Match TownCrowdRoute.SampleLocal: keep right of travel, even
+            // when the chosen bench is on the other side. The 2.58 m spine
+            // leaves .68 m to the kerb and room for an oncoming walker at
+            // the centreline taper of a circuit junction.
+            var lane=right*.61f;
+            gardenReturn=lane*(-2);
             if(station<-.24f)Path[Count++]=kerb+lane;
             var branch=AtPoint(garden.Circuit[0]);
             if(station+.22f<Vector3.Dot(branch-kerb,inward))Path[Count++]=branch+lane;
@@ -112,7 +138,7 @@ namespace Orbis.Flat
 
         internal void Bench(Vector3 start,Vector3 centre,Vector3 front)
         {
-            Count=0;Site=null;
+            Count=0;Site=null;gardenReturn=default;
             Path[Count++]=start;
             Sit(centre,front);
         }
@@ -130,7 +156,7 @@ namespace Orbis.Flat
 
         internal void Venue(Vector3 start,CityBuilding b,int side,bool sit)
         {
-            Count=0;Site=b;
+            Count=0;Site=b;gardenReturn=default;
             Address=new Vector2((float)b.Centre.X,(float)b.Centre.Y);
             var (width,depth)=CityAmenityArt.Size(b.Kind);
             var x=new Vector3((float)b.Axis.X,0,(float)b.Axis.Y);

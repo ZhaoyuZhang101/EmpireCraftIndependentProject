@@ -14,7 +14,7 @@ namespace Orbis.Flat
             if(!ok)throw new InvalidOperationException("Leisure: "+issue);
         }
 
-        internal static string Run()
+        internal static string Run(CityCommon garden)
         {
             var town=new TownSite(-11,0,"","",false,1,default);
             var walk=new TownCrowdRoute(new[]{new Vector2(-14,0),new Vector2(14,0)},
@@ -46,6 +46,52 @@ namespace Orbis.Flat
             Require(!markers.BlocksWalk(a,b,default(CityPoint)) && markers.BlocksWalk(a,b,null),"seat access");
             markers.Reserve(new CityPoint(0,2),.33,CityStreetFurniture.Kind.Lamp);
             Require(markers.BlocksWalk(a,b,default(CityPoint)),"lamp obstruction");
+
+            // A bench on the left must not send the visitor up the
+            // oncoming A* lane. Observe both halves of the round trip,
+            // including a rain recall before reaching the bench.
+            int gardenWalks=0;
+            if(garden!=null)
+            {
+                var axis=garden.Axis;
+                var forward=new Vector3((float)axis.X,0,(float)axis.Y);
+                var right=new Vector3(forward.z,0,-forward.x);
+                var kerb=new Vector3((float)garden.Kerb.X,.104f,(float)garden.Kerb.Y);
+                float length=(float)(garden.Centre-garden.Kerb).Length;
+                var visit=new CityAmenityVisit();
+                foreach(int side in new[]{-1,1})
+                foreach(bool recall in new[]{false,true})
+                {
+                    var start=kerb-forward*.82f;
+                    visit.Garden(start,garden,side);
+                    visit.Start(0,r,12,70,false);
+                    int inside=0,outside=0;
+                    bool seated=false;
+                    float turnAt=-1;
+                    for(int tick=0;tick<1600 && !visit.Back;tick++)
+                    {
+                        var last=visit.At;
+                        float station=Vector3.Dot(last-kerb,forward);
+                        bool rain=recall && station>length*.62f;
+                        if(rain && turnAt<0)turnAt=station;
+                        float dt=tick%2==0?.14f:.058f;
+                        if(visit.PrepareStep(dt,rain,out var step))visit.Step(step,true);
+                        Require((visit.At-last).magnitude<=dt*r.Stride+.0005f,"jumped across garden");
+                        seated|=visit.Seated;
+                        station=Vector3.Dot(visit.At-kerb,forward);
+                        if(station<.25f || station>length-.25f)continue;
+                        float lane=Vector3.Dot(visit.At-kerb,right)*(visit.Leaving?-1:1);
+                        // The opposing stream tapers to the centre at the
+                        // circuit entrance. Reserve .52 m even at that point.
+                        if(!recall || !visit.Leaving || station<turnAt-1.1f)
+                            Require(lane>=.52f && lane<.9f,"garden visitor met opposing walkers head-on");
+                        if(visit.Leaving)outside++;else inside++;
+                    }
+                    Require(visit.Back && visit.At==start && seated!=recall && inside>0 && outside>0 &&
+                        r.Route==walk && visit.Person==r,"garden round trip");
+                    gardenWalks++;
+                }
+            }
 
             int trips=0,returns=0,seats=0,standing=0;
             foreach(Kind? kind in new Kind?[]{Kind.PocketPark,Kind.Recreation,Kind.Eatery,null})
@@ -102,7 +148,7 @@ namespace Orbis.Flat
                 }
             }
             return $"LEISURE TEST trips={trips} earlyReturns={returns} seated={seats} standing={standing} "+
-                "gates=4 vehicles=2 shifts=3 parcels=2";
+                $"gates=4 vehicles=2 shifts=3 parcels=2 gardenWalks={gardenWalks}";
         }
     }
 }
