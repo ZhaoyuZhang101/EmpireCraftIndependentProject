@@ -441,7 +441,9 @@ namespace Orbis.Flat
             nav.BeginTownView(site.Offset(xy),ppt*63,app.CalendarDay);
             await Frames(14);
             var layer=demo.Streets;
-            var spot=layer.Frame.Screen(new Vector3(xy.x,2,xy.y));
+            // Aim at the roof. The 2 m centre of a house can be occluded
+            // by the nearer row of homes at a pitched street camera angle.
+            var spot=layer.Frame.Screen(new Vector3(xy.x,house.Storeys*3.1f+1.5f,xy.y));
             Check(layer.HouseAt(spot,out _)==house, "missed occupied lot");
             layer.SetInteriorMode(1);
             Check(layer.OpenRoom==null && !layer.RoomAt(spot,out _),"intact roof allowed interior input");
