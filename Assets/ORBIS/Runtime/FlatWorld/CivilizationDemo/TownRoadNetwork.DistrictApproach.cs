@@ -119,18 +119,28 @@ namespace Orbis.Flat
                     bool first=Extend(link.A,a,true,lead),last=Extend(link.B,b,false,lead);
                     if(!first && !last)break;
                 }
-                bool clear=true;
-                foreach(var (town,survey) in corridor)
+                if(!Survey(false))
                 {
-                    if(town.Key==link.A.Key || town.Key==link.B.Key || town.Scale<=0)continue;
-                    if(!AvoidThroughBlock(trial,town,survey,width*angle/town.Scale))
-                    { clear=false;break; }
+                    // Equal length detours can straddle a river. If the first
+                    // one fails, retry on the side of the original dry bend.
+                    if(lead>0 || link.Plan!=null || link.A.Village==link.B.Village || trial.Count==path.Count)continue;
+                    trial.Clear();trial.AddRange(path);
+                    if(!Survey(true))continue;
                 }
-                if(!clear || !link.Road.FitsRoute(trial,width,head,tail,corridor))continue;
                 path.Clear();path.AddRange(trial);
                 return true;
             }
             return false;
+
+            bool Survey(bool keepBend)
+            {
+                foreach(var (town,survey) in corridor)
+                {
+                    if(town.Key==link.A.Key || town.Key==link.B.Key || town.Scale<=0)continue;
+                    if(!AvoidThroughBlock(trial,town,survey,width*angle/town.Scale,keepBend))return false;
+                }
+                return link.Road.FitsRoute(trial,width,head,tail,corridor);
+            }
 
             bool Extend(TownSite site,CityStreetAccess survey,bool first,double lead)
             {
@@ -153,7 +163,8 @@ namespace Orbis.Flat
             }
         }
 
-        static bool AvoidThroughBlock(List<PlanetLocation> path,TownSite town,CityStreetAccess access,double width)
+        bool AvoidThroughBlock(List<PlanetLocation> path,TownSite town,CityStreetAccess access,double width,
+            bool keepBend)
         {
             CityPoint Local(PlanetLocation p)
             {
@@ -182,6 +193,17 @@ namespace Orbis.Flat
             if(span<12 || !Clear(from,from) || !Clear(to,to))return false;
             var axis=(to-from).Normalized;
             var at=CityPoint.Lerp(from,to,Math.Clamp(-CityPoint.Dot(from,axis)/span,.1,.9));
+            int side=0,originalTile=-1;
+            if(keepBend)
+            {
+                if(hi!=lo+2)return false;
+                var bend=path[lo+1];
+                originalTile=FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(bend)*map.Width,
+                    PlanetCoordinateSystem.MapV(bend)*map.Height,map.Width,map.Height);
+                if(originalTile<0 || map.Water[originalTile]!=WaterKind.Land || map.Buildings[originalTile]==Structure.Bridge)return false;
+                side=Math.Sign(CityPoint.Dot(Local(bend)-at,axis.Perp));
+                if(side==0)return false;
+            }
             double wing=Math.Min(.28*span,Math.Max(28,Math.Min(300,access.Reach*.65)));
             var best=double.PositiveInfinity;
             CityPoint first=default,last=default;
@@ -189,7 +211,14 @@ namespace Orbis.Flat
             {
                 for(int sign=-1;sign<=1;sign+=2)
                 {
+                    if(side!=0 && sign!=side)continue;
                     var offset=at+axis.Perp*(sign*reach);
+                    if(keepBend)
+                    {
+                        var via=town.Offset(new Vector2((float)offset.X,(float)offset.Y));
+                        if(FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(via)*map.Width,
+                            PlanetCoordinateSystem.MapV(via)*map.Height,map.Width,map.Height)!=originalTile)continue;
+                    }
                     var left=offset-axis*Math.Min(wing,(at-from).Length*.42);
                     var right=offset+axis*Math.Min(wing,(at-to).Length*.42);
                     double distance=(from-left).Length+(left-right).Length+(right-to).Length;

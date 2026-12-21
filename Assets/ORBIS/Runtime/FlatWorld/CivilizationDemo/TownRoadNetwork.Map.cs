@@ -453,7 +453,7 @@ namespace Orbis.Flat
                 ProfilePublication("fit",link);
                 if(printed && corridor.Count>0 &&
                     !FitToParcels(link,a,b,ref pts,ref width,ref firstWidth,ref lastWidth) &&
-                    link.Plan==null && tiles.Length>5 && link.A.Village!=link.B.Village &&
+                    link.Plan==null && tiles.Length>3 && link.A.Village!=link.B.Village &&
                     (link.A.Village?b:a)?.StoneGates==true)
                 {
                     // A new curtain can enclose the old starting point. Only
@@ -564,7 +564,7 @@ namespace Orbis.Flat
             // A local road between a farm and its own market sometimes has
             // an obsolete waypoint behind the farm. Follow the shared dry
             // mouth into the measured gate instead of bisecting its fields.
-            if(link.Plan==null && tiles.Length<=5 && a!=null && b!=null)
+            if(!retryTurn && link.Plan==null && tiles.Length<=5 && a!=null && b!=null)
             {
                 ProfilePublication("trunks",link);
                 var seam=MeetTrunks(A,B,a,b,funded:true,passable:false);
@@ -667,7 +667,30 @@ namespace Orbis.Flat
                             gate=arm;
                             return true;
                         }
-                        if(!TryTurn(toward-step,false))TryTurn(toward,true);
+                        bool turned=tiles.Length>5 && (TryTurn(toward-step,false) || TryTurn(toward,true));
+                        if(!turned && Math.Abs(toward-index)>1 && toward>0 && toward<last && survey.Curtains?.Radius>0)
+                        {
+                            // A radial trunk can already end outside every wall,
+                            // in a land tile covered by the survey's apron. Use
+                            // that existing street end, never a new wall opening.
+                            int k=toward-step;
+                            int tile=tiles[first ? start+k-1 : tiles.Length-end-(last-k)];
+                            var q=site.LocalMetres(way[toward]);
+                            var target=new CityPoint(q.x,q.y);
+                            double best=double.PositiveInfinity;
+                            foreach(var tip in survey.Ends)
+                            {
+                                if(tip.Kind!=StreetClass.Trunk || tip.Point.Length<=survey.Curtains.Radius)continue;
+                                var dir=target-tip.Point;
+                                if(dir.Length>=best || CityPoint.Dot(dir,tip.Out)<.5*dir.Length ||
+                                    CityPoint.Dot(dir,tip.Point)<=0)continue;
+                                var at=tip.World(site);
+                                if(map.Water[tile]!=WaterKind.Land || map.Buildings[tile]==Structure.Bridge ||
+                                    FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(at)*map.Width,
+                                        PlanetCoordinateSystem.MapV(at)*map.Height,map.Width,map.Height)!=tile)continue;
+                                gate=tip;best=dir.Length;
+                            }
+                        }
                     }
                     ProfilePublication("approach",link);
                 }
