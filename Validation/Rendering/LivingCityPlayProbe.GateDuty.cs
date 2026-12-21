@@ -639,8 +639,19 @@ namespace Orbis.Flat
                     var forward=view.Frame.Forward;
                     double Facing(CityPoint normal)=>-(forward.x*normal.X+forward.z*normal.Y)/
                         Math.Max(.001,Math.Sqrt(forward.x*forward.x+forward.z*forward.z));
+                    // With a head-on lane the flag can cover the driver as
+                    // he emerges on the far side. Prefer a clear three-quarter
+                    // view for the joint portrait. Measure every surveyed pair
+                    // above, and keep the same cart, clock and flag throughout.
+                    bool ClearOfMast(CityStreetWallPlan.Portal gate,CityWatchApproach lane)
+                    {
+                        var axle=lane.Point(-Math.Min(13,lane.Inner-3.4));
+                        var side=view.Frame.Right;
+                        return Math.Abs((axle.X-gate.Centre.X)*side.x+(axle.Y-gate.Centre.Y)*side.z)>4;
+                    }
                     var candidates=portrait?roads.Where(r=>Facing(r.gate.Outside)>.08 && Facing(r.lane.Out)>0)
-                        .OrderByDescending(r=>r.lane.Inner>=13)
+                        .OrderByDescending(r=>ClearOfMast(r.gate,r.lane))
+                        .ThenByDescending(r=>r.lane.Inner>=13)
                         .ThenByDescending(r=>Facing(r.lane.Out)).ToArray():roads;
                     if(portrait)Report("CART APPROACH "+string.Join(" ",roads.Select(r=>
                         $"s{r.gate.Section} face={Facing(r.gate.Outside):F2} lane={Facing(r.lane.Out):F2} inner={r.lane.Inner:F1}m")));

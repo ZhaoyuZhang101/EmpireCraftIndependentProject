@@ -155,6 +155,8 @@ namespace Orbis.Flat
                 // The curve deviates by at most a quarter of either arm at
                 // the vertex, with more clearance left on sharper bends.
                 amount = Math.Min(amount, 3.6*(half-Radius(a.Class,half)));
+                if (g.GateTurnLimits!=null && g.GateTurnLimits.TryGetValue(n.Id,out double limit))
+                    amount=Math.Min(amount,limit);
                 if (amount < .15) continue;
                 trim[n.Id] = amount;
                 var p = n.P + u.Normalized*amount;

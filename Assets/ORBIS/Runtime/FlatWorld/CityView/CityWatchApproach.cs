@@ -14,10 +14,42 @@ namespace Orbis.Flat
         public readonly double Inner,Outer,Park;
         public readonly int Carts;
         public bool Available => Outer>0;
-        public CityPoint Point(double station) => Origin+Out*station;
+        // A refitted threshold often meets its old road a few metres beyond
+        // the wall. Keep the axle straight in the doorway, then drive a
+        // tangent arc onto the original arm, using metres along the route.
+        readonly struct Elbow
+        {
+            public readonly double Begin,Length;
+            readonly double radius;
+            readonly CityPoint onward;
+            public Elbow(double corner,CityPoint dir,CityPoint next,double tangent)
+            {
+                double angle=Math.Atan2(CityPoint.Cross(dir,next),CityPoint.Dot(dir,next));
+                radius=tangent/Math.Tan(angle*.5);
+                Begin=corner-tangent; Length=angle*radius; onward=next;
+            }
+            public CityPoint At(CityPoint dir,double distance)
+            {
+                if(Length<=0 || distance<=Begin)return dir*distance;
+                double a=Math.Min(Length,distance-Begin)/radius;
+                return dir*(Begin+radius*Math.Sin(a))+dir.Perp*(radius*(1-Math.Cos(a)))+
+                    onward*Math.Max(0,distance-Begin-Length);
+            }
+        }
+        readonly Elbow inbound,outbound;
+        bool Turning=>inbound.Length>0 || outbound.Length>0;
+        public CityPoint Point(double station)=>Origin+(station<0 ?
+            inbound.At(Out*(-1),-station):outbound.At(Out,station));
+        public CityPoint Facing(double station)=>Turning ?
+            (Point(station+.51)-Point(station-.51)).Normalized:Out;
 
         internal CityWatchApproach(CityPoint origin,CityPoint along,double inner,double outer,double stop)
+            :this(origin,along,inner,outer,stop,default,default) {}
+
+        CityWatchApproach(CityPoint origin,CityPoint along,double inner,double outer,double stop,
+            Elbow enter,Elbow leave)
         {
+            inbound=enter;outbound=leave;
             Origin=origin; Out=along; Inner=inner; Outer=outer;
             Park=stop+3.41;
             Carts=Math.Max(0,Math.Min(3,1+(int)Math.Floor((outer-2.02-Park)/AxlePitch)));
@@ -35,6 +67,42 @@ namespace Orbis.Flat
                 Math.Max(Inner,Outer)+Math.Max(reserved.Inner,reserved.Outer)+gap)return this;
             var a=reserved.Point(-reserved.Inner);
             var b=reserved.Point(reserved.Outer);
+            if(Turning || reserved.Turning)
+            {
+                var current=this;
+                // An arc can leave and then approach the same reserved
+                // street again. Walk its chords up to the first conflict.
+                bool Touches(CityPoint u,CityPoint v)
+                {
+                    var left=a;
+                    for(double d=-reserved.Inner;d<reserved.Outer;d+=1.38)
+                    {
+                        var right=reserved.Point(Math.Min(d+1.38,reserved.Outer));
+                        if(CityGeometry.Intersect(u,v,left,right,out _,out _) ||
+                            CityGeometry.SegmentDistance(u,left,right,out _)<gap ||
+                            CityGeometry.SegmentDistance(v,left,right,out _)<gap ||
+                            CityGeometry.SegmentDistance(left,u,v,out _)<gap ||
+                            CityGeometry.SegmentDistance(right,u,v,out _)<gap)return true;
+                        left=right;
+                    }
+                    return false;
+                }
+                double Free(double limit,int sign)
+                {
+                    var from=centre;
+                    for(int n=1;n*1.38<=limit+.001;n++)
+                    {
+                        var to=current.Point(sign*n*1.38);
+                        if(Touches(from,to))return (n-1)*1.38;
+                        from=to;
+                    }
+                    return limit;
+                }
+                double enter=Free(Inner,-1),leave=Free(Outer,1);
+                if(enter==Inner && leave==Outer)return this;
+                return enter<5.4 || leave<Math.Max(5.4,Park-2.84) ? default :
+                    new CityWatchApproach(centre,Out,enter,leave,Park-3.41,inbound,outbound);
+            }
             if(CityGeometry.SegmentDistance(centre,a,b,out _)<gap)return default;
             // Keep the same 1.38 m stations used by the street survey below.
             double ClearRun(CityPoint axis,double limit)
@@ -72,22 +140,59 @@ namespace Orbis.Flat
 
             bool Dry(CityPoint p)=>terrain==null || !terrain.IsSteep(p.X,p.Y) && !terrain.IsWater(p.X,p.Y);
 
-            double Trace(CityPoint origin,CityPoint dir,double maximum)
+            double Trace(CityPoint origin,CityPoint dir,double maximum,Elbow turn=default)
             {
                 var previous=origin;
                 double length=0;
-                for(int n=1;n*1.38<=maximum;++n)
+                int parts=turn.Length>0 ? 4:1;
+                for(int n=1;n*1.38/parts<=maximum;++n)
                 {
-                    var p=origin+dir*(n*1.38);
-                    if(!graph.InPaving(p,-.81) || !Dry(p) || !Dry(p+dir.Perp) || !Dry(p-dir.Perp) ||
+                    var p=origin+turn.At(dir,n*1.38/parts);
+                    var side=turn.Length>0 ? (p-previous).Normalized.Perp:dir.Perp;
+                    if(!graph.InPaving(p,-.81) || !Dry(p) || !Dry(p+side) || !Dry(p-side) ||
                         layout.BridgeHeight(p)>.08 || parcels.Blocked(previous,p,1.11))break;
-                    length=n*1.38;
+                    if(turn.Length>0)
+                    {
+                        bool hit=false;
+                        foreach(var ring in rings)
+                            if(ring.Blocks(previous,p,ring.Rank==0?0:15,null)){hit=true;break;}
+                        if(hit)break;
+                    }
+                    if(n%parts==0)length=n*1.38/parts;
                     previous=p;
                 }
                 return length;
             }
 
-            void Survey(CityPoint origin,CityPoint dir,double priority)
+            // Extend only a refitted line, and only along its own incident
+            // roads. A straight continuation remains the first choice.
+            (double span,Elbow turn) Reach(CityPoint origin,CityPoint dir,double maximum,int node,int stem)
+            {
+                double bestRun=Trace(origin,dir,maximum);
+                Elbow turn=default;
+                if(node<0 || bestRun+1.38>maximum)return (bestRun,turn);
+                var corner=graph.P(node);
+                double run=CityPoint.Distance(corner,origin);
+                if(run<1.8 || run>=maximum)return (bestRun,turn);
+                foreach(int k in graph.Nodes[node].Edges)
+                {
+                    var arm=graph.Edges[k];
+                    if(k==stem || !arm.Alive || arm.Bridge || arm.Class>=StreetClass.Expressway)continue;
+                    var v=graph.P(arm.A==node?arm.B:arm.A)-corner;
+                    var next=v.Normalized;
+                    double cos=CityPoint.Dot(dir,next);
+                    if(cos<.15 || cos>.999995)continue;
+                    double slope=Math.Sqrt((1-cos)/(1+cos));
+                    double tangent=Math.Min(Math.Min(run-1.52,v.Length*.55),6*slope);
+                    if(tangent<Math.Max(.08,1.55*slope))continue;
+                    var bent=new Elbow(run,dir,next,tangent);
+                    double length=Trace(origin,dir,maximum,bent);
+                    if(length>bestRun){turn=bent;bestRun=length;}
+                }
+                return (bestRun,turn);
+            }
+
+            void Survey(CityPoint origin,CityPoint dir,double priority,StreetEdge e=null)
             {
                 double cosine=CityPoint.Dot(dir,gate.Outside);
                 if(cosine<.52 || !Dry(origin) || !graph.InPaving(origin,-.81))return;
@@ -95,15 +200,22 @@ namespace Orbis.Flat
                 double slope=CityPoint.Dot(dir,gate.Along)/cosine;
                 double side=Math.Max(Math.Abs(shift+slope*apron),Math.Abs(shift-slope*3.99));
                 if(side>gate.Width*.5-1.44)return;
-                double inner=Trace(origin,dir*(-1),19.9);
+                int i=-1,o=-1;
+                if(e!=null && cosine>.999999 && graph.HasGateBend(e.Id))
+                {
+                    i=e.A;o=e.B;
+                    if(CityPoint.Dot(graph.PA(e)-origin,dir)>0)(i,o)=(o,i);
+                }
+                var (inner,enter)=Reach(origin,dir*(-1),19.9,i,e?.Id??-1);
                 if(inner<5.4)return;
                 double stop=apron/cosine;
-                double outer=Trace(origin,dir,Math.Min(42,stop+22.9));
+                var (outer,leave)=Reach(origin,dir,Math.Min(42,stop+22.9),o,e?.Id??-1);
                 if(outer<Math.Max(5.4,stop+.57))return;
-                var a=origin-dir*inner; var b=origin+dir*outer;
+                var a=origin-dir*(enter.Length>0 ? 0:inner);
+                var b=origin+dir*(leave.Length>0 ? 0:outer);
                 foreach(var ring in rings)
                     if(ring.Blocks(a,b,ring.Rank==0?0:15,null))return;
-                var candidate=new CityWatchApproach(origin,dir,inner,outer,stop);
+                var candidate=new CityWatchApproach(origin,dir,inner,outer,stop,enter,leave);
                 double score=priority+candidate.Carts*7+inner*.12+outer*.11-side*.22;
                 if(score<=best)return;
                 lane=candidate; best=score;
@@ -118,7 +230,7 @@ namespace Orbis.Flat
                 var dir=(b-a).Normalized;
                 if(CityPoint.Dot(dir,gate.Outside)<0)dir=dir*(-1);
                 var origin=CityPoint.Lerp(a,b,t);
-                Survey(origin,dir,1.24);
+                Survey(origin,dir,1.24,e);
                 if(CityPoint.Dot(dir,gate.Outside)<.98)Survey(origin,gate.Outside,.23);
             }
             Survey(centre,gate.Outside,0);

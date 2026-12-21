@@ -910,7 +910,12 @@ namespace Orbis.Flat
                 return Wall.AtTwin(Spans[index].Centre)==null?ends[knot]:face;
             }
             double maxReach=Timber?1.35:2.36;
-            for(int pass=0;pass<12;pass++)
+            // Resolve the longitudinal mitres first. On a hairpin a
+            // short return can still have an inverted cross-section.
+            // Correct only a reversed end, then propagate the adjustment
+            // through neighbouring courses without widening sound corners.
+            bool faceCheck=false;
+            for(int pass=0;pass<24;pass++)
             {
                 bool changed=false;
                 for(int i=0;i<n;i++)
@@ -918,6 +923,11 @@ namespace Orbis.Flat
                     var s=Spans[i];
                     if(s.Gate>=0)continue;
                     int j=(i+1)%n;
+                    if(faceCheck)
+                    {
+                        if(!Joint(i))changed|=FaceOut(i,s.Outside);
+                        if(!Joint(j))changed|=FaceOut(j,s.Outside);
+                    }
                     var tangent=(s.B-s.A)*(1/s.Length);
                     double shift=CityPoint.Dot(Offset(i,j)-Offset(i,i),tangent);
                     double limit=s.Length*.87/maxReach;
@@ -927,7 +937,15 @@ namespace Orbis.Flat
                     if(!Joint(j))offsets[j]-=adjust*(Joint(i)?2:1);
                     changed=true;
                 }
+                if(!faceCheck && (!changed || pass==11)){faceCheck=true;continue;}
                 if(!changed)break;
+            }
+            bool FaceOut(int index,CityPoint normal)
+            {
+                double along=CityPoint.Dot(offsets[index],normal);
+                if(along>.00001)return false;
+                offsets[index]+=normal*(.1-along);
+                return true;
             }
             double Turn(int index)
             {

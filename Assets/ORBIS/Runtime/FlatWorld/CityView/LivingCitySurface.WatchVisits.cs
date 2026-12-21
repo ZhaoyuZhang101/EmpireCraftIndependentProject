@@ -43,7 +43,7 @@ namespace Orbis.Flat
                 if(lane.Carts==0)return;
                 for(int sign=-1;sign<=1;sign+=2)
                 {
-                    var offset=lane.Out.Perp*(1.54*sign);
+                    var offset=lane.Facing(lane.Park-.49).Perp*(1.54*sign);
                     var p=lane.Point(lane.Park-.49)+offset;
                     var terrain=city.Site.Terrain;
                     if(terrain!=null && (terrain.IsWater(p.X,p.Y) || terrain.IsSteep(p.X,p.Y)) ||
@@ -113,8 +113,6 @@ namespace Orbis.Flat
             if(entry==null || !entry.Lane.Available)return;
             bool pass=(closedSides&(1<<gate.Face))==0;
             var lane=entry.Lane;
-            var inward=-P(lane.Out);
-            var rotation=Quaternion.LookRotation(inward);
             int density=Mathf.Min(3,1+site.Population/330);
             for(int slot=0;slot<density && ReturningDrawn+MarketCartsDrawn<6;++slot)
             {
@@ -129,6 +127,7 @@ namespace Orbis.Flat
                     if((item.centre-at).sqrMagnitude<34) { conflict=true; break; }
                 if(conflict)continue;
                 var member=entry.Trades[slot+(step.Returning?3:0)];
+                var rotation=Quaternion.LookRotation(-P(lane.Facing(step.Distance)));
                 var facingRoad=step.Turn==0 ? rotation :
                     rotation*Quaternion.Euler(0,Mathf.SmoothStep(0,180,(float)step.Turn),0);
                 var pose=Matrix4x4.TRS(at,facingRoad,Vector3.one);

@@ -8,6 +8,32 @@ namespace Orbis.Flat
         // A short exterior wicket lane is part of the gate symbol as well
         // as the ordinary street graph. Keep it visible on the town sheet.
         internal HashSet<int> GateApproaches;
+        internal Dictionary<int,double> GateTurnLimits;
+
+        // Keep the map fillet behind the actual doorway. A quay can have
+        // a bend less than one carriageway width from the threshold.
+        internal void KeepGateStraight(CityStreetWallPlan.Portal gate)
+        {
+            var half=gate.Along*(gate.Width*.5);
+            var a=gate.Centre-half;var b=gate.Centre+half;
+            foreach(int id in Nearby(a,b,.1))
+            {
+                var e=Edges[id];
+                if(e.Bridge || e.Class>=StreetClass.Expressway ||
+                    !CityGeometry.Intersect(PA(e),PB(e),a,b,out double t,out _))continue;
+                if(Math.Abs(CityPoint.Dot((PB(e)-PA(e)).Normalized,gate.Along))>1e-6)continue;
+                double length=(PB(e)-PA(e)).Length;
+                Limit(e.A,t*length);Limit(e.B,(1-t)*length);
+            }
+
+            void Limit(int node,double room)
+            {
+                if(room>11 || Degree(node)!=2)return;
+                room=Math.Max(0,room-(gate.Compact?1.8:3.4));
+                var limits=GateTurnLimits??=new Dictionary<int,double>();
+                if(!limits.TryGetValue(node,out double prior) || room<prior)limits[node]=room;
+            }
+        }
 
         // The terminal and bend have already been cleared on all sides.
         // A retired point inside NodeEps must not pull them off the axis.
@@ -202,6 +228,11 @@ namespace Orbis.Flat
             for(int index=0;index<portals.Count;index++)
             {
                 var gate=portals[index];
+                if(GateCourt.TrySeat(this,city,physical,curtains,ref parcels,gate,portals))
+                {
+                    changes++;
+                    continue;
+                }
                 var (stem,tip,second,mate)=GateStreets(g,gate);
                 if(stem==null)continue;
                 parcels??=GateProperties();
@@ -215,14 +246,17 @@ namespace Orbis.Flat
                 // A short waterside dead end usually starts on the street
                 // just behind the wall. Move its tee along that same street,
                 // preserving the gate, the road to town and the far shore.
-                if(SquareEnd(gate,stem,tip,out var replacement))
-                {
-                    changes++;
-                    if(gate.WaterGate)continue;
-                    stem=replacement;
-                    tip=g.Degree(stem.B)==1?stem.B:stem.A;
-                }
-                if(gate.WaterGate || index<innerCount || (g.P(tip)-gate.Centre).Length>8)continue;
+                if(SquareEnd(gate,stem,tip,out _))changes++;
+            }
+            // A neighbouring door's completed approach may now be the
+            // receiving street. Connect only after all throats have settled.
+            for(int index=innerCount;index<portals.Count;index++)
+            {
+                var gate=portals[index];
+                if(gate.WaterGate)continue;
+                var (stem,tip,_,mate)=GateStreets(g,gate);
+                if(stem==null || mate>=0 || (g.P(tip)-gate.Centre).Length>8)continue;
+                parcels??=GateProperties();
                 var start=g.P(tip);
                 var entering=(start-g.P(stem.A==tip?stem.B:stem.A)).Normalized;
                 double best=68;
@@ -308,6 +342,7 @@ namespace Orbis.Flat
                     route=via.HasValue?new[]{start,bend,end}:new[]{start,end};
                 }
             }
+            foreach(var gate in portals)g.KeepGateStraight(gate);
             return changes;
 
             bool SquareEnd(CityStreetWallPlan.Portal gate,StreetEdge stem,int tip,
@@ -341,6 +376,30 @@ namespace Orbis.Flat
                 }
                 return true;
             }
+        }
+
+        bool FixedGateStreet(StreetEdge edge,CityStreetGraph g)
+        {
+            if(edge.Bridge || edge.Class>=StreetClass.Expressway ||
+               g.GateApproaches?.Contains(edge.Id)==true || SurveyedOutlet(edge.Id,out _) ||
+               FarmApproach(edge.Id,out _))return true;
+            foreach(var span in Bridges)if(span.Edge==edge.Id)return true;
+            return false;
+        }
+
+        static bool ClearGateGround(CityGrowth city,ICityGroundLimits physical,CityParcelIndex curtains,
+            CityParcelIndex parcels,CityPoint join,CityPoint end,double half)
+        {
+            if(curtains.Blocked(join,end,half) || parcels.Blocked(join,end,half+.12) ||
+                city.Graph.Reserves?.Blocked(join,end,half+.12)==true)return false;
+            var side=(end-join).Normalized.Perp*half;
+            int steps=Math.Max(1,(int)Math.Ceiling((end-join).Length*2));
+            for(int i=0;i<=steps;i++)
+            {
+                var p=CityPoint.Lerp(join,end,(double)i/steps);
+                if(!GateGround(city,physical,p) || !GateGround(city,physical,p+side) || !GateGround(city,physical,p-side))return false;
+            }
+            return true;
         }
 
         // Each local survey checks a complete route before changing the
@@ -390,14 +449,7 @@ namespace Orbis.Flat
                 pieces=null;
             }
 
-            bool Protected(StreetEdge edge)
-            {
-                if(edge.Bridge || edge.Class>=StreetClass.Expressway ||
-                   g.GateApproaches?.Contains(edge.Id)==true || layout.SurveyedOutlet(edge.Id,out _) ||
-                   layout.FarmApproach(edge.Id,out _))return true;
-                foreach(var span in layout.Bridges)if(span.Edge==edge.Id)return true;
-                return false;
-            }
+            bool Protected(StreetEdge edge)=>layout.FixedGateStreet(edge,g);
 
             bool TraceEntrance()
             {
@@ -806,20 +858,8 @@ namespace Orbis.Flat
                 CityGeometry.SegmentDistance(p,a,b,out _)<gap ||
                 CityGeometry.SegmentDistance(q,a,b,out _)<gap;
 
-            bool FitsGround(CityPoint join,CityPoint end,double half=0)
-            {
-                if(half<=0)half=width;
-                if(curtains.Blocked(join,end,half) || parcels.Blocked(join,end,half+.12) ||
-                    g.Reserves?.Blocked(join,end,half+.12)==true)return false;
-                var side=(end-join).Normalized.Perp*half;
-                int steps=Math.Max(1,(int)Math.Ceiling((end-join).Length*2));
-                for(int i=0;i<=steps;i++)
-                {
-                    var p=CityPoint.Lerp(join,end,(double)i/steps);
-                    if(!GateGround(city,physical,p) || !GateGround(city,physical,p+side) || !GateGround(city,physical,p-side))return false;
-                }
-                return true;
-            }
+            bool FitsGround(CityPoint join,CityPoint end,double half=0) =>
+                ClearGateGround(city,physical,curtains,parcels,join,end,half>0?half:width);
         }
     }
 }

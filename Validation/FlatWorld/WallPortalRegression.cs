@@ -1279,6 +1279,141 @@ internal static class WallPortalRegression
         }
     }
 
+    // A receiving lane can meet the trunk immediately under the lintel.
+    // Check the actual graph at the published arch, in both windings.
+    static void SharedGateJunction()
+    {
+        foreach(bool reverse in new[]{false,true})
+        foreach(int sign in new[]{-1,1})
+        for(int shape=0;shape<8;shape++)
+        {
+            var city=new CityGrowth(new CitySite{HalfExtent=200,Terrain=new Channel()}){Era=2};
+            var g=city.Graph;g.PlanEra=2;
+            var wall=Ring(city,0,20,2,reverse);
+            var plan=CityStreetWallPlan.Build(city,true).Single();
+            plan.Portals.Clear();plan.Spans.Clear();
+            CityPoint P(double x,double y)=>new CityPoint(20+y,sign*x);
+            double w=shape==1?7.95:shape==7?5.6:13.4;
+            var points=new List<CityPoint>{P(-40,0),P(-w,0),P(w,0),P(40,0),P(40,-40),P(-40,-40)};
+            if(reverse!=(sign<0))points.Reverse();
+            for(int i=0;i<points.Count;i++)
+            {
+                var a=points[i];var b=points[(i+1)%points.Count];
+                var along=(b-a).Normalized;
+                var axis=along.Perp*(reverse?1:-1);
+                bool arch=((a+b)*.5-P(0,0)).Length<.001;
+                if(arch)plan.Portals.Add(new CityStreetWallPlan.Portal(P(0,0),along,axis,100,0,2*w,w,true));
+                plan.Spans.Add(new CityStreetWallPlan.Span(a,b,axis,arch?0:-1,0));
+            }
+            var inside=P(-18,-7);
+            var outside=P(16,18);
+            void Road(CityPoint a,CityPoint b,StreetClass kind=StreetClass.Street)=>
+                g.Insert(reverse?b:a,reverse?a:b,kind,1);
+            g.Generation=13;
+            Road(inside,P(18,-7));
+            Road(outside,P(22,24));
+            Road(outside,P(16,29));
+            g.Generation=20;
+            switch(shape)
+            {
+                case 0:
+                    Road(P(0,-7),P(-1.6,-2.2));
+                    Road(P(-1.6,-2.2),outside);
+                    Road(P(-1.6,-2.2),P(-7,5),StreetClass.Arterial);
+                    break;
+                case 1:
+                    Road(P(-3,-7),P(-3.2,.5),StreetClass.Arterial);
+                    Road(P(3.5,-7),P(4,11),StreetClass.Trunk);
+                    Road(P(4,11),outside);
+                    break;
+                case 2:
+                    Road(P(6,-7),outside);
+                    Road(P(6,-7),P(-4,.8),StreetClass.Lane);
+                    break;
+                case 3:
+                    Road(P(8,-7),P(9,-.5));
+                    Road(P(9,-.5),outside);
+                    Road(P(9,-.5),P(-19,12),StreetClass.Lane);
+                    Road(P(-8,-7),P(-8.2,1),StreetClass.Arterial);
+                    break;
+                case 7:
+                    Road(P(0,-7),P(-3,.5),StreetClass.Arterial);
+                    Road(P(0,-7),outside);
+                    break;
+                default:
+                    Road(P(-6,-7),outside,StreetClass.Lane);
+                    break;
+            }
+            wall.Streetside=plan;wall.PublishedAt=g.Generation;
+            var layout=new CityLayout();
+            if(shape==5)
+                layout.Facilities.Add(new CityBuilding{Kind=CityBuildingKind.TradeMarket,
+                    Footprint=CityGeometry.Quad(P(0,0),new CityPoint(1,0),4,4)});
+            if(shape==6)
+                foreach(var e in g.Edges)
+                    if(e.Alive && e.Born==20)e.Bridge=true;
+            var original=g.Encode();
+            layout.FinishApproaches(city);
+            if(shape==5 || shape==6)
+            {
+                Check(original.SequenceEqual(g.Encode()),"occupied or bridged gate must stay put");
+                continue;
+            }
+            var ring=CityStreetWallPlan.Build(city).Single();
+            var entry=ring.Portals.Single();
+            string label=$"shared gate shape={shape} reverse={reverse} sign={sign}";
+            int seen=0;
+            var posts=new CityParcelIndex();CityStreetWallPlan.RoadFrontage(city,posts);
+            foreach(var road in g.Edges)
+            {
+                if(!road.Alive || !CityGeometry.Intersect(g.PA(road),g.PB(road),P(-w,0),P(w,0),out _,out _))continue;
+                seen++;
+                var a=g.PA(road);var b=g.PB(road);
+                Check(Math.Abs(CityPoint.Dot((b-a).Normalized,entry.Along))<1e-6 &&
+                    Math.Min(a.X,b.X)<18.2 && Math.Max(a.X,b.X)>20.1 &&
+                    !posts.Blocked(a,b,g.PavedHalfWidth(road.Class)) && ring.Blocks(a,b,15,null) &&
+                    !ring.Blocks(a,b,0,null) && road.Born==20 && road.Era==1,
+                    label+$" crossing {a}..{b} not straight or not safe");
+            }
+            Check(seen>0 && seen<=2 && CanWalk(g,g.FindNode(inside,.01),outside),label+" severed through road");
+            var ink=CityStreetInk.Trace(g,true,layout);
+            int strokes=0;
+            foreach(var road in ink)
+            {
+                if(!CityGeometry.Intersect(road.A,road.B,P(-w,0),P(w,0),out _,out _))continue;
+                strokes++;
+                Check(Math.Abs(CityPoint.Dot((road.B-road.A).Normalized,entry.Along))<1e-6,label+" map bend in opening");
+            }
+            Check(strokes==seen,label+" map does not match the open roads");
+            if(shape==4)
+            {
+                var approach=CityWatchApproach.Measure(city,layout,new CityParcelIndex(),
+                    new List<CityStreetWallPlan>{ring},entry,3.375);
+                Check(approach.Available && approach.Carts==3 && approach.Inner>=5.4 &&
+                    approach.Outer>=22.08-1e-6,label+" approach lost its three cart queue");
+                Check((approach.Origin-entry.Centre).Length<1e-5 &&
+                    (approach.Facing(0)-entry.Outside).Length<1e-5,label+" cart enters at an angle");
+                var start=approach.Point(-approach.Inner);
+                var bearing=approach.Facing(-approach.Inner);
+                for(double s=-approach.Inner+.1;s<=approach.Outer;s+=.1)
+                {
+                    var at=approach.Point(s);
+                    var along=approach.Facing(s);
+                    Check(g.InPaving(at,-.8) && (at-start).Length<=.1001 &&
+                        (at-start).Length>.097 && CityPoint.Dot(along,bearing)>.99 &&
+                        !ring.Blocks(start,at,0,null),label+" unsafe driving arc at "+s);
+                    start=at;bearing=along;
+                }
+                var blocked=new CityWatchApproach(approach.Point(11),entry.Along,3,3,0);
+                var shorter=approach.BeforeJunction(blocked);
+                Check(!shorter.Available || shorter.Outer<10,label+" overlaps a crossing cart");
+                Check(!approach.BeforeJunction(approach).Available,label+" admits a second coincident queue");
+            }
+            var saved=g.Encode();
+            Check(layout.FinishApproaches(city)==0 && saved.SequenceEqual(g.Encode()),label+" changed on resurvey");
+        }
+    }
+
     static void MarketGate()
     {
         foreach(bool reverse in new[]{false,true})
@@ -1349,6 +1484,7 @@ internal static class WallPortalRegression
         ConvergingGateLanes();
         ForkedQuay();
         MarketGate();
+        SharedGateJunction();
         VillageApproaches();
         PairedVillageGates();
         PairedStockades();
@@ -1368,7 +1504,7 @@ internal static class WallPortalRegression
         {
             13293,14393,20455,23974,26105,29641,32469,
             32901,32907,33417,33837,35597,35833,39126,
-            39513,41751,42918,43629,44299,48581,48733,
+            39513,41751,43607,42918,43629,44299,48581,48733,
             51419,52077,52589,52873,53014,54653,61991,
         })if(seed>count)Sample(seed);
         for(int i=1;i<=count;i++) Sample(i);

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <Compile Include="../../Assets/ORBIS/Runtime/FlatWorld/CityView/CityWatchApproach.cs"/>
     <Compile Include="CityUpgradeRegression.cs"/>
     <Compile Include="CityUpgradeLayoutRegression.cs"/>
     <Compile Include="CityMapRasterRegression.cs"/>
