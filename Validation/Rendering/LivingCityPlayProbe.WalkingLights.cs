@@ -278,8 +278,49 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // A narrow old street has no passing-room array. Two opposing bends
+        // must not turn every walker on the straight between them sideways.
+        static void CheckStreetHeading()
+        {
+            int samples=0;
+            float worst=0;
+            foreach(bool modern in new[]{false,true})
+            foreach(int turn in new[]{-1,1})
+            foreach(int side in new[]{-1,0,1})
+            foreach(bool flipped in new[]{false,true})
+            {
+                var path=new[]{new Vector2(-8,0),Vector2.zero,new Vector2(0,28),new Vector2(8*turn,28)};
+                if(flipped)Array.Reverse(path);
+                var room=modern ? new (float,float)[]{default,(.27f,.27f),(.27f,.27f),(.27f,.27f)} : null;
+                var route=new TownCrowdRoute(path,TownDistrict.Trade,2f,2f,null,modern,null,room);
+                float lane=side*(modern ? 1f : .72f);
+                for(int j=0;j<=52;j++)
+                {
+                    float d=9f+.5f*j;
+                    route.SampleLocal(d-.08f,lane,out var previous,out _,out _);
+                    route.SampleLocal(d+.08f,lane,out var next,out _,out _);
+                    route.SampleLocal(d,lane,out var at,out var facing,out _);
+                    Vector2 stride=(next-previous).normalized;
+                    Check(stride.sqrMagnitude>.99f && facing.sqrMagnitude>.99f,"missing street stride");
+                    worst=Mathf.Max(worst,Vector2.Angle(stride,facing));
+                    Check(Mathf.Abs(at.x-lane*(flipped?-1:1)*(modern?.27f:1f))<.02f,
+                        "a heading correction moved a walker across the lane");
+                    samples++;
+                }
+                foreach(float bend in new[]{8f,36f})
+                {
+                    route.SampleLocal(bend-.001f,lane,out _,out var from,out _);
+                    route.SampleLocal(bend+.001f,lane,out _,out var to,out _);
+                    Check(Vector2.Dot(from,to)>.999f,"walking direction snapped across a bend");
+                }
+            }
+            Report($"WALK-HEADING samples={samples} worst={worst:F4}deg");
+            Check(worst<.15f,"walk animation facing away from travel on a straight street");
+        }
+
         static async Task CheckWalkingLights()
         {
+            CheckStreetHeading();
             app.SetFieldSaveTestPause(true);
             CityMapLayer.PreviewEra=5;
             var catalogue=new TownSiteCatalog(site.City.World);

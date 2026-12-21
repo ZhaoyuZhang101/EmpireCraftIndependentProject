@@ -232,6 +232,27 @@ namespace Orbis.Flat
             }
         }
 
+        // Use the tangent of the actual offset lane. Interpolating the two
+        // corner bisectors across a whole block can make a straight walk look
+        // like a 45-degree sidestep. Only turn within one stride of a corner.
+        static Vector2 LaneHeading(in Node a, in Node b, float distance, float lane, float t)
+        {
+            Vector2 edge=b.Local-a.Local;
+            Vector2 leg=edge+(b.Across-a.Across)*lane;
+            // A short inside mitre can shrink to zero. Never reverse the
+            // travel direction for this visual correction.
+            Vector2 axis=Vector2.Dot(edge,leg)>0 && leg.sqrMagnitude>1e-8f ? leg.normalized : edge.normalized;
+            return CornerHeading(in a,in b,distance,t,axis);
+        }
+
+        static Vector2 CornerHeading(in Node a, in Node b, float distance, float t, Vector2 axis)
+        {
+            float near=Mathf.Min(distance-a.Distance,b.Distance-distance);
+            float span=Mathf.Min(HeadingBlend,(b.Distance-a.Distance)*.5f);
+            if(near>=span)return axis;
+            return Vector2.LerpUnclamped(t<.5f ? a.Heading : b.Heading,axis,Mathf.Clamp01(near/span)).normalized;
+        }
+
         internal void SampleLocal(float distance, float lane, out Vector2 position, out Vector2 forward, out Vector2 acrossDir)
         {
             int lo = 0, hi = nodes.Length - 1;
@@ -255,16 +276,12 @@ namespace Orbis.Flat
                 float depth=Mathf.Max(0,Mathf.Min(distance-nodes[lo].Distance,nodes[hi].Distance-distance));
                 float room=Mathf.Min(b.Limit,b.Room*depth/FootwayTaper);
                 position += new Vector2(axis.y,-axis.x)*(room*lane);
-                // Turn near the corner. Interpolating two corner headings for
-                // the full block makes even a straight walk appear sideways.
-                float blend=Mathf.Clamp01(Mathf.Min(distance-a.Distance,b.Distance-distance)/
-                    Mathf.Min(HeadingBlend,(b.Distance-a.Distance)*.5f));
-                forward=blend>=1f ? axis : Vector2.LerpUnclamped(t<.5f ? a.Heading : b.Heading,axis,blend).normalized;
+                forward=CornerHeading(in a,in b,distance,t,axis);
                 acrossDir=new Vector2(forward.y,-forward.x);
             }
             else
             {
-                forward=Vector2.LerpUnclamped(a.Heading,b.Heading,t).normalized;
+                forward=LaneHeading(in a,in b,distance,lane,t);
                 acrossDir=Vector2.LerpUnclamped(a.Across,b.Across,t);
                 position+=acrossDir*lane;
             }
@@ -283,7 +300,7 @@ namespace Orbis.Flat
             ref var a = ref nodes[lo];
             ref var b = ref nodes[hi];
             float t = Mathf.InverseLerp(a.Distance, b.Distance, distance);
-            forward = Vector2.LerpUnclamped(a.Heading, b.Heading, t).normalized;
+            forward = LaneHeading(in a,in b,distance,lane,t);
             Vector2 across = Vector2.LerpUnclamped(a.Across, b.Across, t) * lane;
             position = Vector2.LerpUnclamped(a.Local, b.Local, t) + across;
             frame = Quaternion.LerpUnclamped(a.Frame, b.Frame, t);
