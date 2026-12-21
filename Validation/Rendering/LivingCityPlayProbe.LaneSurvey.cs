@@ -214,6 +214,21 @@ namespace Orbis.Flat
         int stopChecks;
         partial void SurveyedStop()=>stopChecks++;
 
+        // A stationary approach may classify paint, never serve a passenger.
+        // The first live bay must also match a full scan with no column index.
+        internal int CheckedStripeCount()
+        {
+            if(platforms.Count!=0 || surveyedRiders.Count!=0 || Riders.Count!=0 ||
+                stopChecks!=0 || ownStripes==null || platformStripes?.Source!=ownStripes)
+                throw new InvalidOperationException("approach should prepare only the published zebra index");
+            var other=new List<(CityPoint a,CityPoint b)>(ownStripes);
+            if(platformStripes.Find(other,frame.Centre.x,6.31)!=null ||
+                platformStripes.Find(ownStripes,frame.Centre.x,8)!=null ||
+                platformStripes.Find(ownStripes,frame.Centre.x+2200,6.31)!=null)
+                throw new InvalidOperationException("stale, oversized or distant stripe query used a local column");
+            return ownStripes.Count;
+        }
+
         // Compare every field, including the overlap decision for a second
         // service using the same kerb. The temporary rider never ticks or
         // draws. Restore the production list and survey before yielding.
@@ -221,6 +236,7 @@ namespace Orbis.Flat
         {
             var bus=Riders.First(r=>r.Bus);
             var original=platforms.ToArray();
+            var index=platformStripes;
             int n=Riders.Count;
             try
             {
@@ -234,6 +250,7 @@ namespace Orbis.Flat
                 int replayed=stopChecks;
                 stopChecks=0;
                 platformBed=null;
+                platformStripes=null;
                 SurveyPlatforms();
                 if(!incremental.SequenceEqual(platforms) || stopChecks!=platforms.Count ||
                     appended!=bus.Line.Stops.Count || replayed!=0)
@@ -243,6 +260,7 @@ namespace Orbis.Flat
             finally
             {
                 Riders.RemoveRange(n,Riders.Count-n);
+                platformStripes=index;
                 SurveyPlatforms();
                 if(!original.SequenceEqual(platforms))
                     throw new InvalidOperationException("platforms changed after service withdrawal");
@@ -353,6 +371,9 @@ namespace Orbis.Flat
             }
             await Frames(44);
             FootState("prepared");
+            int painted=view.CheckedStripeCount();
+            Check(painted>=256 && painted<=2048,"missing medium-sized zebra sheet");
+            Report($"STRIPES painted={painted} early stops=0 checked sheet and range fallbacks");
             Check(ignored>prior && Mathf.Abs(view.Frame.PixelsPerMetre-2.35f)<.01f,
                 "fixed district camera accepted a wheel event");
             Check(!view.ValidationFootpaths && view.ResidentCount==0 && !AstarPath.active.data.graphs.Any(g=>

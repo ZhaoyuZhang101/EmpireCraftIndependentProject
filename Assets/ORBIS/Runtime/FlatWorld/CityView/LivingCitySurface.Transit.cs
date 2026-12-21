@@ -44,10 +44,18 @@ namespace Orbis.Flat
 
         // The shared bodies, doors, mast and tyre can upload independently
         // of the live route. Prepare at most one on an idle approach frame.
-        // Only mesh assets, no live vehicles, routes or boarding positions.
+        // Only mesh assets and a column index of painted stripes.
+        // No live vehicles, routes or boarding positions.
         void PrepareTransitArt()
         {
-            if(preparedTransitArt>=15 || modelFrame==Time.frameCount)return;
+            if(modelFrame==Time.frameCount)return;
+            if(preparedTransitArt>=15)
+            {
+                // Reserve this on a separate settled frame, before the
+                // first bus request. A changed sheet primes again on demand.
+                PrepareStripeIndex();
+                return;
+            }
             int index=preparedTransitArt++;
             if(index<9)
             {
@@ -60,6 +68,11 @@ namespace Orbis.Flat
             else if(index==12)PlatformModel(PlatformPiece.KerbBay);
             else if(index==13)PlatformModel(PlatformPiece.Shelter);
             else PlatformModel(PlatformPiece.Seat);
+        }
+        void PrepareStripeIndex()
+        {
+            if(ownStripes?.Count>=256 && ownStripes.Count<=2048 && platformStripes?.Source!=ownStripes)
+                using(surveyBusStops.Auto())SurveyPlatforms(true);
         }
         internal int CityLines=>transit?.Lines.Count??0;
         internal int BusCount
@@ -491,9 +504,7 @@ namespace Orbis.Flat
             // While the first ABPath is outstanding, prepare the stop survey
             // for its published sheet. No line, stop or passenger exists yet.
             // Skip tiny sheets and bound speculative storage on very large ones.
-            if(transit.Queries==1 && !transit.Ready && transit.Lines.Count==0 &&
-                ownStripes?.Count>=256 && ownStripes.Count<=2048 && platformStripes?.Source!=ownStripes)
-                using(surveyBusStops.Auto())SurveyPlatforms(true);
+            if(transit.Queries==1 && !transit.Ready && transit.Lines.Count==0)PrepareStripeIndex();
             using(openTransit.Auto())
             while(served<transit.Lines.Count)
             {
