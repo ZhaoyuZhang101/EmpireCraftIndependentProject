@@ -122,6 +122,31 @@ namespace EmpireCraft.Core
             return true;
         }
 
+        // Exp does not expand distances. A cap at the midpoint with the
+        // half-span added contains every smaller survey disc on this row.
+        // Its latitude/longitude box therefore contains their boxes too.
+        // Only answer if all touched tiles agree. Keep the original per-disc
+        // queries at mixed boundaries, the poles and unusually large scales.
+        public bool TryClassifyDiscRow(double west,double east,double north,double radius,out bool held)
+        {
+            held=false;
+            double half=(east-west)*.5;
+            double angle=(half+radius)*radians+1e-7; // extra angular room for projection roundoff
+            double centre=west+half;
+            if(!(half>0 && radius>=0 && radians>0 && angle<.1 &&
+                Math.Abs(latitude)+(Math.Abs(centre)+Math.Abs(north))*radians+angle<1.45))return false;
+            Coordinates(centre,north,out double lon,out double lat);
+            int y0=Row(lat-angle),y1=Row(lat+angle);
+            double spread=Math.Asin(Math.Sin(angle)/Math.Cos(lat));
+            int x0=Column(lon-spread),x1=Column(lon+spread);
+            if(x1-x0>8 || y1-y0>8)return false;
+            held=Owns(Index(x0,y0));
+            for(int y=y0;y<=y1;y++)
+                for(int x=x0;x<=x1;x++)
+                    if(Owns(Index(x,y))!=held)return false;
+            return true;
+        }
+
         public double RadiusAt(int era) => BuiltRadius(era,ProvinceCount);
 
         // Harvest reservations are made before the camera has visited a

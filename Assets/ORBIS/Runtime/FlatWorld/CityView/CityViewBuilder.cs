@@ -105,11 +105,11 @@ namespace Orbis.Flat
             Sample(town,ref row,long.MaxValue);
         }
 
-        byte Read(TownSettlement town,Vector2 p,double pitch)
+        byte Read(TownSettlement town,Vector2 p,double pitch,bool checkDistrict)
         {
             // A dry interpolated sample can borrow a corner from the next
             // band. Keep the entire cell plus the widest verge on held land.
-            if (district!=null && !district.ContainsDisc(p.x,p.y,pitch*1.42+12))return Occupied;
+            if (checkDistrict && !district.ContainsDisc(p.x,p.y,pitch*1.42+12))return Occupied;
             foreach(var border in borders)
             {
                 if (border.edge>Math.Abs(p.x)+Math.Abs(p.y)) break;
@@ -130,10 +130,22 @@ namespace Orbis.Flat
                 {
                     if(j>=band.N) {j-=band.N;continue;}
                     float y=(float)((j+.5)*band.Pitch-band.Half);
-                    for(int i=0;i<band.N;i++)
+                    // Only coalesce ownership checks within this row. Preserve the
+                    // same sample points, terrain queries and per-row deadline.
+                    int stride=district==null?band.N:8;
+                    for(int i=0;i<band.N;)
                     {
-                        float x=(float)((i+.5)*band.Pitch-band.Half);
-                        band.Kind[j*band.N+i]=Read(town,new Vector2(x,y),band.Pitch);
+                        int end=Math.Min(i+stride,band.N);
+                        bool held=true;
+                        bool uniform=district==null || district.TryClassifyDiscRow(
+                            (float)((i+.5)*band.Pitch-band.Half),(float)((end-.5)*band.Pitch-band.Half),
+                            y,band.Pitch*1.42+12,out held);
+                        for(;i<end;i++)
+                        {
+                            float x=(float)((i+.5)*band.Pitch-band.Half);
+                            band.Kind[j*band.N+i]=uniform && !held ? Occupied :
+                                Read(town,new Vector2(x,y),band.Pitch,!uniform);
+                        }
                     }
                     break;
                 }

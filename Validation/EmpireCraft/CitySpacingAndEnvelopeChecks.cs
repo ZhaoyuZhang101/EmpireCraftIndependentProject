@@ -111,6 +111,38 @@ public static partial class RulesChecks
                     Check(chart.Contains(x+40*Math.Cos(j*Math.PI/6),y+40*Math.Sin(j*Math.PI/6)),"A parcel escaped the held land.");
             }
         }
+        // The street survey may skip only rows where every disc would
+        // give the same answer. Exercise both sides of the meridian seam
+        // and the deliberate fallback near the poles and crossed deeds.
+        int inside=0,outside=0,fallback=0,seams=0;
+        foreach(var centre in new[]{projected,
+            new SettlementGround.Footing(Math.PI-1e-6,0,projected.Scale,0),
+            new SettlementGround.Footing(-Math.PI+1e-6,0,projected.Scale,0),
+            new SettlementGround.Footing(0,1.52,projected.Scale,0),
+            new SettlementGround.Footing(0,-1.52,projected.Scale,0)})
+        {
+            var chart=DistrictFootprint.Capture(city,centre);
+            foreach(double step in new[]{3.75,8.0,17.25,36.0})
+            for(int j=-20;j<=20;j++)
+            for(int i=-72;i<=72;i+=8)
+            {
+                float west=(float)((i+.5)*step),east=(float)((i+7.5)*step),north=(float)((j+.5)*step);
+                double radius=step*1.42+12;
+                if(!chart.TryClassifyDiscRow(west,east,north,radius,out bool held))
+                {
+                    fallback++;
+                    continue;
+                }
+                Check(Math.Abs(centre.Latitude)<1.45,"Polar surveys must retain point checks.");
+                if(Math.Abs(centre.Longitude)>3.14 && i is -8 or 0)seams++;
+                if(held)inside++;else outside++;
+                for(int k=0;k<8;k++)
+                    Check(chart.ContainsDisc((float)((i+k+.5)*step),north,radius)==held,
+                        "Coalescing a ground survey changed the owned land.");
+            }
+        }
+        Check(inside>0 && outside>0 && fallback>0 && seams>0,"Missing survey coverage.");
+        Console.WriteLine($"District survey rows inside={inside} outside={outside} fallback={fallback} seams={seams}");
         var siteA=new CitySite { Seed=571, Centre=new CityPoint(0,0), HalfExtent=960,Terrain=new OwnedPlain(),District=fresh };
         siteA.AddTrunks(0,1.5,3,4.5);
         var tribe=new CityGrowth(siteA);
