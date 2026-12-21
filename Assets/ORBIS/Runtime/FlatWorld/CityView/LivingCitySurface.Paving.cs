@@ -397,6 +397,16 @@ namespace Orbis.Flat
                     ProfileStreetPhase("reserve-walk");
                     bakingAt=retainedSheet.At;
                     bakingCoverage=retainedSheet.Radius;
+                    // The retained CPU survey is immutable and has passed the
+                    // layout, join, parcel and coverage checks. Copy its streams
+                    // on this request frame. The normal arrival path rechecks
+                    // joins before upload, or releases the shell on cancellation.
+                    if(plan.Era>=4 && districtOwner==null && !arrivingBed)
+                    {
+                        ProfileStreetPhase("detail");
+                        using(createStreetMesh.Auto())arrivingBed=restored.CreateMesh();
+                        ProfileStreetPhase("make-paving");
+                    }
 #if UNITY_EDITOR
                     RestoredSheets++;
 #endif
