@@ -138,7 +138,11 @@ namespace Orbis.Flat
                 }
                 if(car.Responding && !car.AtScene)WatchSound(WatchTone.Siren);
             }
-            if (!lit) return;
+            if(lit)DrawHeadlights(car,basis,centre);
+        }
+
+        void DrawHeadlights(Commuter car,Matrix4x4 basis,Vector3 centre)
+        {
             Enqueue(WatchModel(WatchPiece.Headlamps,car.Bus?1:0),basis);
             Enqueue(WatchModel(WatchPiece.TailLamps,car.Bus?1:0),basis);
             var axis=basis.MultiplyVector(Vector3.forward);

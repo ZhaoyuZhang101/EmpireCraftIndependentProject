@@ -13,6 +13,8 @@ namespace Orbis.Flat
             internal int Route,Next,Occupants,Changes,Paint;
             internal float Wait,Odometer,S,Speed,ToStop;
             internal float PedestrianWait,StripeTime;
+            internal float StartRoom;
+            internal bool Presented;
             internal Vector2 StripePoint;
             internal Vector2 At,Dir;
             internal bool Bus,Board;
@@ -97,8 +99,11 @@ namespace Orbis.Flat
             float reach=Mathf.Max(pad,front)+half;
             float left=car.At.x-reach,right=car.At.x+reach;
             float low=car.At.y-reach,high=car.At.y+reach;
-            foreach(var (a,b) in stripes)
+            var rows=platformStripes?.Find(stripes,car.At.x,reach);
+            int count=rows?.Count??stripes.Count;
+            for(int i=0;i<count;i++)
             {
+                var (a,b)=stripes[rows==null?i:rows[i]];
                 if((float)a.X<left && (float)b.X<left || (float)a.X>right && (float)b.X>right ||
                    (float)a.Y<low && (float)b.Y<low || (float)a.Y>high && (float)b.Y>high)continue;
                 var start=new Vector2((float)a.X,(float)a.Y);
@@ -108,22 +113,46 @@ namespace Orbis.Flat
             return false;
         }
 
-        bool StartInLane(Commuter car,float spacing)
+        bool StartInLane(Commuter car,float spacing)=>
+            PlaceInSlot(car,Mathf.Min(18,spacing*.48f),19f);
+
+        bool PlaceInSlot(Commuter car,float reach,float stop)
         {
             // Search only the upstream half of this slot. Never place a
             // bus past its first stop or advance a vehicle across a red.
             float origin=car.S;
-            float reach=Mathf.Min(18,spacing*.48f);
             for(float back=0;back<=reach;back+=1.5f)
             {
                 car.S=Mathf.Repeat(origin-back,car.Line.Length);
                 car.Line.Sample(car.S,out car.At,out car.Dir);
                 if(car.Dir.sqrMagnitude<.9f || GateEntry(car.At,car.At,car.Half+.18f,true) || CoversZebra(car))continue;
                 if(Obstructed(car,car.At,car.Dir,false) || CrossingRoom(car,true)<=0)continue;
-                if(car.Bus)car.ToStop=19f+back;
+                car.StartRoom=reach-back;
+                if(car.Bus)car.ToStop=stop+back;
+                if(car.Responding)car.ToIncident+=back;
                 return true;
             }
             return false;
+        }
+
+        // A clipped sheet can acquire a zebra when its neighbour joins.
+        // Recheck only unpublished starts. A rider that has moved, or has
+        // been seen at rest, must never jump back when the sheet changes.
+        void PublishCrossings(List<(CityPoint a,CityPoint b)> stripes)
+        {
+            crossings=stripes;
+            foreach(var car in Riders)
+            {
+                if(car.Presented || car.Odometer!=0 || car.AtScene || !CoversZebra(car))continue;
+                if(!PlaceInSlot(car,car.StartRoom,car.ToStop))
+                {
+                    // No legal start remains. Use the same invalidation as
+                    // a bus stop which lost its boarding strip.
+                    ClearTransit();
+                    return;
+                }
+                car.PedestrianWait=car.StripeTime=0;
+            }
         }
 
         void EnterService(CityStreetTransit.Line line,int route)
@@ -227,6 +256,12 @@ namespace Orbis.Flat
         // the opposite queue before the crossing until its tail is clear.
         float CrossingRoom(Commuter car,bool placing=false)
         {
+            var junctions=car.Line.Crossings;
+            return junctions.Count==0 ? float.PositiveInfinity : JunctionRoom(car,placing,junctions);
+        }
+
+        float JunctionRoom(Commuter car,bool placing,List<CityStreetTransit.Line.Crossing> junctions)
+        {
             var line=car.Line;
             float room=float.PositiveInfinity;
             static float Ahead(float at,Commuter c)
@@ -234,7 +269,7 @@ namespace Orbis.Flat
                 float half=c.Line.Length*.5f;
                 return Mathf.Repeat(at-c.S+half,c.Line.Length)-half;
             }
-            foreach(var crossing in line.Crossings)
+            foreach(var crossing in junctions)
             {
                 bool first=line==crossing.A;
                 if(crossing.A==crossing.B)
@@ -304,6 +339,23 @@ namespace Orbis.Flat
 
         const float Dwell=4.8f;
         const float BusCruise=7.22f,TurnCruise=3.7f,TrafficAcceleration=2.78f,StopDeceleration=3.1f;
+        static void ServeStop(Commuter car,float dt)
+        {
+            float wait=car.Wait;
+            car.Wait=Mathf.Max(0,wait-dt);
+            if(wait>Dwell*.5f && car.Wait<=Dwell*.5f)
+            {
+                car.Changes++;
+                car.Occupants+=car.Board?1:-1;
+            }
+            if(car.Wait<=0)
+            {
+                car.Next=(car.Next+1)%car.Line.Stops.Count;
+                car.ToStop=Mathf.Repeat(car.Stop.At-car.S,car.Line.Length);
+                if(car.ToStop<.05f) car.ToStop+=car.Line.Length;
+            }
+        }
+
         internal void TickCommute(float dt)
         {
             if(dt<=0)return;
@@ -312,19 +364,7 @@ namespace Orbis.Flat
                 if(car.AtScene)continue;
                 if(car.Wait>0)
                 {
-                    float wait=car.Wait;
-                    car.Wait=Mathf.Max(0,wait-dt);
-                    if(wait>Dwell*.5f && car.Wait<=Dwell*.5f)
-                    {
-                        car.Changes++;
-                        car.Occupants+=car.Board?1:-1;
-                    }
-                    if(car.Wait<=0)
-                    {
-                        car.Next=(car.Next+1)%car.Line.Stops.Count;
-                        car.ToStop=Mathf.Repeat(car.Stop.At-car.S,car.Line.Length);
-                        if(car.ToStop<.05f) car.ToStop+=car.Line.Length;
-                    }
+                    ServeStop(car,dt);
                     continue;
                 }
                 float remain=car.Bus?car.ToStop:car.Responding?car.ToIncident:float.PositiveInfinity;
@@ -448,9 +488,20 @@ namespace Orbis.Flat
                 laneSurvey=null;
             }
             transit.Step();
+            // While the first ABPath is outstanding, prepare the stop survey
+            // for its published sheet. No line, stop or passenger exists yet.
+            // Skip tiny sheets and bound speculative storage on very large ones.
+            if(transit.Queries==1 && !transit.Ready && transit.Lines.Count==0 &&
+                ownStripes?.Count>=256 && ownStripes.Count<=2048 && platformStripes?.Source!=ownStripes)
+                using(surveyBusStops.Auto())SurveyPlatforms(true);
             using(openTransit.Auto())
             while(served<transit.Lines.Count)
             {
+                // A pan can finish routing before its new stripes are painted.
+                // Wait for the visible paving only when assigning new starts.
+                // Existing riders and the next ABPath keep their regular tick.
+                if(localWalksChanged || baking!=null && !bakingLodOnly && !wholePlan &&
+                    !BedContains(frame.Radius))break;
                 EnterService(transit.Lines[served],served);
                 served++;
             }
@@ -475,6 +526,7 @@ namespace Orbis.Flat
                     if(showPassengers && car.Bus && car.Wait<=0) DrawPassenger(car,Matrix4x4.identity);
                     continue;
                 }
+                car.Presented=true;
                 int edge=car.Line.EdgeAt(car.S);
                 float tilt=(RoadBed(car.At+car.Dir*1.3f,edge)-RoadBed(car.At-car.Dir*1.3f,edge))/2.6f;
                 var axis=new Vector3(car.Dir.x,tilt,car.Dir.y);

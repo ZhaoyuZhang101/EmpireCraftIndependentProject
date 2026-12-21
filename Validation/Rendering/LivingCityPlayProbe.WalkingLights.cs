@@ -58,6 +58,47 @@ namespace Orbis.Flat
                 (stripe ? upstream>0 : upstream==0) && (!bus || Mathf.Abs(car.ToStop-upstream-19)<.001f));
         }
 
+        internal void ValidationRepaintedStarts()
+        {
+            var line=new CityStreetTransit.Line();
+            line.Add(new Vector2(-90,0));line.Add(new Vector2(90,0));
+            line.Add(new Vector2(90,30));line.Add(new Vector2(-90,30));line.Add(new Vector2(-90,0));
+            foreach(bool bus in new[]{false,true})
+            {
+                var test=new LivingCitySurface(this){crossings=new()};
+                var car=new Commuter {Line=line,S=90,Bus=bus,Patrol=!bus};
+                if(!test.StartInLane(car,48))throw new InvalidOperationException("missing original slot");
+                test.Riders.Add(car);
+                if(!bus){car.Responding=true;car.ToIncident=27;}
+                var stripes=new List<(CityPoint a,CityPoint b)>();
+                void Paint()
+                {
+                    double x=car.At.x;
+                    stripes=new List<(CityPoint,CityPoint)>(stripes){(new CityPoint(x,-8),new CityPoint(x,8))};
+                    test.PublishCrossings(stripes);
+                }
+                for(int i=1;i<=2;i++)
+                {
+                    Paint();
+                    float back=i*(bus?6f:4.5f);
+                    if(test.Riders.Count!=1 || test.Riders[0]!=car || car.S!=90-back ||
+                        test.CoversZebra(car) || car.StartRoom!=18-back || car.Odometer!=0 ||
+                        (bus ? car.ToStop!=19+back : car.ToIncident!=27+back))
+                        throw new InvalidOperationException("paint update changed a slot, stop or incident");
+                }
+                float placed=car.S;
+                test.PublishCrossings(new List<(CityPoint,CityPoint)>(stripes));
+                if(car.S!=placed)throw new InvalidOperationException("unchanged crossing moved a vehicle");
+                car.Presented=true;
+                Paint();
+                if(car.S!=placed || test.Riders.Count!=1)throw new InvalidOperationException("visible start jumped");
+                car.Presented=false;
+                car.Odometer=.1f;
+                Paint();
+                if(car.S!=placed || test.Riders.Count!=1)throw new InvalidOperationException("moving vehicle jumped");
+            }
+        }
+
         // A city may have all its signals in a suburb. Rebuild its complete
         // pavement in the validation scene and find the nearest real zebra.
         internal CityStreetSignals.Arm SurveyOuterSignals(Action<string> report)
@@ -256,6 +297,8 @@ namespace Orbis.Flat
                         Report($"FIRST-LANE bus={bus} stripe={stripe} shift={lane.shift:F2}m stop={lane.stop:F2}m clear={lane.clear}");
                         Check(lane.clear,"vehicle opened on a stripe or changed the first boarding location");
                     }
+                    street.ValidationRepaintedStarts();
+                    Report("FIRST-REPAINT hidden, seen, moving, bus, patrol and repeated sheets PASS");
                     testedEntry=true;
                 }
                 foreach(var car in street.Riders)

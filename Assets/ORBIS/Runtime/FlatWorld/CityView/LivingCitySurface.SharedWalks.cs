@@ -130,7 +130,7 @@ namespace Orbis.Flat
             var stripes=count==0 ? ownStripes : combinedStripes;
             if(routes!=null && (!SameSegments(footways,next) || !SameSegments(crossings,stripes)))refreshFootways=true;
             footways=next;
-            crossings=stripes;
+            PublishCrossings(stripes);
         }
 
         // A historic street has no raised pavement. Its mouth can already be

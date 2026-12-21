@@ -102,7 +102,6 @@ namespace Orbis.Flat
                     int a=order[i].end;
                     var p=pts[a-1];
                     var end=pts[a];
-                    var u=end-p;
                     float right=Mathf.Max(p.x,end.x),low=Mathf.Min(p.y,end.y),high=Mathf.Max(p.y,end.y);
                     double ux=(double)end.x-p.x,uy=(double)end.y-p.y;
                     for(int j=start;j<target.Count && target[j].x<=right;j++)
@@ -112,7 +111,6 @@ namespace Orbis.Flat
                         var q=other.pts[b-1];
                         var next=other.pts[b];
                         if(q.y<low && next.y<low || q.y>high && next.y>high)continue;
-                        var v=next-q;
                         // Keep segments half-open, including at the loop seam.
                         // A rounded offset can count a shared vertex twice
                         // with opposite priorities, or miss both approaches.
@@ -122,29 +120,38 @@ namespace Orbis.Flat
                         double x=(double)q.x-p.x,y=(double)q.y-p.y;
                         double t=(x*vy-y*vx)/det,h=(x*uy-y*ux)/det;
                         if(t<0 || t>=1 || h<0 || h>=1)continue;
-                        float first=Mathf.Lerp(metres[a-1],metres[a],(float)t);
-                        float second=Mathf.Lerp(other.metres[b-1],other.metres[b],(float)h);
-                        // Keep the waiting bus's near corner outside the
-                        // full width of a passing bus, even at a shallow angle.
-                        float setback=((BusHalfWidth+SideGap)*u.magnitude*v.magnitude+
-                            BusHalfWidth*Mathf.Abs(Vector2.Dot(u,v)))/Mathf.Abs((float)det)+.55f;
-                        // The stop line is measured along a curved lane.
-                        // Reserve the corner swing observed one bus half
-                        // either side, beyond the straight tangent clearance.
-                        static float Swing(Line track,float s)
-                        {
-                            var centre=track.Point(s);
-                            return ((track.Point(s+BusHalfLength)-centre)-(centre-track.Point(s-BusHalfLength))).magnitude;
-                        }
-                        setback+=Mathf.Min(BusHalfLength,Mathf.Max(Swing(this,first),Swing(other,second)));
-                        float gap=Mathf.Abs(first-second);
-                        if(same && Mathf.Min(gap,Length-gap)<=2*(setback+BusHalfLength))continue;
-                        var crossing=new Crossing(this,other,p+u*(float)t,first,second,setback);
-                        crossings.Add(crossing);
-                        if(!same)other.crossings.Add(crossing);
+                        RecordCrossing(other,a,b,t,h,det);
                     }
                 }
             }
+            void RecordCrossing(Line other,int a,int b,double t,double h,double det)
+            {
+                bool same=other==this;
+                var p=pts[a-1];
+                var u=pts[a]-p;
+                var v=other.pts[b]-other.pts[b-1];
+                float first=Mathf.Lerp(metres[a-1],metres[a],(float)t);
+                float second=Mathf.Lerp(other.metres[b-1],other.metres[b],(float)h);
+                // Keep the waiting bus's near corner outside the
+                // full width of a passing bus, even at a shallow angle.
+                float setback=((BusHalfWidth+SideGap)*u.magnitude*v.magnitude+
+                    BusHalfWidth*Mathf.Abs(Vector2.Dot(u,v)))/Mathf.Abs((float)det)+.55f;
+                // The stop line is measured along a curved lane.
+                // Reserve the corner swing observed one bus half
+                // either side, beyond the straight tangent clearance.
+                static float Swing(Line track,float s)
+                {
+                    var centre=track.Point(s);
+                    return ((track.Point(s+BusHalfLength)-centre)-(centre-track.Point(s-BusHalfLength))).magnitude;
+                }
+                setback+=Mathf.Min(BusHalfLength,Mathf.Max(Swing(this,first),Swing(other,second)));
+                float gap=Mathf.Abs(first-second);
+                if(same && Mathf.Min(gap,Length-gap)<=2*(setback+BusHalfLength))return;
+                var crossing=new Crossing(this,other,p+u*(float)t,first,second,setback);
+                crossings.Add(crossing);
+                if(!same)other.crossings.Add(crossing);
+            }
+
             // The ribbon may already be rounding the corner at the stop bar.
             // Measure the intersection on the final curve, once per pavement.
             readonly List<(int edge,int node,int last)> legs=new();
@@ -343,8 +350,12 @@ namespace Orbis.Flat
                 var here=new CityPoint(centre.x,centre.z);
                 origin=here;
                 // Leave one metre beyond tangency for floating point roundoff.
-                work=Task.Run(()=>(FindRoads(plan,here,Radius+Margin+1,lots),
-                    walks?.Count>=2048 ? new FootwayColumns(walks,here) : null));
+                work=Task.Run(()=>
+                {
+                    var roads=FindRoads(plan,here,Radius+Margin+1,lots);
+                    roads?.Sort(RoadOrder);
+                    return (roads,walks?.Count>=2048 ? new FootwayColumns(walks,here) : null);
+                });
             }
             internal bool Covers(CityViewResult current,CityParcelIndex parcels,CityPoint here)=>
                 current==plan && parcels==lots && CityPoint.Distance(origin,here)<=Margin;
@@ -357,17 +368,21 @@ namespace Orbis.Flat
                 work=null;
                 if(roads==null)return false;
                 if(columns?.Source==service.walks)service.boarding=columns;
-                // Never cap, order or reserve junctions relative to the old centre.
+                // A translation may reorder equally close streets. Recompute every
+                // distance and verify order at the live centre before the lane cap.
                 var g=service.streets;
+                bool ordered=true;
                 int count=0;
                 for(int i=0;i<roads.Count;i++)
                 {
                     var item=roads[i];
                     item.Distance=CityGeometry.SegmentDistance(here,g.PA(item.Edge),g.PB(item.Edge),out _);
-                    if(item.Distance<=Radius)roads[count++]=item;
+                    if(!(item.Distance<=Radius))continue;
+                    if(ordered && count>0 && RoadOrder(roads[count-1],item)>0)ordered=false;
+                    roads[count++]=item;
                 }
                 roads.RemoveRange(count,roads.Count-count);
-                service.Fill(roads,true,sealedRoad);
+                service.Fill(roads,true,sealedRoad,ordered);
                 return true;
             }
         }
@@ -436,9 +451,12 @@ namespace Orbis.Flat
             item.Reverse=Direction(edge.B,edge.A,vb,va);
         }
 
-        void Fill(List<Candidate> candidates,bool prepared,Func<CityPoint,CityPoint,bool> sealedRoad)
+        static int RoadOrder(Candidate a,Candidate b)=>
+            a.Distance!=b.Distance?a.Distance.CompareTo(b.Distance):a.Edge.Id.CompareTo(b.Edge.Id);
+
+        void Fill(List<Candidate> candidates,bool prepared,Func<CityPoint,CityPoint,bool> sealedRoad,bool ordered=false)
         {
-            candidates.Sort((a,b)=>a.Distance!=b.Distance?a.Distance.CompareTo(b.Distance):a.Edge.Id.CompareTo(b.Edge.Id));
+            if(!ordered)candidates.Sort(RoadOrder);
             entries.Capacity=Math.Min(candidates.Count*2,768);
             foreach(var item in candidates)
             {

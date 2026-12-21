@@ -14,6 +14,7 @@ namespace Orbis.Flat
         CityLightRail platformRail;
         CityViewTerrain.GroundRevision platformGround;
         int platformSigns,platformGates;
+        StripeColumns platformStripes;
         readonly List<Commuter> surveyedRiders=new(32);
         partial void SurveyedStop();
         readonly List<Platform> platforms=new(8);
@@ -24,6 +25,38 @@ namespace Orbis.Flat
         internal int PlatformUsers {get;private set;}
         internal int WipersMoving {get;private set;}
         internal Vector3 FirstShelter {get;private set;}
+
+        // The widest bus test spans 6.86 m from its origin. Keep a margin
+        // around the float vehicle coordinates and the 6.31 m bay test.
+        // Preserve stripe order, including a segment spanning several cells.
+        sealed class StripeColumns
+        {
+            const int Count=64;
+            static readonly List<int> Empty=new(0);
+            readonly List<int>[] cells=new List<int>[Count];
+            readonly int first;
+            internal readonly List<(CityPoint a,CityPoint b)> Source;
+            static int Cell(double x)=>(int)System.Math.Floor(x/32);
+
+            internal StripeColumns(List<(CityPoint a,CityPoint b)> source,float x)
+            {
+                Source=source;
+                first=Cell(x)-Count/2;
+                for(int i=0;i<source.Count;i++)
+                {
+                    var (a,b)=source[i];
+                    int lo=System.Math.Max(0,Cell(System.Math.Min(a.X,b.X)-8)-first);
+                    int hi=System.Math.Min(Count-1,Cell(System.Math.Max(a.X,b.X)+8)-first);
+                    for(int j=lo;j<=hi;j++)(cells[j]??=new List<int>()).Add(i);
+                }
+            }
+
+            internal List<int> Find(List<(CityPoint a,CityPoint b)> source,double x,double reach)
+            {
+                int i=Cell(x)-first;
+                return Source==source && reach<=7 && (uint)i<Count ? cells[i]??Empty : null;
+            }
+        }
 
         // A platform exists only for a live A* line. A blocked side of the
         // walk can still take passengers without claiming a building plot.
@@ -83,6 +116,7 @@ namespace Orbis.Flat
             if(platforms.Count!=0)platformRevision++;
             platforms.Clear();
             surveyedRiders.Clear();
+            platformStripes=null;
             platformBed=null;
             platformAccess=null;
             platformSignals=null;
@@ -111,10 +145,12 @@ namespace Orbis.Flat
             return false;
         }
 
-        void SurveyPlatforms()
+        void SurveyPlatforms(bool prepare=false)
         {
             var access=Roads?.StreetMaps?.Access(site.Key);
             if(access==null){ClearPlatformSurvey();return;}
+            if(prepare)platformStripes=new StripeColumns(ownStripes,frame.Centre.x);
+            else if(platformStripes?.Source!=ownStripes)platformStripes=null;
             // EnterService only appends. A stop tests every earlier platform
             // in order, so the unchanged prefix is also the exact obstacle
             // list for the next bus. A replacement sheet publishes its own
@@ -196,8 +232,11 @@ namespace Orbis.Flat
                     }
                     bool bay=stop.DoorGap-.51f*stop.Width>=1.18f;
                     var centre=new CityPoint(stop.Lane.x,stop.Lane.y);
-                    if(ownStripes!=null)foreach(var stripe in ownStripes)
+                    var rows=platformStripes?.Find(ownStripes,centre.X,6.31);
+                    int count=rows?.Count??ownStripes?.Count??0;
+                    for(int j=0;bay && j<count;j++)
                     {
+                        var stripe=ownStripes[rows==null?j:rows[j]];
                         // A short block can put an opening within one bus
                         // length. Do not overpaint the zebra or stopping bar.
                         if(CityGeometry.SegmentDistance(centre,stripe.a,stripe.b,out _)<6.31)
@@ -226,28 +265,33 @@ namespace Orbis.Flat
             foreach(var platform in platforms)
             {
                 if(!frame.Visible(platform.Back,8.5f))continue;
-                var stop=platform.Stop;
                 if(platform.Mast)Enqueue(TownArchitecture.RoadVehicle(8),
                     Matrix4x4.TRS(platform.Flag,platform.Turn,Vector3.one));
                 if(frame.PixelsPerMetre<4.5f)continue;
-                if(platform.Bay)
-                {
-                    var lane=Platform.Point(stop.Lane,.063f);
-                    Enqueue(PlatformModel(PlatformPiece.KerbBay,close),Matrix4x4.TRS(lane,platform.Turn,Vector3.one));
-                    BusBaysOnScreen++;
-                }
-                if(!platform.Shelter)continue;
-                float reach=Mathf.Min(1.65f,stop.Width+(platform.Seat?.62f:.14f));
-                var root=Matrix4x4.TRS(platform.Back,platform.Turn,Vector3.one);
-                Enqueue(PlatformModel(PlatformPiece.Shelter,close),root*Matrix4x4.Scale(new Vector3(reach/1.192f,1,1)));
-                if(platform.Seat)Enqueue(PlatformModel(PlatformPiece.Seat),root);
-                if(SheltersOnScreen++==0)FirstShelter=platform.Back;
-                if(Town.IsNight)
-                {
-                    var lamp=root.MultiplyPoint3x4(new Vector3(-reach*.58f,2.518f,0));
-                    AddRadiance(lamp,3.62f,new Vector4(.81f,.902f,1,.72f));
-                    if(streetFilm>.01f)FloorGlint(lamp-Vector3.up*2.49f,0xb6def9,2.2f,streetFilm*.42f);
-                }
+                DrawShelter(platform,close);
+            }
+        }
+
+        void DrawShelter(in Platform platform,bool close)
+        {
+            var stop=platform.Stop;
+            if(platform.Bay)
+            {
+                var lane=Platform.Point(stop.Lane,.063f);
+                Enqueue(PlatformModel(PlatformPiece.KerbBay,close),Matrix4x4.TRS(lane,platform.Turn,Vector3.one));
+                BusBaysOnScreen++;
+            }
+            if(!platform.Shelter)return;
+            float reach=Mathf.Min(1.65f,stop.Width+(platform.Seat?.62f:.14f));
+            var root=Matrix4x4.TRS(platform.Back,platform.Turn,Vector3.one);
+            Enqueue(PlatformModel(PlatformPiece.Shelter,close),root*Matrix4x4.Scale(new Vector3(reach/1.192f,1,1)));
+            if(platform.Seat)Enqueue(PlatformModel(PlatformPiece.Seat),root);
+            if(SheltersOnScreen++==0)FirstShelter=platform.Back;
+            if(Town.IsNight)
+            {
+                var lamp=root.MultiplyPoint3x4(new Vector3(-reach*.58f,2.518f,0));
+                AddRadiance(lamp,3.62f,new Vector4(.81f,.902f,1,.72f));
+                if(streetFilm>.01f)FloorGlint(lamp-Vector3.up*2.49f,0xb6def9,2.2f,streetFilm*.42f);
             }
         }
 
@@ -318,6 +362,7 @@ namespace Orbis.Flat
             direction.y=0;
             car.Passenger.Motion=walk?TownStreetMotion.Walk:TownStreetMotion.Idle;
             car.Passenger.RainDoor(outside);
+            car.Presented=true;
             actors.Add(car.Passenger,500+car.Route,Matrix4x4.TRS(feet,Quaternion.LookRotation(direction),Vector3.one),streetTime);
             PlatformUsers++;
         }
