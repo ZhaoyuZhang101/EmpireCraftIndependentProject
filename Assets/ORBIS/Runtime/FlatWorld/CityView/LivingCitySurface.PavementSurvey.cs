@@ -190,6 +190,58 @@ namespace Orbis.Flat
             upcomingPavement=new PavementSurvey(this,restored);
         }
 
+#if ENABLE_MONO && !ENABLE_IL2CPP && (UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN)
+        // The first visit otherwise compiles several substantial methods in
+        // the same frames that register the graph, start trips and admit the
+        // first households. Resolve one entry per quiet approach frame, once
+        // per managed domain. On Windows Mono PrepareMethod is a no-op.
+        // Resolving the handle compiles the body without invoking it. No
+        // pointer is retained or called, and the regular path works without it.
+        static class StreetCode
+        {
+            static readonly (Type owner,string method)[] steps =
+            {
+                (typeof(CityStreetPaths),null),
+                (typeof(CityStreetPaths),nameof(CityStreetPaths.Step)),
+                (typeof(CityStreetPaths),nameof(CityStreetPaths.WorkTo)),
+                (typeof(CityStreetTransit),null),
+                (typeof(CityStreetTransit),nameof(CityStreetTransit.Step)),
+                (typeof(LivingCitySurface),nameof(EnterService)),
+                (typeof(LivingCitySurface),nameof(TickCommute)),
+                (typeof(LivingCitySurface),nameof(Census)),
+                (typeof(LivingCitySurface),nameof(QueueOnStreet)),
+                (typeof(TownCrowdResident),null),
+                (typeof(TownCrowdResident),nameof(TownCrowdResident.ComputeScheduledState)),
+                (typeof(TownCrowdRoute),nameof(TownCrowdRoute.SampleLocal)),
+                (typeof(LivingCitySurface),nameof(YieldToTraffic)),
+                (typeof(LivingCitySurface),nameof(ApproachCorner)),
+                (typeof(LivingCitySurface),nameof(PrepareLeisure))
+            };
+            static int cursor;
+            internal static void Advance()
+            {
+                if(cursor>=steps.Length)return;
+                const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.DeclaredOnly;
+                var (owner,name)=steps[cursor++];
+                try
+                {
+                    if(name==null)
+                    {
+                        foreach(var ctor in owner.GetConstructors(flags))ctor.MethodHandle.GetFunctionPointer();
+                    }
+                    else owner.GetMethod(name,flags)?.MethodHandle.GetFunctionPointer();
+                }
+                catch(Exception ex)
+                {
+                    cursor=steps.Length;
+                    Debug.LogWarning("Street routines will load on demand. "+ex.Message);
+                }
+            }
+        }
+#endif
+
         void StagePavement()
         {
             var ppm=frame.PixelsPerMetre;
@@ -206,7 +258,13 @@ namespace Orbis.Flat
             if(upcomingPavement==null || !upcomingPavement.Matches(this))
                 upcomingPavement=new PavementSurvey(this);
             upcomingPavement.Advance(this,stable);
-            if(stable && districtOwner==null)upcomingPavement.ReserveShells();
+            if(stable && districtOwner==null)
+            {
+                upcomingPavement.ReserveShells();
+#if ENABLE_MONO && !ENABLE_IL2CPP && (UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN)
+                if(modelFrame!=Time.frameCount && Time.unscaledDeltaTime<.020f)StreetCode.Advance();
+#endif
+            }
         }
     }
 }
