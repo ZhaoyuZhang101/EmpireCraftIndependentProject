@@ -198,6 +198,7 @@ namespace Orbis.Flat
                             PlaceStructure(pier,at+rot*(Vector3.right*(sign*offset)),rot,size);
                     }
                     PortalsDrawn++;
+                    GateSound(gate.Face,at);
                     if(!course.FramedGate)RaiseStandard(at,rot,gateTier,region);
                     DrawGateGear(gate,at,rot,gateTier,k);
                     DrawWatch(gate,rot,first);
@@ -211,8 +212,6 @@ namespace Orbis.Flat
                 DrawAssault();
                 DrawMunicipalLights();
                 DrawCountryPost();
-                if(signalGates && PortalsDrawn>0 && plan.Era<4)
-                    WatchSound(WatchTone.Bell);
             }
             ProfileStreetPhase("wall-scene");
         }
@@ -255,7 +254,7 @@ namespace Orbis.Flat
             ReleaseWatchArt();
             ReleaseWatchEffects();
             ReleaseLighting();
-            ReleaseWatchAudio();
+            listening=heardStroke=false;
             ClearAssault();
             ClearGarrison();
             reservationsAtGates.Clear();

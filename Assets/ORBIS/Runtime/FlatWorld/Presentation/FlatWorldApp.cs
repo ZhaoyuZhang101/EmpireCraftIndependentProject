@@ -135,6 +135,8 @@ namespace Orbis.Flat
             var tree=Resources.Load<VisualTreeAsset>("ORBIS/FlatWorld/FlatWorld");if(!tree)throw new InvalidOperationException("FlatWorld.uxml is missing.");
             root=document.rootVisualElement;tree.CloneTree(root);
             font=OrbisSystemFont.Create();if(font)root.style.unityFontDefinition=FontDefinition.FromFont(font);
+            Sounds=cameraObject.AddComponent<WorldSound>();
+            root.RegisterCallback<PointerDownEvent>(SoundOnPress,TrickleDown.TrickleDown);
             BindUI();
             if (startInTownDemo) presetField.index=(int)TerrainPreset.Earth;
             Generate();
@@ -1018,7 +1020,12 @@ namespace Orbis.Flat
                 if(globe)globe.TickScroll(animate?dt:0,visualClock,CalendarDay,navigation.DisplaySpin,navigation.Morph,
                     ShowWeatherClouds,true,true,ShowWeatherClouds,sun,natural);
             }
+            bool listen=animate && natural && !navigation.IsAtlas && navigation.Morph>.025f &&
+                navigation.ParchmentSceneryWeight>.02f && (!townDemo || !townDemo.SoundPaused);
+            Sounds.BeginWorld(World,listen,townDemo && townDemo.ActiveFieldBattle!=null);
             TickTownLayer(dt, animate, natural, sun);
+            Sounds.Landscape(navigation,map,sun,townDemo && townDemo.InStreets ? townDemo.Streets : null,
+                ShowWeatherClouds,dt);
             if (map.SetSettlementDetail(townDemo && (townDemo.DetailView != null || townDemo.InStreets)))
             {
                 navigation.SyncMaterials();
@@ -1159,7 +1166,11 @@ namespace Orbis.Flat
         void Pick(Vector2 position)
         {
             if(World==null||Busy||!navigation)return;
-            if(townDemo && !map.ShowsCk3Atlas && toolField.index==0 && corePower==CorePower.None && townDemo.Pick(ScreenPoint(position)))return;
+            if(townDemo && !map.ShowsCk3Atlas && toolField.index==0 && corePower==CorePower.None && townDemo.Pick(ScreenPoint(position)))
+            {
+                Sounds.Play(WorldCue.Confirm,.25f);
+                return;
+            }
             if(!navigation.TryGetPlanetLocation(ScreenPoint(position),out var location))
             {
                 if(map.ShowsCk3Atlas && toolField.index==0 && corePower==CorePower.None) ClearParchmentSelection();
@@ -1174,6 +1185,7 @@ namespace Orbis.Flat
                 Math.Min(World.Height-.0001,PlanetCoordinateSystem.MapV(location)*World.Height),World.Width,World.Height);
             if(hit<0)return;
             selected=hit;map.Select(hit,location);
+            if(toolField.index==0 && corePower==CorePower.None)Sounds.Play(WorldCue.Select,.18f);
             if(EmpireRoadToolActive)
             {
                 if(toolField.index==RoadConnectTool)PickRoadCity(hit);
@@ -1285,6 +1297,7 @@ namespace Orbis.Flat
             }
             if(res.AnyChanged&&map!=null)
             {
+                if(initialPress && Sounds)Sounds.Play(WorldCue.Hoe,.19f);
                 map.FlushLocalTerrainEdit();
                 editPickValid=false;
                 if(navigation)
@@ -1597,7 +1610,7 @@ namespace Orbis.Flat
         {return new[]{"无","聚落","农田","道路","桥梁"}[(int)s];}
         static string WaterName(WaterKind w)
         {switch(w){case WaterKind.DeepOcean:return "深海";case WaterKind.MiddleOcean:return "中海";case WaterKind.ShallowOcean:return "浅海";case WaterKind.Lake:return "淡水湖";case WaterKind.River:return "淡水河流";default:return "陆地";}}
-        void OnDisable() { naturalLabels?.Hide(); empireRoadOverlay?.Hide(); ResetParchmentLabels(); ReleaseParchmentBorders(); ReleaseThemeSurface(); }
+        void OnDisable() { if(Sounds)Sounds.Silence(); naturalLabels?.Hide(); empireRoadOverlay?.Hide(); ResetParchmentLabels(); ReleaseParchmentBorders(); ReleaseThemeSurface(); }
         void OnDestroy()
         {
             empireRoadOverlay?.Dispose();

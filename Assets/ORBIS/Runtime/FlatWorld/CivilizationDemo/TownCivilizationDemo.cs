@@ -143,6 +143,7 @@ namespace Orbis.Flat
         internal TownDemoView DetailView => detailed;
         internal TownArmyMapLayer ArmyMap => armies;
         internal TownBattlefieldView ActiveFieldBattle => activeBattle;
+        internal bool SoundPaused => paused || activeBattle?.Paused==true;
         internal TownRoadNetwork Roads => roads;
         internal TownDemoHud BattleHud => hud;
 #if UNITY_EDITOR
@@ -918,7 +919,7 @@ namespace Orbis.Flat
                 bool enter = overTown && host.StreetViewEnabled && activeBattle == null && detailed == null;
                 var focusPpm=enter && focus.Scale>0 ? CityMapLayer.PixelsPerMetre(nav,focus,tileAngle) : 0;
                 if (focusPpm >= LivingCitySurface.ApproachPpm)
-                    streetView ??= new LivingCitySurface(cameraView,paths,host.TerrainTrees) { Roads=roads, Gathering=gathering };
+                    streetView ??= new LivingCitySurface(cameraView,paths,host.TerrainTrees) { Roads=roads, Gathering=gathering, Sounds=host.Sounds };
                 roads.StreetView=streetView;
                 if(streetView!=null)streetView.FreightDelta=advancing ? Mathf.Clamp(dt*rate,0,.25f) : 0;
                 if (!ReadingRegister && InStreets && (!enter || streetView.Site.Key != focus.Key)) ClosePerson();

@@ -462,6 +462,7 @@ namespace Orbis.Flat
                     ShareCartLane(i,r,returning ? -facing : facing,ref travel,ref stationary);
                 if (returning) facing = -facing;
                 float height=r.Route.SurfaceHeight(travel);
+                float previous=walkers[i].InView && walkers[i].Seen==walkIteration-1 ? walkers[i].Travel : travel;
                 RememberWalker(i,r,facing,travel,r.Route.ModernSidewalk && height<.103f,rest,returning,lane);
                 if (rest && !r.Conversing) facing = lane<0 ? -across : across;
                 Vector3 at = new Vector3(r.Position.x,height,r.Position.y);
@@ -476,6 +477,7 @@ namespace Orbis.Flat
                 float clipTime=craft==LabourCycle.None ? streetTime :
                     craft==LabourCycle.Converse ? r.ConversationClock : streetTime+r.PoseOffset;
                 actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),clipTime,craft);
+                if(!stationary && r.Motion==TownStreetMotion.Walk)Footfall(at,previous,travel);
                 r.Drawn = walkers[i].InView = true;
                 r.Feet = at;
                 r.Head = at + Vector3.up*(1.68f*size);

@@ -18,6 +18,7 @@ namespace Orbis.Flat
 
         void OpenHudWindow(string key, IHudWindow window, int page = 0)
         {
+            if(Sounds)Sounds.Play(WorldCue.Page,.23f);
             DeselectEmpireRoadTool();
             hudWindows.Clear();
             hudWindow = window; hudWindowKey = key; hudWindowAge = 0;
@@ -41,6 +42,7 @@ namespace Orbis.Flat
 
         void CloseHudWindow()
         {
+            if(hudWindow!=null && Sounds)Sounds.Play(WorldCue.Page,.17f);
             hudWindows.Clear();
             hudWindows.AddToClassList("ec-hidden");
             hudWindows.RemoveFromClassList("ec-window-collapsed");
@@ -212,6 +214,7 @@ namespace Orbis.Flat
                 ("planet", "sun", "行星气候", BuildHudPlanetPage),
                 ("hazards", "heat_flag", "灾害演示", BuildHudHazardsPage),
                 ("files", "book", "存档更新", BuildHudFilesPage),
+                ("sound", "compass", "声音", BuildHudSoundPage),
             };
             var w = new ArchiveWindow("世界设置", "compass", CloseHudWindow, Array.ConvertAll(pages, p => p.id)) { Live = false };
             w.Root.AddToClassList("ec-shell-flow");

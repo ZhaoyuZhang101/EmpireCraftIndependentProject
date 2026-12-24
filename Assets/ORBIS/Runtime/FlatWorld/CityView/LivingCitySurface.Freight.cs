@@ -319,6 +319,11 @@ namespace Orbis.Flat
                     vehicles.Add((d,pos+Vector3.up,along));
                     if(tracking==d.Id){ following=true;focusVehicle=pos+Vector3.up*1.2f; }
                     var stop=d.Stop;
+                    if(stop==FreightStop.OnRoad && FreightDelta>0)
+                    {
+                        if(modern)Motor(pos,6);
+                        else Hear(WorldCue.Carriage,pos,68,.36f);
+                    }
                     float metres=(float)(path.Rolled/site.Scale);
                     float phase=metres*2.56f;
                     void Part(FreightPart kind,Vector3 at,Quaternion pivot) =>

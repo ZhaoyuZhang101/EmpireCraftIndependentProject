@@ -136,7 +136,7 @@ namespace Orbis.Flat
                         FloorGlint(basis.MultiplyPoint3x4(new Vector3(side*1.21f,.074f,0)),hue,
                             2.9f,pulse*streetFilm*.98f);
                 }
-                if(car.Responding && !car.AtScene)WatchSound(WatchTone.Siren);
+                if(car.Responding && !car.AtScene)Hear(WorldCue.Siren,basis.MultiplyPoint3x4(Vector3.zero),116,.32f);
             }
             if(lit)DrawHeadlights(car,basis,centre);
         }

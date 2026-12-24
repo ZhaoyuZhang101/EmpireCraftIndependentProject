@@ -21,6 +21,7 @@ namespace Orbis.Flat
             internal int Section;
             internal bool OpensBreach;
             internal bool PersistentBattery;
+            internal float PreviousFlash=-1,PreviousImpact=-1;
         }
         Volley volley;
         TownVolleyCue volleyCue;
@@ -119,7 +120,7 @@ namespace Orbis.Flat
             return volley.Age < TownVolleyCue.Impact ? volley.Section : -1;
         }
 
-        void DrawVolley(FlatScrollNavigator nav, TownBuildingShadows shadows)
+        void DrawVolley(FlatScrollNavigator nav, TownBuildingShadows shadows, Camera camera)
         {
             if (volley == null) return;
             var fire = volley;
@@ -169,6 +170,12 @@ namespace Orbis.Flat
                     : Mathf.Lerp(.74f, .98f, Mathf.Clamp01(flashAge / .58f));
             }
 
+            if(flashAge>=0 && flashAge<.31f && (fire.PreviousFlash<0 || flashAge<fire.PreviousFlash))
+                WorldSound.AtSurface(camera,WorldCue.Cannon,ground,.68f);
+            if(impactAge>=0 && impactAge<.31f && (fire.PreviousImpact<0 || impactAge<fire.PreviousImpact))
+                WorldSound.AtSurface(camera,WorldCue.Rubble,impact,fire.OpensBreach?.54f:.31f);
+            fire.PreviousFlash=flashAge;
+            fire.PreviousImpact=impactAge;
             float recoil = flashAge < 0f || flashAge > 0.45f ? 0f : Mathf.Sin(Mathf.PI * Mathf.Clamp01(flashAge / .37f)) * .16f;
             SetFooting(fire.Crew.transform, ground + (survey * Vector3.up * .025f - heading * Vector3.forward * recoil) * Site.Scale, heading);
             fire.Crew.SetMapFooting(radial, nav.IsAtlas ? survey * Vector3.forward : Vector3.zero);

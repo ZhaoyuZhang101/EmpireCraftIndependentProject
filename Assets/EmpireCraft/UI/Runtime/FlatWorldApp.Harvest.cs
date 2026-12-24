@@ -128,6 +128,7 @@ namespace Orbis.Flat
                 return false;
 
             CreditHarvestToSimulation(realm, city, realmId, meat, 0);
+            if(Sounds)Sounds.Play(WorldCue.Bow,.43f);
             hudInfoSource = null;
             UpdateHUD();
             TickEmpireHud();
@@ -152,6 +153,7 @@ namespace Orbis.Flat
             ResolveHarvestOwner(tree.Tile, out var realm, out var city, out int realmId, out int cityId, out var owner);
             var cargo = fruit ? new TownCargo { Fruit = amount } : new TownCargo { Wood = amount };
             FlatHarvestResources.StoreCargo(World, realmId, cityId, cargo);
+            if(Sounds)Sounds.Play(fruit ? WorldCue.Grain : WorldCue.Chop1,.36f);
             if (!fruit) CreditHarvestToSimulation(realm, city, realmId, 0, amount);
             map.Flush(); navigation.SyncMaterials(); hudInfoSource = null;
             UpdateHUD(); TickEmpireHud();
@@ -172,6 +174,7 @@ namespace Orbis.Flat
             }
 
             CreditHarvestToSimulation(realm, city, realmId, 0, harvested);
+            if(Sounds)Sounds.Play(WorldCue.Chop1,.36f);
             map?.Flush();
             navigation?.SyncMaterials();
             hudInfoSource = null;

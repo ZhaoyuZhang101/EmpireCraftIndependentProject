@@ -45,6 +45,20 @@ namespace Orbis.Flat
         public FlatHazardKind ActiveKind => activeSession != null ? activeSession.Kind : FlatHazardKind.None;
         public int ActiveFocusTile => activeSession != null ? activeSession.FocusTile : -1;
         public FlatHazardMetrics LastMetrics { get; private set; }
+
+        // This is the last published CPU texture, not the worker's live solver or a GPU
+        // readback. The same velocity and breaking foam drive the local surface shader.
+        internal float BreakingWater(Vector2 focus)
+        {
+            if(stopped || !published || activeSession==null || !texture ||
+                LastMetrics.Phase==FlatHazardPhase.Complete)return 0;
+            float u=Mathf.Repeat(focus.x-startX,world.Width)/Span;
+            float v=(focus.y-startY)/Span;
+            if(u>=1 || v<0 || v>=1)return 0;
+            var sample=texture.GetPixelBilinear(u,v);
+            float speed=Mathf.Sqrt(sample.g*sample.g+sample.b*sample.b);
+            return Mathf.Clamp01(Mathf.Max(0,speed-.18f)*.18f+sample.a*.73f);
+        }
         public double LastSampledCalendarDay { get; private set; } = double.NaN;
         public long? LastPrecipitationStep { get; private set; }
         public float LastSurfacePrecipKgM2Per6h { get; private set; }

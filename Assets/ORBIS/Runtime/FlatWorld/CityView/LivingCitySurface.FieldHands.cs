@@ -164,6 +164,7 @@ namespace Orbis.Flat
                     if(plot.Cargo.Fruit>0)Enqueue(TownArchitecture.FieldMesh(FieldPiece.Basket),matrix*Matrix4x4.Translate(new Vector3(-.65f,0,.25f)));
                 }
                 actors.Add(person,id,matrix,streetTime+person.PoseOffset,action);
+                WorkSound(action,leg,streetTime+person.PoseOffset);
                 if(plot.Phase is FarmPhase.Felling or FarmPhase.Grubbing)
                 {
                     var soil=new Vector3(hand.Aim.x,.066f,hand.Aim.y);

@@ -106,7 +106,8 @@ namespace Orbis.Flat
             var ray = camera.ViewportPointToRay(new Vector3(.5f,.5f,0));
             if (!ground.Raycast(ray,out float along)) return 0;
             float metres = Vector3.Distance(ray.GetPoint(along),feet.position)/Mathf.Max(1e-8f,feet.lossyScale.y);
-            return Mathf.Clamp01(1-metres/data.Hearing);
+            float mix=camera.TryGetComponent(out WorldSound sound) ? sound.CityGain : 1;
+            return Mathf.Clamp01(1-metres/data.Hearing)*mix;
         }
 
         Voice NewVoice()

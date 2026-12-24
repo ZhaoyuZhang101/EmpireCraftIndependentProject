@@ -349,7 +349,7 @@ namespace Orbis.Flat
                 if(!gas) Enqueue(WatchModel(WatchPiece.Clapper),actors.WatchGripAt(body,person,false,strike));
                 if(strike)
                 {
-                    if(!heardStroke)WatchSound(WatchTone.Clapper);
+                    if(!heardStroke)Hear(WorldCue.Clapper,pos,58,.32f);
                     heardStroke=true;
                     float pulse=(float)((hour-Math.Floor(hour))/.17);
                     float spread=.17f+1.48f*pulse;

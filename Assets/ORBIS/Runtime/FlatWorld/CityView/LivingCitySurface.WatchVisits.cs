@@ -141,6 +141,7 @@ namespace Orbis.Flat
                     continue;
                 }
                 if(MarketCartsDrawn==0)FirstMarketCart=at;
+                if(!step.Waiting)Hear(WorldCue.Carriage,at,68,.36f);
                 var front=facingRoad*Vector3.forward;
                 cartBodies[MarketCartsDrawn]=(new Vector2(at.x,at.z),new Vector2(front.x,front.z));
                 DrawMarketCart(pose,member,(float)(lane.Park+slot*6.39-entry.Visits[slot].WheelStation),step.Waiting,slot);

@@ -538,6 +538,7 @@ namespace Orbis.Flat
                     continue;
                 }
                 car.Presented=true;
+                Motor(centre,car.Speed);
                 int edge=car.Line.EdgeAt(car.S);
                 float tilt=(RoadBed(car.At+car.Dir*1.3f,edge)-RoadBed(car.At-car.Dir*1.3f,edge))/2.6f;
                 var axis=new Vector3(car.Dir.x,tilt,car.Dir.y);

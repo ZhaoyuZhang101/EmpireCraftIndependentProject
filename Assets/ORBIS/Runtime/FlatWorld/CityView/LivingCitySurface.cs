@@ -181,6 +181,7 @@ namespace Orbis.Flat
             ProfileStreetPhase("detail");
             using (timeOutfits.Auto())
                 BeginPeople(seconds);
+            BeginStreetSounds();
             ProfileStreetPhase("begin-people");
             using (timeJobs.Auto())
             {

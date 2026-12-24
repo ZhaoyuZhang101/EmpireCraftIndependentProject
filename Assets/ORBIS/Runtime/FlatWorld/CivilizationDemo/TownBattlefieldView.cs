@@ -299,9 +299,34 @@ namespace Orbis.Flat
                 HandleRtsPointerOrders(camera, nav);
             if (running && !Paused)
             {
+                int cannonBefore=Sim.TotalCannonSalvos, volleysBefore=Sim.TotalArrowVolleys;
                 float simDt = Mathf.Min(0.16f, dt * Mathf.Clamp(SpeedMultiplier, 0.25f, 3f));
                 int sub = simDt > 0.08f ? 2 : 1;
                 for (int k = 0; k < sub; k++) Sim.Tick(simDt / sub);
+                bool guns=Sim.TotalCannonSalvos>cannonBefore, ranged=Sim.TotalArrowVolleys>volleysBefore;
+                if(guns || ranged)
+                {
+                    // Counts also include torpedoes, missiles and bombs. Identify the
+                    // actual projectile and coalesce salvos in the same simulation step.
+                    for(int k=Sim.Projectiles.Count-1;k>=0;k--)
+                    {
+                        var shot=Sim.Projectiles[k];
+                        if(shot.Impacted || shot.Progress*shot.Duration>simDt+.001f || shot.BounceIndex>0)continue;
+                        (WorldCue cue,float level)=shot.Kind switch
+                        {
+                            RtsProjectileKind.Arrow when ranged=>(WorldCue.Bow,.32f),
+                            RtsProjectileKind.BulletVolley or RtsProjectileKind.MusketBall or
+                            RtsProjectileKind.HandgonneShot or RtsProjectileKind.PistolShot when ranged=>(WorldCue.Volley,.44f),
+                            RtsProjectileKind.Cannonball or RtsProjectileKind.ExplosiveShell or
+                            RtsProjectileKind.ArtilleryShell or RtsProjectileKind.CanisterShot when guns=>(WorldCue.Cannon,.68f),
+                            _=>default
+                        };
+                        if(level==0 || !nav.TryTownSurface(OffsetMetres(shot.StartX,shot.StartZ),out var muzzle,out _) ||
+                            !WorldSound.AtSurface(camera,cue,muzzle,level))continue;
+                        if(cue==WorldCue.Cannon)guns=false;else ranged=false;
+                        if(!guns && !ranged)break;
+                    }
+                }
             }
             impacts.Tick(camera, running && !Paused ? dt : 0f);
             ocean?.Draw(nav, Sim.Elapsed);

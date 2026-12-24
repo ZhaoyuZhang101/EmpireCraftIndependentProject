@@ -14,7 +14,7 @@ namespace Orbis.Flat
         static readonly int LightCountId=Shader.PropertyToID("_CityLightCount");
         static readonly int ClockId=Shader.PropertyToID("_CityClock");
         int lanternCount, requestedClosed;
-        bool gateInitialised, martialLaw, signalGates;
+        bool gateInitialised, martialLaw;
         internal int LitTorches => lanternCount;
         internal int WatchDrawn { get; private set; }
         internal FortificationGateController.Motion GateMotion(int face) => FortificationGateController.Sample(openings[face]);
@@ -28,7 +28,7 @@ namespace Orbis.Flat
             requestedClosed=martialLaw ? 15 : Town?.StreetOrders(curfew)??0;
             float schedule=curfew ? Town.GateSchedule : 1;
             closedSides=0;
-            signalGates=false;
+            bellMask=openingMask=closingMask=latchMask=0;
             for (int side=0;side<4;side++)
             {
                 int bit=1<<side;
@@ -38,7 +38,14 @@ namespace Orbis.Flat
                 if(gateInitialised && end<before && FortificationGateController.Cleared(before) && ClearingDoor(bit))
                     end=before;
                 openings[side]=gateInitialised ? Mathf.MoveTowards(before,end,dt/TownFortifications.GateTravelSeconds) : end;
-                signalGates|=gateInitialised && FortificationGateController.DepartedStop(before,openings[side]);
+                if(gateInitialised)
+                {
+                    float after=openings[side];
+                    if(FortificationGateController.DepartedStop(before,after))bellMask|=bit;
+                    if(before<.30f && after>=.30f)openingMask|=bit;
+                    if(before>.70f && after<=.70f)closingMask|=bit;
+                    if(before>0 && after<=0)latchMask|=bit;
+                }
                 // Closing reservations begin immediately. Pedestrians may cross an
                 // opening only after both leaves have cleared the whole portal again.
                 if (shut || !FortificationGateController.Cleared(openings[side])) closedSides|=bit;

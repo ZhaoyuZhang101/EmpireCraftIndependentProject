@@ -210,6 +210,7 @@ namespace Orbis.Flat
                     bool hidden=false;
                     OmitBuilderForProbe(who,ref hidden);
                     if(!hidden)actors.Add(who,slot,matrix,streetTime+who.PoseOffset,cycle);
+                    if(!hidden)WorkSound(cycle,feet,streetTime+who.PoseOffset);
                     if(hand==0 && cycle==LabourCycle.Build)DrawRepairStroke(who,bench);
                     if(who.Carrying)Enqueue(order.Road || lot.Demolishing || repair!=null && MasonryShift ? WatchModel(WatchPiece.Hod) :
                         TownArchitecture.WorkMesh(TownWorkArt.TimberLoad),matrix);

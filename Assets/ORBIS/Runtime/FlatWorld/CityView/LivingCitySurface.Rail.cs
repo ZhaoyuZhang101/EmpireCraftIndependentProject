@@ -147,6 +147,7 @@ namespace Orbis.Flat
             // A linked concourse can remain visible after zooming past the
             // track. Keep that train moving without submitting hidden coaches.
             if(culled && !ViewingRail)return;
+            float previousTravel=rail.Metres;
             AdvanceMainline(calendar);
             foreach(var gate in rail.Crossings)gate.Obstructed=BarrierOccupied(gate);
             rail.SignalCrossing(streetDelta);
@@ -222,6 +223,7 @@ namespace Orbis.Flat
                 Part(RailPart.Buffer,0,0,rail.East+CityStreetRail.HalfTrain+1,identity);
             float at=rail.Centre;
             if(!frame.Visible(origin+forward*at,17) || frame.PixelsPerMetre<2.1f)return;
+            if(rail.Pause<=0)RollingRail(origin+forward*at,rail.Metres-previousTravel,115,.46f);
             float slide=rail.Doors?Mathf.SmoothStep(0,1,Mathf.Min(rail.Pause,CityStreetRail.StationDwell-rail.Pause)):0;
             for(int end=-1;end<=1;end+=2)
             {

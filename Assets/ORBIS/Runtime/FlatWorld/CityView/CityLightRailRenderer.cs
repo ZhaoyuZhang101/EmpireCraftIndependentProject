@@ -191,6 +191,7 @@ namespace Orbis.Flat
                     if(trip.Pause<CityLightRail.Run.Dwell)dt=Math.Max(0,trip.Pause-.0001);
                     else dt=0;
                 }
+                double previousTravel=trip.Travel;
                 trip.Advance(dt);
                 if(!service.Near(frame.Centre,frame.Radius+32))continue;
                 // A new approach can close an entire viaduct reservation.
@@ -203,8 +204,12 @@ namespace Orbis.Flat
                     if(frame.Visible(P(stop.Point,service.Deck+2),22))
                         DrawTramStop(service,i,stop,close,night);
                 }
-                if(frame.Visible(P(service.Line.At(trip.Metres),service.Deck+2),13))
+                var train=P(service.Line.At(trip.Metres),service.Deck+2);
+                if(frame.Visible(train,13))
+                {
+                    if(!service.Parked && trip.Pause<=0)RollingRail(train,(float)(trip.Travel-previousTravel),94,.36f);
                     DrawStreetTram(service,close,night);
+                }
             }
         }
 

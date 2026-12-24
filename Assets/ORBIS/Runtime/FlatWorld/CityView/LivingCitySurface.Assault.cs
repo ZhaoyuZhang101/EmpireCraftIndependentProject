@@ -170,7 +170,13 @@ namespace Orbis.Flat
             int damage=front.SpanStage(contact,Damage(front));
             if(lastStage!=damage)
             {
-                if(damage>lastStage) impactAt=streetTime;
+                if(damage>lastStage)
+                {
+                    impactAt=streetTime;
+                    var point=P(contact.Centre);
+                    if(streetTime>onset && frame.Visible(point,23))
+                        Hear(WorldCue.Rubble,point,105,damage==3?.59f:.30f);
+                }
                 if(damage==3) breachedAt=streetTime;
                 else { passage?.Dispose(); passage=null; }
                 lastStage=damage;
@@ -218,6 +224,8 @@ namespace Orbis.Flat
                             pos-outwards*(width*.5f+3.12f),Quaternion.LookRotation(-outwards,Vector3.up),
                             new Vector3(.72f,course.Height,.92f)));
                         bool atTop=TownWallEncounter.AtParapet(age,i);
+                        if(atTop && i<wallAttackers && Mathf.Repeat(TownWallEncounter.StrikePhase(age,i)-.42f,1)
+                            *TownWallEncounter.ExchangeSeconds<streetDelta)Hear(WorldCue.Clash1,pos,53,.26f);
                         Soldier(duty[i],Matrix4x4.TRS(guard,facing,Vector3.one),Exercising?"演练守城":"城墙防守",false,
                             arrive<1?"walk":atTop?"atk1":"guard",
                             arrive<1?elapsed:TownWallEncounter.StrikePhase(age,i));
@@ -260,6 +268,8 @@ namespace Orbis.Flat
                     if(contact.Length>4) other+=edge*((i%2==0?1:-1)*.38f);
                     if(side<-.2f) InsideCount++;
                     bool engaged=side<0 && watches>0;
+                    if(engaged && after>4.6f && Mathf.Repeat(after*.65f+i*.12f-.42f,1)<streetDelta*.65f)
+                        Hear(WorldCue.Clash1,other,53,.26f);
                     Soldier(besiegers[i],Matrix4x4.TRS(other+Vector3.up*.08f,Quaternion.LookRotation(forward,Vector3.up),Vector3.one),
                         Exercising?"演练突入":"攻入缺口",false,engaged?"atk1":travel>=passage.Length?"guard":"walk",
                         Mathf.Repeat(after*.65f+i*.12f+.5f,1));

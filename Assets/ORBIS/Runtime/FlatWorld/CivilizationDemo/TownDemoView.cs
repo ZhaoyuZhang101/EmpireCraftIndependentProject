@@ -325,7 +325,7 @@ namespace Orbis.Flat
             ResolveCrewDisplayPositions();
             if (civicLife) DrawCrowd(nav, camera, running ? crowdDelta : 0);
             worksite.Draw(nav);
-            DrawVolley(nav, shadows);
+            DrawVolley(nav, shadows, camera);
             DrawSiegeSortie(nav, running, shadows, camera);
             int atBreach = DrawBreachOpponents(nav, running, shadows);
             int atParapet = DrawWallOpponents(nav, running, shadows);
