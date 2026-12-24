@@ -225,7 +225,7 @@ namespace Orbis.Flat
             OrbisCelestialBackdrop.Apply(viewCamera,morph<.95f);
             if(IsFlat)
             {
-                viewCamera.nearClipPlane=.001f;viewCamera.farClipPlane=80;
+                viewCamera.nearClipPlane=.001f;
                 if(IsPointerDragging&&dt>0)
                 {
                     float targetH=SampleTargetCenterHeight();
@@ -288,6 +288,11 @@ namespace Orbis.Flat
             townOblique=(TownZoomAvailable||townZoomReturning)&&PlaceTownCamera();
             if(!townOblique)
                 viewCamera.transform.SetPositionAndRotation(normal*(1+EndGap),Quaternion.LookRotation(-normal,north));
+            // With an orthographic 80-radius range one 24-bit depth step can
+            // cover two street metres. Keep the whole local disc behind the
+            // aim point while resolving wheels, paving and feet separately.
+            viewCamera.farClipPlane=townOblique && CityMetresPerTile>0 && !atlasMode
+                ? Mathf.Max(1f,EndGap+2*Radius) : 80f;
             viewCamera.ResetProjectionMatrix();
         }
         void MoveCenter(Vector2 tiles)

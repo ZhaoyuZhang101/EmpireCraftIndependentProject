@@ -259,7 +259,10 @@ namespace Orbis.Flat
             foreach(var s in signPlan)
                 if(CityPoint.Distance(at,s.Point)<(s.Kind==StreetPlate.Destination?9:distance))return false;
             var g=plan.City.Graph;
-            if(g.InPaving(at,.145) || g.Water(at.X,at.Y) || g.Blocked(at.X,at.Y) || SignalPostNear(at,2.25))return false;
+            // Leave room for the whole 31 cm square foot, including its
+            // corners. An adjacent regional ribbon can cross this verge.
+            double foot=kind==StreetPlate.Destination?.22:.145;
+            if(g.InPaving(at,foot) || g.Water(at.X,at.Y) || g.Blocked(at.X,at.Y) || SignalPostNear(at,2.25))return false;
             double reach=CityStreetSignArt.Width(kind,text)*.5+.08;
             if(kind==StreetPlate.Destination && NearGateHouse(at,reach))return false;
             var l=at-along*reach;
@@ -271,12 +274,13 @@ namespace Orbis.Flat
                 var line=join.Path(site.Key);
                 double half=join.A==site.Key?join.HalfA:join.HalfB;
                 for(int i=1;i<line.Length;i++)
-                    if(CityGeometry.SegmentDistance(at,line[i-1],line[i],out _)<half+.145)return false;
+                    if(CityGeometry.SegmentDistance(at,line[i-1],line[i],out _)<half+foot)return false;
                 var peer=join.A==site.Key?join.Right:join.Left;
                 var xform=join.Into(join.Other(site.Key));
                 if(peer.Parcels.Blocked(xform.Apply(l),xform.Apply(r),.23*xform.Scale))return false;
             }
             var xy=new Vector2((float)at.X,(float)at.Y);
+            if(link!=null && link.Road.OnPaving(site.Offset(xy),foot*site.Scale))return false;
             if(!Town.IsUrbanDrySegment(xy,xy))return false;
             signPlan.Add(new RoadSign(kind,at,along,text,link));
             return true;
@@ -315,6 +319,7 @@ namespace Orbis.Flat
         void DestinationPost(TownRoadNetwork.Link link,TownSite other,CityStreetAccess access)
         {
             if(string.IsNullOrWhiteSpace(other.Name))return;
+            const double timberReach=33;
             bool first=link.A.Key==site.Key;
             var path=link.Road.StreetJoin;
             CityPoint mouth,axis;
@@ -342,7 +347,7 @@ namespace Orbis.Flat
                 mouth=new CityPoint(from.x,from.y);
                 length=delta.magnitude;
                 axis=new CityPoint(delta.x,delta.y).Normalized;
-                half=plan.City.Graph.PavedHalfWidth(StreetClass.Street);
+                half=link.Road.ApproachRadius(first,(plan.Era<4?timberReach:length)*site.Scale)/site.Scale;
             }
             if(plan.Era<4)
             {
@@ -356,7 +361,7 @@ namespace Orbis.Flat
                     return new CityPoint(q.x,q.y);
                 }
                 if(SealedByWall(mouth-axis*2.5,Along(Math.Min(5,run))))return;
-                for(double d=10;d<=Math.Min(33,run*.65);d+=2)
+                for(double d=10;d<=Math.Min(timberReach,run*.65);d+=2)
                 {
                     var near=Along(d-1.7);
                     var far=Along(d+1.7);

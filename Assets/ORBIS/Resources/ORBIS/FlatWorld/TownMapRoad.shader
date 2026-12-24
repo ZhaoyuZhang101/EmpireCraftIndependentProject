@@ -19,6 +19,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _RoadShape("Length and half widths in tiles", Vector) = (1,.019,.019,.019)
         [HideInInspector] _SurveyInk("Roadworks front, map opacity, pixels per cell, enabled", Vector) = (0,0,0,0)
         [HideInInspector] _MapHalfPixel("Minimum regional road half-width in pixels", Float) = 0
+        [HideInInspector] _StreetDepthBias("Street depth separation in view space", Float) = 0
         [HideInInspector] _CityStreetBlend ("Street surface", Range(0,1)) = 0
         [HideInInspector] _CityStreetEnds ("Street weights at both ends and transition in tiles", Vector) = (0,0,0,0)
         [HideInInspector] _CityRoadInk ("Printed road", Float) = 0
@@ -54,7 +55,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             #include "../CivilizationDemo/TownWatchLighting.cginc"
             float4 _RoadShape, _CityStreetEnds, _SurveyInk;
             float _RoadHasCrossings;
-            float _MapHalfPixel;
+            float _MapHalfPixel, _StreetDepthBias;
             half _CityRoadInk, _CityStreetBlend, _PassengerTunnel;
             half4 _CityRoadBody, _CityRoadRim;
             float4 _MarketInk;
@@ -83,6 +84,10 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             {
                 Out o;
                 o.pos = UnityObjectToClipPos(v.vertex);
+                // Street paving and terrain use different triangles. Pull only
+                // the orthographic depth toward the camera, never the silhouette.
+                // The projection coefficient includes the platform's Z direction.
+                o.pos.z += UNITY_MATRIX_P._m22 * _StreetDepthBias;
                 // A paid farm branch is one surveyed strip. Only its ink
                 // contracts on the atlas. Return to the full dry shoulders
                 // as the camera enters the street. Both ends use real metres.

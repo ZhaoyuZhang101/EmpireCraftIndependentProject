@@ -16,6 +16,7 @@ namespace Orbis.Flat
         static readonly int HasBanksId = Shader.PropertyToID("_RoadHasCrossings");
         static readonly int DistrictId = Shader.PropertyToID("_TownDistrict");
         static readonly int MapHalfPixelId = Shader.PropertyToID("_MapHalfPixel");
+        static readonly int StreetDepthId = Shader.PropertyToID("_StreetDepthBias");
         static readonly int EmpireGradesId = Shader.PropertyToID("_EmpireRoadGrades");
 
         static readonly int MapInkId = Shader.PropertyToID("_CityRoadInk");
@@ -102,7 +103,7 @@ namespace Orbis.Flat
         FlatScrollNavigator projectedChart;
         Matrix4x4 projectedTransform;
         float builtProgress = 1f;
-        float projectedBuildProgress = -1f, projectedWidth = 1;
+        float projectedBuildProgress = -1f, projectedWidth = 1, projectedLift, streetDepthBias;
 
         public bool HasPath => legs.Length != 0;
         public float BuiltProgress => builtProgress;
@@ -459,6 +460,23 @@ namespace Orbis.Flat
 
         internal int SurveyRows => rows.Length;
         internal (PlanetLocation left, PlanetLocation right) StripAt(int i) => (rows[i].LeftEdge, rows[i].RightEdge);
+
+        // The verge at a town can be wider than an ordinary street. Include
+        // the far row of the last span, as the ground-cover mask does.
+        internal double ApproachRadius(bool start,double reach)
+        {
+            double half=0;
+            for(int n=0;n<rows.Length;n++)
+            {
+                ref readonly var row=ref rows[start?n:rows.Length-1-n];
+                half=Math.Max(half,row.HalfTiles);
+                if((start?row.Distance:length-row.Distance)>=reach)break;
+            }
+            return half*tileAngle;
+        }
+
+        internal bool OnPaving(PlanetLocation point,double radius) =>
+            roadSymbols && roadSymbols.StreetCover?.Covers(point,radius/tileAngle)==true;
 
         struct Row
         {
@@ -931,10 +949,24 @@ namespace Orbis.Flat
             // have the same scale as their buildings, including at a portal.
             bool metric=world.NaturalProvinces!=null || Style==SurfaceStyle.Railway ||
                 Style==SurfaceStyle.LightRail || mapClass==StreetClass.Rail;
+            float streetBlend = nav.StreetScaleBlend;
             float widthScale = !metric && StreetJoin==null && FarmMouth==null && nav.CityMetresPerTile > 0
-                ? Mathf.Pow(Mathf.Clamp(3.8f/(FlatPhysicalTrees.CartRoadHalfWidthInTiles*nav.CityMetresPerTile), .01f,1f),nav.StreetScaleBlend)
+                ? Mathf.Pow(Mathf.Clamp(3.8f/(FlatPhysicalTrees.CartRoadHalfWidthInTiles*nav.CityMetresPerTile), .01f,1f),streetBlend)
                 : 1f;
-            bool sameStrip=!nav.IsAtlas && projectedChart==nav && projectedWidth == widthScale
+            // A tile-sized depth bias can be taller than a cart at street scale.
+            // Fade it out with the transport symbols. The shader's depth offset
+            // keeps the paving readable with just one centimetre of clearance.
+            float tile = (float)tileAngle;
+            float metre = nav.CityMetresPerTile > 0 ? tile / nav.CityMetresPerTile : 0;
+            float mapLift = Mathf.Clamp(nav.TownReferenceTileAngle * .0025f, 1.5e-6f, .00013f);
+            float lift = Mathf.Lerp(mapLift, metre * .01f, streetBlend);
+            float bias = metre * .08f * streetBlend;
+            if (streetDepthBias != bias)
+            {
+                material.SetFloat(StreetDepthId, bias);
+                streetDepthBias = bias;
+            }
+            bool sameStrip=!nav.IsAtlas && projectedChart==nav && projectedWidth == widthScale && projectedLift == lift
                 && projectedTransform.Equals(worldToLocal) && Mathf.Abs(projectedBuildProgress - builtProgress) <= 0.0005f;
             if (sameStrip && projectedRevision==nav.TownSurfaceRevision)
             {
@@ -969,11 +1001,10 @@ namespace Orbis.Flat
             projectedChart=nav.IsAtlas?null:nav;
             projectedRevision=nav.TownSurfaceRevision;
             projectedWidth=widthScale;
+            projectedLift=lift;
             projectedTransform=worldToLocal;
             projectedBuildProgress=builtProgress;
             double builtCutoff = length * builtProgress + 1e-6;
-            float tile = (float)tileAngle;
-            float lift = Mathf.Clamp(nav.TownReferenceTileAngle * .0025f, 1.5e-6f, .00013f);
             float maxHalf = tile * .85f;
             bool positionsChanged = false, topologyChanged = false;
             int previousMask = 0;
