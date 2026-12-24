@@ -341,10 +341,17 @@ namespace Orbis.Flat
             return style*HouseVariants+variant+(detail?HousesPerLevel:0)+(historic?2*HousesPerLevel:0);
         }
 
+        int HouseEra(CityBuilding b)
+        {
+            if(b.Kind==CityBuildingKind.House && b.RuralEra>0 && b.RuralEra!=plan.Era)return b.RuralEra;
+            return plan.Era>=4 && plan.City.IsHistoric(b.Centre) ? 3 : plan.Era;
+        }
+
         Mesh HouseMesh(CityBuilding b,int variant,bool detail)
         {
             var kind=b.Kind;
-            bool protectedBlock=plan.Era>=4 && plan.City.IsHistoric(b.Centre);
+            int age=HouseEra(b);
+            bool protectedBlock=age!=plan.Era;
             if ((uint)variant >= HouseVariants) return null;
             // Distinct generations can share a street. Keep these models
             // separate by rural era and variant inside the current style.
@@ -366,7 +373,7 @@ namespace Orbis.Flat
             int key=HouseSlot(kind,variant,detail,protectedBlock);
             if (!cache[key])
             {
-                cache[key] = CityStreetHouses.Build(family,protectedBlock?3:plan.Era,kind,variant,detail);
+                cache[key] = CityStreetHouses.Build(family,age,kind,variant,detail);
                 BuiltModel();
             }
             return cache[key];

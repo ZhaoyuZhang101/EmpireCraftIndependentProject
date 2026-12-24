@@ -93,6 +93,7 @@ namespace Orbis.Flat
 
         void Home()
         {
+            if(era==0){HearthDwelling();return;}
             // A central passage connects the entrance with the bedroom, wash
             // station, kitchen and living room. The furniture leaves an aisle
             // on both sides; a resident never needs to walk across a tabletop.
@@ -100,16 +101,24 @@ namespace Orbis.Flat
             {
                 Box(s*3.609f,.006f,.068f,2.408f,.805f,.102f,body);
                 Box(s*3.609f,.808f,.068f,2.408f,.066f,.149f,trim);
+                if(era==1)
+                {
+                    for(int j=0;j<8;j++)
+                        Box(s*.762f,.007f,1.43f+j*.302f,.098f,j%2==0?.947f:.833f,.278f,j%2==0?Straw:Pine);
+                    Box(s*.762f,.731f,2.49f,.147f,.074f,2.438f,Oak);
+                    continue;
+                }
                 Box(s*.762f,.006f,2.472f,.105f,1.07f,2.63f,body);
                 Box(s*.762f,1.067f,2.472f,.134f,.058f,2.67f,trim);
                 for(int i=0;i<5;i++) Box(s*.762f,1.12f,1.85f+i*.442f,.062f,.661f,.064f,trim);
                 Box(s*.762f,1.776f,2.747f,.109f,.061f,2.03f,trim);
             }
-            Mattress(2.51f,2.439f);
+            PeriodBed();
             Table(3.97f,2.967f,.792f,.754f,.675f,modern?Porcelain:Pine);
-            Book(3.961f,.685f,2.788f,accent);
-            Box(3.989f,.68f,3.139f,.177f,.178f,.165f,Terra);
-            m.Drum(3.989f,.85f,3.139f,.213f,.221f,.127f,Canvas);
+            if(era>1)Book(3.961f,.685f,2.788f,accent);
+            else Basket(3.902f,.675f,2.794f,.173f);
+            m.Drum(3.989f,.679f,3.139f,.174f,.173f,.089f,era==4?Bronze:Terra);
+            m.Drum(3.989f,.85f,3.139f,modern?.213f:.086f,.221f,modern?.127f:.141f,modern?Canvas:Bronze);
             Box(4.374f,.006f,1.089f,.735f,1.468f,1.55f,modern?0xc4a584:Oak);
             for(int i=0;i<3;i++)
             {
@@ -118,44 +127,41 @@ namespace Orbis.Flat
             }
             Plant(4.237f,1.471f,1.459f,.193f);
 
-            Stove(-3.481f,3.161f);Sink(-1.592f,3.242f);
+            PeriodKitchen();Sink(-1.592f,3.242f);
             Table(-3.341f,.549f,2.32f,.685f,.829f,modern?Cream:Pine);
             Box(-3.634f,.831f,.546f,.92f,.049f,.479f,Straw);
             Bowl(-2.594f,.834f,.544f,Apple);
             Pot(-4.421f,.006f,2.461f,.282f,Terra);
             Pot(-4.416f,.006f,1.857f,.241f,0x507879);
-            Rug(-2.651f,-2.094f,3.184f,2.521f,textile);
-            Table(-2.82f,-2.45f,1.94f,.918f);
+            float tx=DiningX(entry);
+            Rug(tx,-2.094f,3.024f,2.521f,era==1?Straw:textile);
+            Table(tx,-2.45f,1.94f,.918f);
             for(int j=-1;j<=1;j+=2)
             {
-                Stool(-2.82f+j*.534f,-3.296f,1);
-                Bowl(-2.824f+j*.566f,.77f,-2.56f,j<0?Apple:Leaf);
-                Cup(-2.74f+j*.601f,.77f,-2.166f);
+                Stool(tx+j*.534f,-3.296f,era<=2?0:1);
+                Bowl(tx+j*.566f,.77f,-2.56f,j<0?Apple:Leaf);
+                Cup(tx+.08f+j*.601f,.77f,-2.166f);
             }
-            Pot(-2.82f,.77f,-2.43f,.17f,Teal);
-            Books(-3.78f,.008f,-.342f,1.681f,2);
-            Plant(-4.392f,0,-3.278f,.27f);
-            Rug(2.276f,-1.848f,2.74f,2.482f,modern?0x789497:accent);
+            Pot(tx,.77f,-2.43f,.17f,Teal);
+            if(era==1)
+            {
+                for(int i=0;i<3;i++)Basket(-4.30f+i*.607f,.009f,-.419f,.281f);
+            }
+            else Books(-3.78f,.008f,-.342f,1.681f,2);
+            if(entry==0)Plant(-4.392f,0,-3.278f,.27f);
+            float dx=StudyShift(entry);
+            Rug(2.276f+dx,-1.848f,2.74f,2.482f,modern?0x789497:accent);
             if(modern)
             {
-                Couch(1.524f,-1.89f);
+                Couch(1.524f+dx,-1.89f);
                 Box(4.325f,.007f,-1.337f,.669f,.576f,1.968f,Oak);
                 Box(4.33f,.583f,-1.337f,.163f,.152f,.435f,Coal);
                 Box(4.29f,.732f,-1.337f,.142f,1.022f,1.668f,Coal);
                 Box(4.207f,.79f,-1.337f,.037f,.909f,1.539f,InkBlue);
-                Table(3.17f,-1.788f,.655f,1.15f,.448f,Canvas);
-                Book(3.142f,.448f,-2.043f,accent);Cup(3.254f,.448f,-1.588f);
+                Table(3.17f+dx,-1.788f,.655f,1.15f,.448f,Canvas);
+                Book(3.142f+dx,.448f,-2.043f,accent);Cup(3.254f+dx,.448f,-1.588f);
             }
-            else
-            {
-                Books(3.733f,0,-.238f,1.933f,4);
-                Table(2.468f,-2.482f,1.819f,.749f);
-                Book(2.178f,.772f,-2.375f,accent);Book(2.229f,.831f,-2.365f,Teal);
-                Cup(2.772f,.77f,-2.384f);
-                m.Drum(3.083f,.774f,-2.602f,.131f,.125f,.072f,Bronze);
-                Stool(2.493f,-3.34f,1);
-                Plant(4.369f,0,-1.337f,.248f);
-            }
+            else PeriodStudy(dx);
         }
     }
 }

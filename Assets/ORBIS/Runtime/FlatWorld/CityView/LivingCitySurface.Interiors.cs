@@ -103,7 +103,7 @@ namespace Orbis.Flat
             if (OpenRoom!=null)
             {
                 int level=Math.Min(roomLevel,InteriorFloors);
-                if (level!=roomLevel || ProgramOf(OpenRoom,level)!=interiorUse)
+                if (level!=roomLevel || ProgramOf(OpenRoom,level)!=interiorUse || roomEra!=BuildingEra(OpenRoom))
                 {
                     roomLevel=level;
                     BuildInteriorBay(OpenRoom);
@@ -162,6 +162,8 @@ namespace Orbis.Flat
             if (interiorUse!=CityInteriorUse.Palace) DropInteriorMesh(ref roomMesh);
             DropInteriorMesh(ref lowerStorey);
             DropInteriorMesh(ref inspectionLanding);
+            DropInteriorMesh(ref foundation);
+            DropInteriorMesh(ref forecourt);
             for(int i=0;i<upperWalls.Length;i++)DropInteriorMesh(ref upperWalls[i]);
         }
 
@@ -179,37 +181,43 @@ namespace Orbis.Flat
         {
             ClearInteriorBay();
             interiorKey=RoomKey(b);
+            roomEra=BuildingEra(b);
+            roomSides=0;doorX=0;roomDeck=default;openYard=null;
             BeginShift(b);
-            roundBin=interiorUse==CityInteriorUse.Granary && b.VillageWork==CountryTrade.Grain &&
+            stiltBin=RaisedStore(b);
+            roundBin=interiorUse==CityInteriorUse.Granary && (b.VillageWork==CountryTrade.Grain || stiltBin) &&
                 b.Kind==CityBuildingKind.Store;
             if(roundBin){BuildGrainBin(b);return;}
+            if(BuildYard(b))return;
             if (b.Kind==CityBuildingKind.Palace) return;
             // A large ward or station contains a walkable human-scale bay,
             // rather than giant beds and doors stretched to the entire lot.
             bool venue=interiorUse is CityInteriorUse.Concert or CityInteriorUse.Athletics or CityInteriorUse.Observation;
-            RoomScale=new Vector3(Mathf.Min(venue?1:1.34f,lotSize.x/10),1,Mathf.Min(venue?1:1.32f,lotSize.z/8));
+            bool surveyed=FitSection(b);
+            if(!surveyed)RoomScale=new Vector3(Mathf.Min(venue?1:1.34f,lotSize.x/10),1,Mathf.Min(venue?1:1.32f,lotSize.z/8));
             millSeconds=0;
             waterMill=interiorUse==CityInteriorUse.Mill && plan.City.Field.WaterDistanceAt(b.Centre)<128f;
-            var art=new CityInteriorArt(interiorUse,plan.Era,interiorStyle,interiorKey,roomLevel,FloorCount(b),waterMill);
+            var art=new CityInteriorArt(interiorUse,roomEra,interiorStyle,interiorKey,roomLevel,FloorCount(b),waterMill,
+                roomSides,doorX,b.Kind==CityBuildingKind.Longhouse,roomDeck);
             roomMesh=art.Furnish(RoomScale.x,RoomScale.z);
-            int sections=art.ServiceSide!=0?4:3;
+            int sections=art.ServiceSide!=0 || roomSides!=0?4:3;
             for(int i=0;i<sections;i++)upperWalls[i]=art.UpperWall(i);
             if (FloorCount(b)>1)lowerStorey=art.Understorey();
-            if (lotSize.x>RoomScale.x*10+.25f || lotSize.z>RoomScale.z*8+.25f)
+            if (!surveyed && (lotSize.x>RoomScale.x*10+.25f || lotSize.z>RoomScale.z*8+.25f))
                 inspectionLanding=art.Landing(lotSize.x,lotSize.z,RoomScale.x*10,RoomScale.z*8);
         }
 
         void DrawSinkingRoof(CityBuilding b,Vector3 pos)
         {
-            if (roomReveal>=1) return;
-            uint hash=unchecked((uint)(int)(b.Centre.X*10)*2654435761u ^ (uint)(int)(b.Centre.Y*10)*2246822519u);
-            int variant=(int)((hash^(hash>>13))%HouseVariants);
+            bool retained=openYard is CityBuildingKind.Hearth or CityBuildingKind.Pen;
+            if (roomReveal>=1 && !retained) return;
+            int variant=CityStreetHouses.Variant(b.Centre);
             var exterior=Model(b,variant);
             if (!exterior) return;
             var box=exterior.bounds;
             float x=(float)b.Width/Mathf.Max(.001f,box.size.x), z=(float)b.Depth/Mathf.Max(.001f,box.size.z);
             float y=b.Facility!=null || b.Construction>0 ? 1 : Mathf.Min(x,z);
-            if (IsSkyline(b)) y=1;
+            if (IsSkyline(b) || CityAmenities.Is(b.Kind)) y=1;
             else if (StreetHouse(b)) y=Mathf.Clamp(y,.90f,1.13f);
             var rot=Alignment(b.Axis);
             if (b.Kind==CityBuildingKind.Palace && b.Construction==0)
@@ -220,8 +228,10 @@ namespace Orbis.Flat
             }
             // Collapse toward the existing foundation. The final few
             // centimetres slide below the finish floor, avoiding z-fighting.
-            y*=1-Mathf.SmoothStep(0,1,roomReveal);
+            if(!retained)y*=1-Mathf.SmoothStep(0,1,roomReveal);
             if (y<.003f) return;
+            if((variant is 0 or 1 or 3) && (b.Kind==CityBuildingKind.Workshop && TownArchitecture.IsBrickLoft(exterior,!finest)
+                || b.Kind==CityBuildingKind.Hall && TownArchitecture.IsGuildHall(exterior,!finest)))x=-x;
             var scale=new Vector3(x,y,z);
             var anchor=pos-rot*Vector3.Scale(new Vector3(box.center.x,box.min.y,box.center.z),scale);
             Enqueue(exterior,Matrix4x4.TRS(anchor,rot,scale));
@@ -231,16 +241,23 @@ namespace Orbis.Flat
         {
             if (!roomMesh) return;
             if (inspectionLanding) Enqueue(inspectionLanding,Matrix4x4.TRS(pos,roomRotation,Vector3.one));
+            if(foundation || forecourt)
+            {
+                var lot=Matrix4x4.TRS(pos,roomRotation,Vector3.one);
+                if(forecourt)Enqueue(forecourt,lot*forecourtFit);
+                if(foundation)Enqueue(foundation,lot*foundationFit);
+            }
+            var foot=pos+roomRotation*floorOffset;
             if (lowerStorey && currentRise>.005f)
             {
                 for(int i=0;i<2 && currentRise>i*2.96f+.005f;i++)
                 {
                     float remaining=currentRise-i*2.96f;
                     var scale=RoomScale; scale.y=Mathf.Min(1,remaining/2.96f);
-                    Enqueue(lowerStorey,Matrix4x4.TRS(pos+Vector3.up*(i*2.96f),roomRotation,scale));
+                    Enqueue(lowerStorey,Matrix4x4.TRS(foot+Vector3.up*(i*2.96f-.176f),roomRotation,scale));
                 }
             }
-            chamberOrigin=roundBin?pos+roomRotation*binOrigin:pos+Vector3.up*(.178f+currentRise);
+            chamberOrigin=roundBin?pos+roomRotation*binOrigin:foot+Vector3.up*currentRise;
             bay=Matrix4x4.TRS(chamberOrigin,roomRotation,RoomScale);
             Enqueue(roomMesh,bay);
             for (int i=0;i<4;i++)
@@ -248,9 +265,9 @@ namespace Orbis.Flat
                 if (upperScale[i]<.006f) continue;
                 float y=Mathf.SmoothStep(0,1,upperScale[i]);
                 if(y<.004f) continue;
-                if(roundBin)
+                if(roundBin || roomSides!=0)
                 {
-                    Enqueue(upperWalls[i],bay*Matrix4x4.TRS(Vector3.up*GrainBin.Dado,
+                    Enqueue(upperWalls[i],bay*Matrix4x4.TRS(Vector3.up*(roundBin?GrainBin.Dado:CityInteriorArt.RoundSill),
                         Quaternion.identity,new Vector3(1,y,1)));
                     continue;
                 }
@@ -258,7 +275,7 @@ namespace Orbis.Flat
                 var centre=new Vector3(0,.865f,0)+rot*Vector3.back*(i%2==0?3.89f:4.885f);
                 Enqueue(upperWalls[i==3 && !upperWalls[3]?1:i],bay*Matrix4x4.TRS(centre,rot,new Vector3(1,y,1)));
             }
-            lotSize.y=roundBin?binHeight+binOrigin.y:currentRise+3.16f;
+            lotSize.y=roundBin?binHeight+binOrigin.y:currentRise+floorOffset.y+2.98f;
             lotsInFront.Add(new LotHit(b,pos,roomRotation,lotSize));
             // Workpiece placement needs this frame's workers and hand poses.
             // The final pass in DrawInside runs after the street census.

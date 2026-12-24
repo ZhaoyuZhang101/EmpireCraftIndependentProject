@@ -18,15 +18,33 @@ namespace Orbis.Flat
         int priorReceipt, priorDispatch, priorShipped;
         bool priorOpen, priorProducing, priorSuspension;
 
-#if UNITY_EDITOR
+#if UNITY_EDITOR || ORBIS_CITY_PLAYER_TEST
         internal int InteriorMinuteOverride = -1;
 #endif
 
         uint RoomKey(CityBuilding b) => CityLandmarkPlanner.DoorKey(plan.City.Site.Seed,b.Centre);
 
+        // Village trading posts and adapted high-street shops retain their jobs.
+        bool RaisedStore(CityBuilding b)=>b.Kind==CityBuildingKind.Store && b.VillageWork==CountryTrade.None &&
+            b.Facility==null && !site.Village && !IsSkyline(b);
+
+        int BuildingEra(CityBuilding b)
+        {
+            if(b.VillageWork!=CountryTrade.None)return Math.Max(plan.Era,b.RuralEra);
+            if(RaisedStore(b))return 0;
+            if(b.Kind is CityBuildingKind.Hut or CityBuildingKind.Longhouse or CityBuildingKind.Hearth or CityBuildingKind.Kiln)return 0;
+            // A founding round lodge keeps the communal hearth even when
+            // the surrounding streets have been rebuilt as modern housing.
+            if(b.Kind==CityBuildingKind.House && b.Facility!=null && TownArchitecture.CottageSection(family,0).Sides>0)return 0;
+            if(StreetHouse(b))return HouseEra(b);
+            return plan.Era;
+        }
+
         CityInteriorUse ProgramOf(CityBuilding b,int floor,bool includeContract=true)
         {
             if (IsSiteWork(b)) return CityInteriorUse.Construction;
+            if(floor==1 && RaisedStore(b))return CityInteriorUse.Granary;
+            int era=BuildingEra(b);
             if(b.Infill && b.Kind==CityBuildingKind.Eatery)
                 return CityAmenities.Variant(b)==0 ? CityInteriorUse.Restaurant :
                     plan.Era>=4 ? CityInteriorUse.Coffee : CityInteriorUse.TeaHouse;
@@ -36,8 +54,8 @@ namespace Orbis.Flat
                 return (RoomKey(b)%4) switch
                 {
                     0=>CityInteriorUse.Bakery,1=>CityInteriorUse.Restaurant,
-                    2=>plan.Era>=4?CityInteriorUse.Supermarket:CityInteriorUse.Bazaar,
-                    _=>plan.Era>=4?CityInteriorUse.Coffee:CityInteriorUse.TeaHouse
+                    2=>era>=4?CityInteriorUse.Supermarket:CityInteriorUse.Bazaar,
+                    _=>era>=4?CityInteriorUse.Coffee:CityInteriorUse.TeaHouse
                 };
             }
             if(floor==1 && MetroAnnex(b))return CityInteriorUse.Metro;
@@ -45,7 +63,7 @@ namespace Orbis.Flat
             // Existing shops keep their business and families upstairs after
             // a rooftop extension, including a sign on a corner facade.
             var role=CityLandmarkPlanner.AdaptedShop(b)?CityLandmarkKind.None:b.Landmark;
-            var use=CityInteriorProgram.Choose(b.Kind,plan.Era,RoomKey(b),floor,role,b.VillageWork);
+            var use=CityInteriorProgram.Choose(b.Kind,era,RoomKey(b),floor,role,b.VillageWork);
             if(b.Landmark==CityLandmarkKind.SkyBridge && plan.Era>=5)
             {
                 int linked=Math.Min(b.Storeys-5-Math.Max(1,b.Storeys/10),(int)(b.Storeys*.614f))+3;
@@ -118,6 +136,7 @@ namespace Orbis.Flat
                 CityLandmarkKind.RailHall=>"铁路枢纽",_=>null
             };
             interiorCaption=venue==null?interiorRecipe.Name:venue+" · "+interiorRecipe.Name;
+            if(interiorUse==CityInteriorUse.Residence)interiorCaption=HomeTitle(b);
             lastMinute=-1;
             supplyRank=0;
             supplyCount=1;
@@ -143,7 +162,7 @@ namespace Orbis.Flat
 
         float SolarMinute()
         {
-#if UNITY_EDITOR
+#if UNITY_EDITOR || ORBIS_CITY_PLAYER_TEST
             if(InteriorMinuteOverride>=0) return InteriorMinuteOverride%1440;
 #endif
             if(Town==null || site==null) return 720;
@@ -236,13 +255,13 @@ namespace Orbis.Flat
                 interiorStatus=time+" · "+RoutineText(routine);
                 interiorProcess=routine switch
                 {
-                    CityInteriorRoutine.Sleep=>"卧室 · 熄灯",
-                    CityInteriorRoutine.Rise or CityInteriorRoutine.Wash=>"卧室 → 盥洗台",
-                    CityInteriorRoutine.Cook=>"厨房 · 生火备餐",
-                    CityInteriorRoutine.Breakfast or CityInteriorRoutine.Dinner=>"堂屋 · 围桌用餐",
+                    CityInteriorRoutine.Sleep=>roomEra<=1?"卧铺 · 熄灯":"卧室 · 熄灯",
+                    CityInteriorRoutine.Rise or CityInteriorRoutine.Wash=>roomEra<=1?"铺席 → 水盆":"卧室 → 盥洗台",
+                    CityInteriorRoutine.Cook=>roomEra==0?"火塘 · 陶釜煮食":roomEra==1?"陶灶 · 煮粥":roomEra==4?"铸铁炉 · 烹饪":roomEra>=5?"厨房 · 灶台备餐":"厨房 · 生火备餐",
+                    CityInteriorRoutine.Breakfast or CityInteriorRoutine.Dinner=>roomEra==0?"火塘边 · 分食":"堂屋 · 围桌用餐",
                     CityInteriorRoutine.Depart or CityInteriorRoutine.Return=>"玄关 · 通勤",
                     CityInteriorRoutine.Work=>"家人外出 · 留守者料理家务",
-                    _=>plan.Era>=4 ? "客厅 · 看电视与交谈" : "书斋 · 品茶读书"
+                    _=>roomEra switch {0=>"火塘 · 围坐闲谈",1=>"灯下 · 木机织布",4=>"起居室 · 听收音机",5=>"客厅 · 看电视与交谈",_=>"书斋 · 品茶读书"}
                 };
                 return;
             }
@@ -262,7 +281,7 @@ namespace Orbis.Flat
         static string RoutineText(CityInteriorRoutine r) => r switch
         {
             CityInteriorRoutine.Rise=>"起床整理床铺", CityInteriorRoutine.Wash=>"晨起洗漱",
-            CityInteriorRoutine.Cook=>"厨房生火做饭", CityInteriorRoutine.Breakfast=>"早餐",
+            CityInteriorRoutine.Cook=>"准备早饭", CityInteriorRoutine.Breakfast=>"早餐",
             CityInteriorRoutine.Depart=>"出门上工", CityInteriorRoutine.Work=>"日间作息",
             CityInteriorRoutine.Return=>"傍晚归家", CityInteriorRoutine.Dinner=>"晚餐",
             CityInteriorRoutine.Leisure=>"晚间休憩", _=>"就寝"

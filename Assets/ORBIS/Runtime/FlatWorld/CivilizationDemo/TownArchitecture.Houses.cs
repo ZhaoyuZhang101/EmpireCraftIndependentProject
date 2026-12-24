@@ -28,14 +28,14 @@ namespace Orbis.Flat
         static bool ModernDwelling(CultureStyle s) => s == CultureStyle.China || s == CultureStyle.Aosong ||
             s == CultureStyle.Corporate;
 
-        static void AlternateHouse(Form a, CultureStyle s, int variant)
+        static void AlternateHouse(Form a, CultureStyle s, int variant,bool yardOnly=false)
         {
             Pigments p = s == CultureStyle.Huaxia ? new Pigments(Plaster, Timber, 0x988360, 0xaa9978, Stone) : Palette(s);
-            if (CampDwelling(s)) CampHouse(a, s, p, variant);
-            else if (variant == 1) CourtHouse(a, s, p);
+            if (CampDwelling(s)) CampHouse(a, s, p, variant,yardOnly);
+            else if (variant == 1) CourtHouse(a, s, p,yardOnly);
             else if (ModernDwelling(s)) WalkUpHouse(a, s, p);
-            else if (TerracedDwelling(s)) TerraceHouse(a, s, p);
-            else GalleryHouse(a, s, p);
+            else if (TerracedDwelling(s)) TerraceHouse(a, s, p,yardOnly);
+            else GalleryHouse(a, s, p,yardOnly);
         }
 
         static void HousePavilion(Form a, CultureStyle s, Pigments p, Bay b)
@@ -50,9 +50,9 @@ namespace Orbis.Flat
 
         // A rear family room and a deep service wing enclose a yard. At the
         // street the gap between the two fence ends is centred on the normal door.
-        static void CourtHouse(Form a, CultureStyle s, Pigments p)
+        static void CourtHouse(Form a, CultureStyle s, Pigments p,bool yardOnly)
         {
-            HousePavilion(a, s, p, Dwelling(.44f, .055f, .75f, 2.02f, 1.44f, 1.38f));
+            if(!yardOnly)HousePavilion(a, s, p, Dwelling(.44f, .055f, .75f, 2.02f, 1.44f, 1.38f));
             Bay wing = Dwelling(-1.10f, .035f, -.07f, 1.02f, 2.23f, 1.01f);
             if (ModernDwelling(s))
             {
@@ -113,7 +113,7 @@ namespace Orbis.Flat
 
         // A raised dwelling shares its flank with a lower covered work gallery.
         // The short front flight leads directly from the door apron to the upper sill.
-        static void GalleryHouse(Form a, CultureStyle s, Pigments p)
+        static void GalleryHouse(Form a, CultureStyle s, Pigments p,bool yardOnly)
         {
             Bay upper = Dwelling(.41f, .79f, .40f, 2.02f, 1.84f, 1.23f);
             if (s == CultureStyle.ElfFancy)
@@ -130,7 +130,7 @@ namespace Orbis.Flat
                 Shell(a, lower, new Pigments(p.baseStone, p.beam, p.roof, p.trim, p.baseStone));
                 a.Box(upper.x, .70f, upper.z, 2.16f, .14f, 1.99f, p.beam);
             }
-            HousePavilion(a, s, p, upper);
+            if(!yardOnly)HousePavilion(a, s, p, upper);
             const float left = -1.66f, join = -.49f, front = -1.05f, back = 1.19f, low = 1.38f, high = 1.88f;
             for (int i=0; i<=2; i++)
             {
@@ -154,8 +154,10 @@ namespace Orbis.Flat
 
         // Two inhabited levels step back from the street. A side stair lands on
         // the uncovered portion of the roof, next to the smaller upper chamber.
-        static void TerraceHouse(Form a, CultureStyle s, Pigments p)
+        static void TerraceHouse(Form a, CultureStyle s, Pigments p,bool yardOnly)
         {
+            Steps(a, 1.23f, -.78f, 1.13f, .70f, .97f, a.simple ? 4 : 6);
+            if(yardOnly)return;
             Bay lower = Dwelling(.12f, .03f, .17f, 3.16f, 1.97f, .96f);
             Shell(a, lower, p, false, s == CultureStyle.Xizang || s == CultureStyle.Egypt ? .12f : 0);
             a.Box(lower.x, .95f, lower.z, lower.w+.12f, .18f, lower.d+.13f, p.roof);
@@ -168,7 +170,6 @@ namespace Orbis.Flat
             int slats = a.simple ? 4 : 8;
             for (int i=0; i<slats; i++)
                 a.Box(.54f+i*.98f/(slats-1), 2.055f, .17f, .071f, .07f, 1.72f, p.trim);
-            Steps(a, 1.23f, -.78f, 1.13f, .70f, .97f, a.simple ? 4 : 6);
         }
 
         static void WalkUpHouse(Form a, CultureStyle s, Pigments p)
@@ -193,12 +194,31 @@ namespace Orbis.Flat
                     a.Box(-1.36f+i*.46f, 1.30f, -1.282f, .26f, .20f, .028f, p.beam);
         }
 
-        static void CampHouse(Form a, CultureStyle s, Pigments p, int variant)
+        // Retain detached cooking lodges, courtyard wings, galleries and the
+        // lower structure beneath a raised room. The main roof alone recedes.
+        internal static Mesh CottageYard(string family,int variant)
+        {
+            var s=StyleOf(family);
+            if(variant==2 && ModernDwelling(s))return null;
+            var a=new Form(false);
+            if(variant!=0)AlternateHouse(a,s,variant,true);
+            else if(s==CultureStyle.Huaxia)Cottage(a,true);
+            else CottageApron(a,Palette(s));
+            return a.FinishBuilding("City / cottage yard");
+        }
+
+        static void CottageApron(Form a,Pigments p)
+        {
+            a.Box(-.12f, 0, -1.03f, .81f, .09f, .37f, p.baseStone);
+            Vessel(a, 1.10f, 0, -1.02f, .18f, .43f, p.beam);
+        }
+
+        static void CampHouse(Form a, CultureStyle s, Pigments p, int variant,bool yardOnly)
         {
             if (variant == 1)
             {
                 // Main lodge and detached cooking or storage lodge share an open yard.
-                HousePavilion(a, s, p, Dwelling(.54f, .025f, .57f, 2.05f, 1.72f, 1.32f));
+                if(!yardOnly)HousePavilion(a, s, p, CampMain(s,variant));
                 HousePavilion(a, s, p, Dwelling(-1.04f, .015f, -.35f, 1.31f, 1.33f, .71f));
                 CourtEdge(a, P(-1.62f,0,-1.46f), P(-.21f,0,-1.55f), p, false);
                 CourtEdge(a, P(1.13f,0,-1.50f), P(1.62f,0,-.89f), p, false);
@@ -208,9 +228,8 @@ namespace Orbis.Flat
             // A single long lodge has a sheltered entrance and a curved side screen.
             // The felt dwelling keeps a round crown; its low covered passage faces south.
             bool felt = s == CultureStyle.Youmu || s == CultureStyle.WinterCamp;
-            float depth = felt ? 1.92f : 2.46f;
-            Bay main = Dwelling(.40f, .035f, .26f, felt ? 2.10f : 1.87f, depth, 1.49f);
-            HousePavilion(a, s, p, main);
+            Bay main = CampMain(s,variant);
+            if(!yardOnly)HousePavilion(a, s, p, main);
             float start = main.Front+.19f, end = -1.69f;
             if (felt || s == CultureStyle.Ojibwe)
             {

@@ -223,9 +223,7 @@ namespace Orbis.Flat
 
         static void Hall(Form a)
         {
-            a.Box(0, 0, .18f, 7.10f, .34f, 3.96f, Stone);
-            a.Box(0, .30f, .18f, 7.32f, .17f, 4.12f, StoneCap);
-            Steps(a, 0, -1.85f, .47f, 2.14f, 1.11f, a.simple ? 3 : 5);
+            CouncilBase(a,CultureStyle.Huaxia);
             Room(a, 0, .47f, .43f, 5.52f, 1.92f, 2.40f, Plaster, Lacquer);
             Door(a, P(0, .47f, -.77f), 1.16f, 1.53f, Lacquer);
             for (int side = -1; side <= 1; side += 2)
@@ -235,17 +233,17 @@ namespace Orbis.Flat
                 Pillar(a, side * 1.22f, .47f, -1.48f, .115f, 2.34f, Lacquer);
                 Pillar(a, side * 3.10f, .47f, -1.48f, .13f, 2.34f, Lacquer);
                 Pillar(a, side * 3.10f, .47f, 1.79f, .13f, 2.34f, Lacquer);
-                float standard = side * 1.60f, flag = standard + side * .21f;
-                a.Box(standard, 0, -2.14f, .24f, .18f, .24f, Stone);
-                a.Box(standard, .16f, -2.14f, .085f, 1.63f, .085f, Lacquer);
-                a.Box(flag, 1.66f, -2.14f, .59f, .055f, .065f, Timber);
-                a.Round(standard, 1.77f, -2.14f, .067f, .067f, .12f, .15f, Gold, 6);
-                Banner(a, flag, 1.63f, -2.15f, .39f, .73f, RedCloth);
                 if (!a.simple)
                 {
-                    for (int j = 0; j < 3; j++)
-                        a.Box(side * (1.49f + .91f * j), .47f, -1.76f, .12f, .38f, .12f, StoneCap);
-                    a.Box(side * 2.39f, .76f, -1.76f, 1.94f, .096f, .13f, StoneCap);
+                    // Stepped brackets and painted beam under the portico.
+                    foreach(float x in new[]{side*1.22f,side*3.10f})
+                    {
+                        a.Box(x,1.98f,-1.48f,.31f,.095f,.29f,Jade);
+                        a.Box(x,2.075f,-1.48f,.47f,.12f,.35f,Lacquer);
+                        a.Box(x,2.175f,-1.48f,.61f,.058f,.33f,Gold);
+                    }
+                    a.Box(side*2.17f,2.084f,-1.48f,1.30f,.097f,.17f,Jade);
+                    for(int j=0;j<5;j++)a.Box(side*(1.73f+j*.22f),2.104f,-1.57f,.059f,.055f,.016f,Gold);
                     a.Box(side * 3.10f, 2.22f, .15f, .19f, .17f, 3.54f, DarkWood);
                 }
             }
@@ -285,14 +283,17 @@ namespace Orbis.Flat
                 a.Beam(Vector3.Lerp(l, r, i / 6f), Vector3.Lerp(rearL, rearR, i / 6f), .043f, .045f, Shade(color, 10));
         }
 
-        static void Cottage(Form a)
+        static void Cottage(Form a,bool yardOnly=false)
         {
             a.Box(-.12f, 0, .35f, 2.96f, .17f, 2.22f, Earth);
-            Room(a, -.12f, .16f, .39f, 2.67f, 1.49f, 1.97f, Plaster, Timber);
-            Door(a, P(.48f, .16f, -.595f), .62f, 1.23f, Timber);
-            Window(a, P(-.90f, .68f, -.595f), .64f, .63f);
-            Window(a, P(1.216f, .71f, .49f), .75f, .56f, 1);
-            Roof(a, new RoofShape(-.12f, .39f, 1.81f, 1.40f, 1.72f, .84f, .71f, .10f), 0x988360, 0xaa9978);
+            if(!yardOnly)
+            {
+                Room(a, -.12f, .16f, .39f, 2.67f, 1.49f, 1.97f, Plaster, Timber);
+                Door(a, P(.48f, .16f, -.595f), .62f, 1.23f, Timber);
+                Window(a, P(-.90f, .68f, -.595f), .64f, .63f);
+                Window(a, P(1.216f, .71f, .49f), .75f, .56f, 1);
+                Roof(a, new RoofShape(-.12f, .39f, 1.81f, 1.40f, 1.72f, .84f, .71f, .10f), 0x988360, 0xaa9978);
+            }
             a.Box(.51f, 0, -1.08f, 1.47f, .12f, .78f, StoneCap);
             for (int side = -1; side <= 1; side += 2)
                 a.Box(.51f + side * .62f, .09f, -1.41f, .095f, 1.18f, .10f, Timber);

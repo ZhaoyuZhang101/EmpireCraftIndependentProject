@@ -9,8 +9,20 @@ namespace Orbis.Flat
     {
         internal const float Eave=1.96f, Radius=Eave*.78f, Dado=.649f, Step=.325f;
         internal const float SieveX=-.526f,SieveZ=.563f, DeskX=.486f,DeskZ=.641f;
-        internal static Vector3 Corner(int corner)
+        internal static Vector3 Corner(int corner,bool stilt=false)
         {
+            if(stilt)
+            {
+                // The raised store has an octagonal outer wall. Split only
+                // the two south edges at the jambs of its narrow entrance.
+                if(corner==1 || corner==2)
+                    return new Vector3(corner==1?-.39f:.39f,0,-1.6f+.39f*(Mathf.Sqrt(2)-1));
+                int k=corner/3;
+                float t=(2*k-1)*Mathf.PI*.25f;
+                var left=new Vector3(Mathf.Sin(t),0,-Mathf.Cos(t))*1.6f;
+                var axis=new Vector3(Mathf.Sin(t+Mathf.PI*.25f),0,-Mathf.Cos(t+Mathf.PI*.25f))*1.6f;
+                return Vector3.Lerp(left,axis,(corner%3)*.5f);
+            }
             float a=(corner-1.5f)*(Mathf.PI/6);
             return new Vector3(Mathf.Sin(a)*Radius,0,-Mathf.Cos(a)*Radius);
         }
@@ -26,8 +38,8 @@ namespace Orbis.Flat
             int band=modern?Rail:Walnut;
             for(int k=0;k<3;k++)
             {
-                var a=GrainBin.Corner(arc*3+k);
-                var b=GrainBin.Corner(arc*3+k+1);
+                var a=GrainBin.Corner(arc*3+k,sides==8);
+                var b=GrainBin.Corner(arc*3+k+1,sides==8);
                 bool door=arc==0 && k==1;
                 var normal=(a+b).normalized*.026f;
                 void Slat(float low,float high,int colour)
@@ -71,7 +83,22 @@ namespace Orbis.Flat
         internal Mesh BinRoom(float rise)
         {
             int frame=modern?Rail:Walnut;
-            if(modern)m.Drum(0,-rise,0,GrainBin.Eave*.91f,rise-.011f,GrainBin.Eave*.91f,0x978b80,12);
+            if(sides==8)
+            {
+                for(int i=-1;i<=1;i+=2)
+                {
+                    for(int j=-1;j<=1;j+=2)
+                    {
+                        Box(i*1.1f,-rise,j*1.1f,.25f,rise-.14f,.25f,Oak);
+                        m.Drum(i*1.1f,-.44f,j*1.1f,.242f,.101f,.294f,Walnut,8);
+                    }
+                    Bar(i*.31f,-rise,-1.973f,i*.31f,.046f,-1.496f,.088f,Oak);
+                    Bar(i*1.086f,-rise+.16f,-1.102f,i*1.086f,-.195f,1.102f,.117f,Walnut);
+                }
+                Box(0,-.212f,0,3.2f,.204f,3.2f,Oak);
+                for(int j=1;j<=6;j++)Box(0,-rise+(rise-.085f)*j/6,-1.973f+j*.079f,.687f,.067f,.109f,Pine);
+            }
+            else if(modern)m.Drum(0,-rise,0,GrainBin.Eave*.91f,rise-.011f,GrainBin.Eave*.91f,0x978b80,12);
             else
             {
                 for(int side=-1;side<=1;side+=2)
@@ -88,7 +115,8 @@ namespace Orbis.Flat
                 for(int s=-1;s<=1;s+=2)
                     Bar(s*.52f,-rise*.81f,edge-.94f,s*.52f,.02f,edge-.1f,.085f,Walnut);
             }
-            m.Drum(0,-.077f,0,GrainBin.Radius,.08f,GrainBin.Radius,modern?0xb4b2a8:0xaa8156,12);
+            float radius=sides==8?1.6f:GrainBin.Radius;
+            m.Drum(0,-.077f,0,radius,.08f,radius,modern?0xb4b2a8:0xaa8156,sides==8?8:12);
             for(int k=-6;k<=6;k++)
             {
                 float z=k*.202f;
@@ -126,7 +154,7 @@ namespace Orbis.Flat
 
     internal sealed partial class LivingCitySurface
     {
-        bool roundBin;
+        bool roundBin,stiltBin;
         Vector3 binOrigin;
         float binDoor,binHeight;
 
@@ -137,13 +165,13 @@ namespace Orbis.Flat
             lotSize=new Vector3((float)b.Width,3.2f,(float)b.Depth);
             RoomScale=new Vector3(lotSize.x/exterior.size.x,1,lotSize.z/exterior.size.z);
             float vertical=Mathf.Min(RoomScale.x,RoomScale.z);
-            int era=Mathf.Max(plan.Era,b.RuralEra);
-            float rise=(era>=4?.28f:.97f)*vertical;
-            binHeight=Mathf.Max(2.04f,(era>=4?4.18f:2.32f)*vertical);
+            int era=roomEra;
+            float rise=(stiltBin?1.8f:era>=4?.28f:.97f)*vertical;
+            binHeight=Mathf.Max(2.04f,(stiltBin?1.7f:era>=4?4.18f:2.32f)*vertical);
             binOrigin=new Vector3(-exterior.center.x*RoomScale.x,rise,
-                (GrainBin.Step-exterior.center.z)*RoomScale.z);
+                ((stiltBin?0:GrainBin.Step)-exterior.center.z)*RoomScale.z);
             binDoor=interiorShift.Open?1:0;
-            var art=new CityInteriorArt(interiorUse,era,interiorStyle,interiorKey,1,1);
+            var art=new CityInteriorArt(interiorUse,era,interiorStyle,interiorKey,1,1,polygon:stiltBin?8:12);
             roomMesh=art.BinRoom(rise);
             for(int arc=0;arc<4;arc++)upperWalls[arc]=art.BinShell(arc,binHeight);
         }
@@ -161,7 +189,7 @@ namespace Orbis.Flat
             binDoor=Mathf.MoveTowards(binDoor,open?1:0,streetDelta>0?streetDelta*2.4f:1);
             var leaf=new Vector3(.532f,1,.753f);
             for(int i=0;i<2;i++)
-                Put(Piece.DoorLeaf,GrainBin.Corner(i+1)+Vector3.up*.022f,
+                Put(Piece.DoorLeaf,GrainBin.Corner(i+1,stiltBin)+Vector3.up*.022f,
                     Quaternion.Euler(0,i==0?binDoor*73:180-binDoor*73,0),leaf);
             Lamp(0,lamp,0,1.827f,.271f,2.79f);
         }

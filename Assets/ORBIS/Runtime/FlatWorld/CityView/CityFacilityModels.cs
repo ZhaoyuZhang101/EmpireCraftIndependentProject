@@ -116,14 +116,15 @@ namespace Orbis.Flat
                         b.Box(25, .4f, 7, 3, 7, 3, Concrete, Iron); b.Box(25, 7.4f, 7, 4.7f, 2, 4.7f, GlassBright, Iron);
                         break;
                     case CityBuildingKind.House:
-                        Regional(TownBuildingKind.Cottage,0,.25f,width*.86f,depth*.88f);
+                        Fit(TownArchitecture.StreetMesh(family,TownBuildingKind.Cottage,0,false),0,.25f,width*.86f,depth*.88f,.4f);
                         break;
                     case CityBuildingKind.Watchtower:
                         Regional(TownBuildingKind.Watchtower,0,0,width*.82f,depth*.82f);
                         break;
                     case CityBuildingKind.TownCentre:
-                        Regional(TownBuildingKind.Hall, 0, 4, 24, 15);
-                        Stack(-10, -7, 4); b.Prism(8, .4f, -7, 1.7f, 1.5f, 8, Stone, Slate); Flag(12, 2, 7); break;
+                        Fit(TownArchitecture.StreetMesh(family,TownBuildingKind.Hall,0,false),0,4,24,15,.4f);
+                        CouncilSquare(b,family,width,depth);
+                        break;
                     case CityBuildingKind.FarmGranary:
                         Regional(TownBuildingKind.Granary, 0, 1, 11, 8);
                         for (int i = -1; i <= 1; i++)
@@ -220,6 +221,69 @@ namespace Orbis.Flat
                 b.Box(x, .7f, z, 2.7f, 1.1f, 2.1f, YardTimber, cargo);
                 b.Cone(x, 1.8f, z, 1.3f, 1f, 6, cargo);
             }
+        }
+
+        internal static Mesh FacilityYard(CityBuildingKind kind,string family)
+        {
+            var (w,d)=CityFacility.Size(kind);
+            var b=new Builder();
+            b.Box(0,.13f,0,(float)w-1,.28f,(float)d-1,Stone,YardClay);
+            if(kind==CityBuildingKind.TownCentre)CouncilSquare(b,family,(float)w-1,(float)d-1);
+            return b.Build("City / "+kind+" forecourt");
+        }
+
+        static void CouncilSquare(Builder b,string family,float width,float depth)
+        {
+            var look=Looks[(int)StyleOf(family)];
+            float edge=depth*.5f;
+            var curb=C(0xc1b299);var paving=C(0xcabca7);var alternate=C(0xbeb29f);
+            // Lay an uninterrupted processional path to the foot of the hall.
+            for(int i=-2;i<=2;i++)
+            for(int row=0;row<9;row++)
+                b.Box(i*1.19f,.407f,-edge+.63f+row*1.247f,1.17f,.045f,1.229f,Stone,
+                    (row+i+2)%4==0?alternate:paving);
+            for(int s=-1;s<=1;s+=2)
+            {
+                b.Box(s*3.11f,.409f,-edge+5.605f,.193f,.064f,11.21f,Slate,Stone);
+                b.Box(s*(width*.5f-.21f),.397f,0,.42f,.17f,depth,Stone,curb);
+                b.Box(0,.397f,s*(edge-.17f),width-.86f,.126f,.34f,Stone,curb);
+                for(int i=0;i<6;i++)
+                {
+                    float z=-edge+1.4f+i*1.74f;
+                    b.Box(s*9.78f,.41f,z,12.95f,.026f,1.711f,Stone,i%2==0?paving:alternate);
+                }
+                // Framed planting beds with a bench facing the public walk.
+                for(int j=0;j<2;j++)
+                {
+                    float x=s*(6.31f+j*7.01f),z=-8.07f;
+                    b.Box(x,.43f,z,3.48f,.29f,6.45f,Stone,curb);
+                    b.Box(x,.71f,z,3.64f,.129f,6.58f,curb,paving);
+                    b.Box(x,.83f,z,3.21f,.06f,6.14f,Stone,Turf);
+                    for(int k=-1;k<=1;k++)
+                    {
+                        float at=z+k*1.89f;
+                        b.Prism(x,.885f,at,.18f,1.46f,7,YardTimber,CutWood);
+                        b.Prism(x,1.69f,at,1.09f,.786f,9,C(0x46643c),C(0x648049));
+                        b.Prism(x,2.43f,at,.83f,.57f,9,C(0x617b49),C(0x849451));
+                    }
+                    float u=x-s*2.21f;
+                    for(int k=-1;k<=1;k+=2)b.Box(u,.43f,z+k*1.46f,.424f,.401f,.336f,Stone,Stone);
+                    for(int k=-1;k<=1;k++)b.Box(u+k*.182f,.831f,z,.168f,.082f,3.41f,YardTimber,CutWood);
+                }
+                // Stone lanterns and a pair of public notice boards.
+                float post=s*3.63f;
+                b.Prism(post,.43f,-11.27f,.418f,.29f,8,Stone,curb);
+                b.Prism(post,.71f,-11.27f,.175f,1.79f,8,Slate,Stone);
+                b.Prism(post,2.48f,-11.27f,.48f,.116f,8,Stone,curb);
+                b.Prism(post,2.59f,-11.27f,.328f,.57f,8,Chalk,Chalk);
+                b.Prism(post,3.16f,-11.27f,.519f,.167f,8,Slate,look.RoofA);
+                for(int i=-1;i<=1;i+=2)b.Box(s*9.86f+i*1.08f,.428f,-5.51f,.14f,2.62f,.157f,YardTimber,CutWood);
+                b.Box(s*9.86f,1.341f,-5.51f,2.11f,1.31f,.112f,YardTimber,CutWood);
+                for(int i=-1;i<=1;i++)b.Panel(s*9.86f+i*.602f,1.62f,-5.577f,.514f,.831f,true,Chalk);
+                b.Gable(s*9.86f,3.029f,-5.51f,2.73f,.954f,.43f,true,look.RoofA,CutWood);
+            }
+            b.Prism(12,.41f,2,.22f,7,6,CutWood,CutWood);
+            b.Box(13.5f,5.2f,2,3,2,.14f,look.Accent,look.Accent);
         }
     }
 }

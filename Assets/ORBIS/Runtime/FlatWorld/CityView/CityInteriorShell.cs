@@ -13,6 +13,9 @@ namespace Orbis.Flat
         readonly CityInteriorUse use;
         readonly uint seed;
         readonly int era, floor, floors;
+        readonly int sides;
+        readonly float entry;
+        readonly bool longHall;
         readonly bool modern, timber, waterMill;
         readonly int trim, body, accent, textile, floorA, floorB;
         const int Pine=0xb27a4b, Oak=0x855336, Walnut=0x53352b, Straw=0xdbac64, InkBlue=0x364953,
@@ -26,11 +29,12 @@ namespace Orbis.Flat
             0x29786f,0xaf733b,0x913855,0x4d7270,0x447c78,0xb56239,0x687343};
 
         internal CityInteriorArt(CityInteriorUse program,int age,TownArchitecture.AcademyStyle style,uint lotSeed,
-            int level,int total,bool waterDriven=false)
+            int level,int total,bool waterDriven=false,int polygon=0,float door=0,bool communal=false,CityInteriorDeck venue=default)
         {
             use=program;era=age;seed=lotSeed;floor=level;floors=total;
             waterMill=waterDriven;
-            modern=age>=4;
+            sides=polygon;entry=door;longHall=communal;deck=venue;
+            modern=age>=5 || age==4 && program is not (CityInteriorUse.Residence or CityInteriorUse.Civic);
             timber=!modern && style is TownArchitecture.AcademyStyle.Huaxia or TownArchitecture.AcademyStyle.Japan
                 or TownArchitecture.AcademyStyle.Viking or TownArchitecture.AcademyStyle.Slavonic;
             trim=modern ? InkBlue : timber ? 0x633e2b : 0x75584b;
@@ -40,8 +44,8 @@ namespace Orbis.Flat
             bool hard=use is CityInteriorUse.Factory or CityInteriorUse.Depot or CityInteriorUse.Hospital
                 or CityInteriorUse.StoneYard or CityInteriorUse.FishShop
                 or CityInteriorUse.Supermarket or CityInteriorUse.Metro or CityInteriorUse.Station;
-            floorA=hard ? 0xb7bfbd : modern ? 0xd9b996 : era<=1 ? 0xb99368 : 0xc99d6e;
-            floorB=hard ? 0xaab2b0 : modern ? 0xd4ae88 : era<=1 ? 0xad885f : 0xc19365;
+            floorA=hard ? 0xb7bfbd : modern ? 0xd9b996 : era switch {0=>0xa98259,1=>0xba905e,2=>0xc8a37d,3=>0xa67c58,_=>0xa27555};
+            floorB=hard ? 0xaab2b0 : modern ? 0xd4ae88 : era switch {0=>0x98714c,1=>0xb28755,2=>0xbe9b73,3=>0x967152,_=>0x926748};
         }
 
         void Box(float x,float y,float z,float width,float height,float depth,int c) =>
@@ -144,7 +148,8 @@ namespace Orbis.Flat
             Box(0,-.176f,0,10,.152f,8,0x765f53);
             bool tile=use is CityInteriorUse.Hospital or CityInteriorUse.Station or CityInteriorUse.Metro
                 or CityInteriorUse.Factory or CityInteriorUse.Supermarket;
-            int rows=tile?8:19, count=tile?10:3;
+            bool flagstone=use==CityInteriorUse.Civic || era==2 && use==CityInteriorUse.Residence;
+            int rows=tile?8:flagstone?7:era<=1?11:19, count=tile?10:flagstone?8:3;
             float dz=7.76f/rows;
             for(int i=0;i<rows;i++)
             {
@@ -152,7 +157,7 @@ namespace Orbis.Flat
                 for(int j=0;j<count;j++)
                 {
                     float x=-4.89f+(j+.5f)*9.78f/count;
-                    Box(x,-.025f,z,9.78f/count-.009f,.025f,dz-.009f,((i*5+j*7)&3)<2?floorA:floorB);
+                    Box(x,-.025f,z,9.78f/count,.025f,dz,((i*5+j*7)&3)<2?floorA:floorB);
                 }
             }
             for (int edge=-1;edge<=1;edge+=2)
@@ -183,13 +188,14 @@ namespace Orbis.Flat
             Box(0,.795f,3.89f,9.6f,.07f,.23f,trim);
             for (int i=-1;i<=1;i+=2)
             {
-                Box(i*2.81f,-.05f,-3.9f,4,.87f,.2f,body);
-                Box(i*2.81f,.795f,-3.89f,4,.07f,.23f,trim);
-                Box(i*2.81f,0,-3.854f,4,.127f,.18f,trim);
-                Box(i*.804f,-.05f,-3.9f,.112f,.919f,.219f,trim);
+                float panel=i*2.81f+entry*.5f,span=4-i*entry;
+                Box(panel,-.05f,-3.9f,span,.87f,.2f,body);
+                Box(panel,.795f,-3.89f,span,.07f,.23f,trim);
+                Box(panel,0,-3.854f,span,.127f,.18f,trim);
+                Box(entry+i*.804f,-.05f,-3.9f,.112f,.919f,.219f,trim);
                 for(int j=-1;j<=1;j+=2)Box(i*4.876f,0,j*3.882f,.23f,.9f,.227f,trim);
             }
-            Box(0,-.041f,-3.865f,1.5f,.078f,.269f,trim);
+            Box(entry,-.041f,-3.865f,1.5f,.078f,.269f,trim);
             if (floors>1)
             {
                 // Keep the ambulance lane, hoist and dispatch racks clear.
@@ -199,7 +205,7 @@ namespace Orbis.Flat
                     for(int q=0;q<9;q++)Box(4.477f,.091f+q*.301f,3.571f,.503f,.063f,.083f,Steel);
                     return;
                 }
-                float sign=use==CityInteriorUse.Hospital?-1:1;
+                float sign=use==CityInteriorUse.Hospital || entry>0?-1:1;
                 for(int i=0;i<5;i++)Box(sign*4.27f,.003f,-3.56f+i*.225f,.91f,.078f+i*.151f,.232f,modern?Steel:Oak);
                 Bar(sign*3.82f,.69f,-3.68f,sign*3.82f,1.38f,-2.57f,.059f,trim);
                 Post(sign*3.82f,-3.65f,.705f,trim,.06f);Post(sign*3.82f,-2.58f,1.38f,trim,.06f);
@@ -211,7 +217,9 @@ namespace Orbis.Flat
 
         internal Mesh Furnish(float widthScale=1,float depthScale=1)
         {
-            Floorboards();
+            if(deck.Sides>0)GalleryFloor();
+            else if(sides>0)RoundFloor();
+            else Floorboards();
             switch (use)
             {
                 case CityInteriorUse.Residence: Home(); break;
@@ -230,13 +238,15 @@ namespace Orbis.Flat
                 case CityInteriorUse.Farm: case CityInteriorUse.FishShop: Distribution();break;
                 default: Services(widthScale,depthScale);break;
             }
-            return m.Finish("City / "+use+" · floor "+floor);
+            return m.Finish("City / "+use+" E"+era+" · floor "+floor);
         }
 
         // The moving part starts on top of the dado. The doors have a real
         // clear opening, so lowering the wall cannot leave a floating lintel.
         internal Mesh UpperWall(int index)
         {
+            if(deck.Sides>0)return GalleryWall(index);
+            if(sides>0)return RoundWall(index);
             var w=new CityStreetCraft();
             bool across=index%2==0, door=index==0;
             float half=across ? 4.82f : 4.0f;
@@ -252,13 +262,31 @@ namespace Orbis.Flat
                 float span=width-.27f;
                 for(int i=-1;i<=1;i+=2)
                     w.Box(x+i*(width-.13f)*.5f,.15f,0,.135f,1.24f,.211f,trim);
+                if(use==CityInteriorUse.Residence && era<=1)
+                {
+                    w.Box(x,.161f,0,span,.289f,.14f,body);
+                    w.Box(x,1.107f,0,span,.25f,.14f,body);
+                    int rails=Mathf.Max(2,Mathf.RoundToInt(span/.265f));
+                    for(int j=0;j<rails;j++)
+                        w.Box(x+((j+.5f)/rails-.5f)*span,.417f,0,.06f,.73f,.068f,Oak);
+                    w.Box(x,.39f,0,width,.103f,.203f,trim);
+                    w.Box(x,1.079f,0,width,.094f,.203f,trim);
+                    if(era==1)
+                    {
+                        // Reed blind rolled up above the vent.
+                        for(int j=0;j<4;j++)w.Box(x,1.011f+j*.067f,.096f,span,.056f,.081f,Straw);
+                        for(int j=-1;j<=1;j+=2)w.Box(x+j*span*.33f,.992f,.154f,.043f,.311f,.047f,Walnut);
+                    }
+                    return;
+                }
                 w.Box(x,.164f,0,span,1.19f,.087f,modern?Glass:timber?0xf0d29a:0xbcbda9);
-                int panes=modern?3:timber?5:2;
+                int panes=modern?3:timber || era==2?5:era==4?4:2;
                 for (int i=1;i<panes;i++)
                     w.Box(x+span*(i/(float)panes-.5f),.164f,0,.046f,1.21f,.135f,trim);
                 w.Box(x,.95f,0,span,.051f,.149f,trim);
                 w.Box(x,.108f,.014f,width+.05f,.079f,.286f,trim);
-                if (use==CityInteriorUse.Residence || use==CityInteriorUse.TeaHouse)
+                if(era is 2 or 4)w.Box(x,.513f,0,span,.055f,.134f,trim);
+                if (use==CityInteriorUse.Residence && era!=2 || use==CityInteriorUse.TeaHouse)
                 {
                     for(int i=-1;i<=1;i+=2)
                     {
@@ -285,12 +313,14 @@ namespace Orbis.Flat
             {
                 for(int i=-1;i<=1;i+=2)
                 {
-                    Segment(2.81f*i,3.96f,true);
-                    w.Box(i*.804f,0,0,.116f,1.63f,.229f,trim);
+                    float span=3.96f-entry*i;
+                    int count=span>5?2:1;
+                    for(int j=0;j<count;j++)Segment(entry+i*(.83f+(j+.5f)*span/count),span/count,span>1);
+                    w.Box(entry+i*.804f,0,0,.116f,1.63f,.229f,trim);
                 }
-                w.Box(0,1.32f,0,1.62f,.62f,.20f,body);
-                w.Box(0,1.27f,0,1.77f,.136f,.252f,trim);
-                w.Box(0,1.47f,.113f,.88f,.279f,.076f,accent);
+                w.Box(entry,1.32f,0,1.62f,.62f,.20f,body);
+                w.Box(entry,1.27f,0,1.77f,.136f,.252f,trim);
+                w.Box(entry,1.47f,.113f,.88f,.279f,.076f,accent);
             }
             else
             {
@@ -300,8 +330,18 @@ namespace Orbis.Flat
                     across ? (i==1 || i==n-2) : i!=1);
             }
             w.Box(0,1.90f,0,2*half,.185f,.221f,trim);
+            if(era<=3 && use is CityInteriorUse.Residence or CityInteriorUse.Civic)
+            {
+                for(int j=-3;j<=3;j++)
+                {
+                    float u=j*half*.268f;
+                    w.Box(u,1.677f,.135f,.133f,.219f,.327f,Oak);
+                    if(era==2)w.Box(u,1.808f,.192f,.311f,.093f,.237f,accent);
+                }
+            }
             w.Box(0,1.804f,.063f,2*half,.102f,.136f,accent);
             for (int i=-1;i<=1;i+=2)w.Box(i*(half-.048f),0,0,.12f,2.05f,.22f,trim);
+            if(index==2)CouncilDisplay(w);
             return w.Finish("City / retractable wall "+index);
         }
 
@@ -338,7 +378,20 @@ namespace Orbis.Flat
 
         internal Mesh Understorey()
         {
+            if(deck.Sides>0)return GalleryWall(0,true);
             var baseWall=new CityStreetCraft();
+            if(sides>0)
+            {
+                for(int i=0;i<sides;i++)
+                {
+                    Vector3 a=Corner(i),b=Corner(i+1),u=Vector3.up*2.96f;
+                    baseWall.Face(a,a+u,b+u,b,body);
+                    baseWall.Beam(a,b,.14f,.109f,trim);
+                    baseWall.Beam(a+u,b+u,.138f,.148f,trim);
+                    baseWall.Beam(a,a+u,.146f,.148f,Oak);
+                }
+                return baseWall.Finish("City / lower round storey");
+            }
             baseWall.Box(0,0,0,9.86f,2.96f,7.86f,body);
             for(int side=-1;side<=1;side+=2)
             {

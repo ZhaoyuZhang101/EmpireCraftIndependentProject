@@ -9,13 +9,14 @@ namespace Orbis.Flat
         // outside the dry volume regardless of camera pitch or rotation.
         static readonly int rainRoofCentre=Shader.PropertyToID("_CityRoofCentre");
         static readonly int rainRoofAxes=Shader.PropertyToID("_CityRoofAxes");
+        static readonly int rainRoofRound=Shader.PropertyToID("_CityRoofRound");
         Vector4 rainCentre,rainAxes;
         internal bool InteriorSheltered => rainCentre.w>0;
 
         void BindInteriorRain()
         {
             var room=OpenRoom??closingRoom;
-            bool enabled=room!=null && roomMesh && roomReveal>.16f &&
+            bool enabled=room!=null && roomMesh && !openYard.HasValue && roomReveal>.16f &&
                 interiorUse is not (CityInteriorUse.Construction or CityInteriorUse.Farm or CityInteriorUse.Harbour);
             if (!enabled && !InteriorSheltered) return;
             if (enabled)
@@ -25,6 +26,7 @@ namespace Orbis.Flat
                     : chamberOrigin+Vector3.up*1.465f;
                 var half=royal ? Vector3.Scale(roomMesh.bounds.extents,RoomScale)
                     : new Vector3(5*RoomScale.x,1.634f,4*RoomScale.z);
+                if(roomDeck.Sides>0)half=new Vector3(roomDeck.Rx,1.634f,roomDeck.Rz);
                 if(roundBin)
                 {
                     centre=chamberOrigin+Vector3.up*(binHeight*.5f);
@@ -42,6 +44,7 @@ namespace Orbis.Flat
                 if (!m) return;
                 m.SetVector(rainRoofCentre,rainCentre);
                 m.SetVector(rainRoofAxes,rainAxes);
+                m.SetFloat(rainRoofRound,roundBin || roomSides>0?1:0);
             }
         }
 
@@ -50,8 +53,8 @@ namespace Orbis.Flat
         {
             if (!InteriorSheltered) return false;
             p-=new Vector3(rainCentre.x,rainCentre.y,rainCentre.z);
-            return Mathf.Abs(p.y)<=rainCentre.w && Mathf.Abs(p.x*rainAxes.x+p.z*rainAxes.y)<=rainAxes.z &&
-                Mathf.Abs(p.z*rainAxes.x-p.x*rainAxes.y)<=rainAxes.w;
+            float u=(p.x*rainAxes.x+p.z*rainAxes.y)/rainAxes.z,v=(p.z*rainAxes.x-p.x*rainAxes.y)/rainAxes.w;
+            return Mathf.Abs(p.y)<=rainCentre.w && (roundBin || roomSides>0?u*u+v*v<=1:Mathf.Max(Mathf.Abs(u),Mathf.Abs(v))<=1);
         }
 #endif
     }

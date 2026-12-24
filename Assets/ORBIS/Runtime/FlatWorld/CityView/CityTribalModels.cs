@@ -99,13 +99,14 @@ namespace Orbis.Flat
             return Tribal(100 + (int)style * 10 + variant, $"City hut {style} {variant}", b =>
             {
                 float k = 1f + variant * .08f; Color32 thatch = variant == 1 ? ThatchDark : Thatch;
+                var section=HutSection(style,variant);
                 switch (style)
                 {
                     case ModernStyle.East:
                         // Recess the porch so the step meets the old approach
                         // without moving the building centre or stretching its lot.
                         const float recess=PorchStep-DoorPanel;
-                        b.Prism(0, 0, 0, 3.1f * k, .8f, 10, Mud, Mud);
+                        b.Prism(0, 0, 0, section.Width*.5f, .8f, section.Sides, Mud, Mud);
                         ReedRoof(b,.7f,3.7f*k,4.1f*k,10,thatch,variant);
                         b.RoofLine=1.5f;
                         b.Box(0, 0, -3.2f*k+recess*.5f, 1.5f, 1.5f, 1.6f*k-recess, Mud, thatch);
@@ -115,7 +116,7 @@ namespace Orbis.Flat
                         break;
                     case ModernStyle.South:
                         b.RoofLine=2.5f;
-                        b.Box(0, 0, 0, 5.6f * k, 2.5f, 4.8f * k, Mud, Dim(Mud, 1.06f));
+                        b.Box(0, 0, 0, section.Width, 2.5f, section.Depth, Mud, Dim(Mud, 1.06f));
                         b.Box(0, 2.5f, 0, 5.9f * k, .35f, 5.1f * k, Dim(Mud, .9f), Dim(Mud, 1.06f));
                         b.Panel(0, 0, -2.4f * k, .9f, 1.7f, true, Soot);
                         EntryFrame(b,-2.4f*k,.9f,1.7f);
@@ -140,11 +141,11 @@ namespace Orbis.Flat
                         b.Box(0,0,-2.6f*k+inset*.5f,1.25f,1.45f,1.3f*k-inset,Dim(Wattle,.9f),thatch);
                         b.RoofLine=float.PositiveInfinity;
                         EntryFrame(b,-3.25f*k+inset,.9f,1.4f,ShortStep);
-                        b.Prism(0, 0, 0, 3.3f * k, .5f, 9, Dim(thatch, .85f), thatch);
+                        b.Prism(0, 0, 0, section.Width*.5f, .5f, section.Sides, Dim(thatch, .85f), thatch);
                         b.Panel(0, 0, -3.25f*k+inset, .9f, 1.4f, true, Soot);
                         break;
                     default:
-                        b.Prism(0, 0, 0, 3.0f * k, 1.6f, 10, Wattle, Wattle);
+                        b.Prism(0, 0, 0, section.Width*.5f, 1.6f, section.Sides, Wattle, Wattle);
                         ReedRoof(b,1.5f,3.8f*k,3.4f*k,10,thatch,variant);
                         EntryFrame(b,-3.0f*k,.9f,1.36f);
                         b.Panel(0, 0, -3.0f * k, .9f, 1.36f, true, Soot);

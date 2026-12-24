@@ -23,15 +23,26 @@ namespace Orbis.Flat
         // Only the floor plan stretches. The pillow to toe measurement stays
         // in metres, just like the Han skin and the quilt.
         float SleeperFoot => 3.211f-1.532f/RoomScale.z;
+        float DiningX=>CityInteriorArt.DiningX(doorX);
+        float StudyOffset=>CityInteriorArt.StudyShift(doorX);
+
+        Chore AcrossThreshold()
+        {
+            bool leave=routine==CityInteriorRoutine.Depart;
+            float t=leave ? Mathf.InverseLerp(451,480,HouseholdMinute) : Mathf.InverseLerp(1079,1050,HouseholdMinute);
+            return new(doorX,Mathf.Lerp(-.84f,-4.883f,t),leave?180:0,LabourCycle.None,
+                leave ? "玄关 · 出门通勤" : "玄关 · 下班回家",.012f,true);
+        }
 
         Chore HouseholdTask(int i)
         {
+            if(HearthHome)return HearthTask(i);
             float side=i==0 ? -1 : 1;
             bool commuter=i==1 || staffCount<2;
             switch(routine)
             {
                 case CityInteriorRoutine.Sleep:
-                    return new(2.51f+(staffCount>1?side*.38f:0),SleeperFoot,0,LabourCycle.Rest,"卧室 · 就寝",.856f);
+                    return new(2.51f+(staffCount>1?side*.38f:0),SleeperFoot,0,LabourCycle.Rest,"卧室 · 就寝",roomEra==1?.66f:.856f);
                 case CityInteriorRoutine.Rise:
                     return new(1.39f+i*1.47f,.896f,0,LabourCycle.Sort,"卧室 · 整理床铺");
                 case CityInteriorRoutine.Wash:
@@ -42,27 +53,24 @@ namespace Orbis.Flat
                     return new(-3.493f,2.334f,0,LabourCycle.Cook,"厨房 · 掌勺");
                 case CityInteriorRoutine.Breakfast:
                 case CityInteriorRoutine.Dinner:
-                    return new(-2.82f+side*.534f,-3.296f,0,LabourCycle.SitMeal,
+                    return new(DiningX+side*.534f,-3.296f,0,LabourCycle.SitMeal,
                         routine==CityInteriorRoutine.Breakfast?"堂屋 · 用早餐":"堂屋 · 用晚餐");
                 case CityInteriorRoutine.Depart:
                 case CityInteriorRoutine.Return:
-                    if (commuter)
-                    {
-                        bool leave=routine==CityInteriorRoutine.Depart;
-                        float t=leave ? Mathf.InverseLerp(451,480,HouseholdMinute) : Mathf.InverseLerp(1079,1050,HouseholdMinute);
-                        return new(0,Mathf.Lerp(-.48f,-4.883f,t),leave?180:0,LabourCycle.None,
-                            leave ? "玄关 · 出门通勤" : "玄关 · 下班回家",.012f,true);
-                    }
-                    return new(-1.448f,-1.625f,-104,LabourCycle.Sort,"堂屋 · 收拾餐具");
+                    if (commuter)return AcrossThreshold();
+                    return new(DiningX+.585f,-1.625f,180,LabourCycle.Sort,"堂屋 · 收拾餐具");
                 case CityInteriorRoutine.Work:
                     if (HouseholdMinute<710) return new(-1.52f,2.401f,0,LabourCycle.Wash,"盥洗台 · 清洗餐具");
                     if (HouseholdMinute<843) return new(-3.453f,1.298f,180,LabourCycle.Knead,"厨房 · 备面");
-                    return new(-2.274f,-3.296f,0,LabourCycle.SitWrite,"堂屋 · 整理账本");
+                    return new(DiningX+.534f,-3.296f,0,roomEra==1?LabourCycle.SitRest:LabourCycle.SitWrite,
+                        roomEra==1?"堂屋 · 歇息":"堂屋 · 整理账本");
                 default:
-                    if (plan.Era>=4)
-                        return new(1.51f,-1.884f+side*.405f,90,LabourCycle.SitRest,"客厅 · 看电视");
-                    return i==0 ? new(2.493f,-3.34f,0,LabourCycle.SitRead,"书斋 · 挑灯读书") :
-                        new(-2.286f,-3.296f,0,LabourCycle.SitMeal,"堂屋 · 品茶");
+                    if (roomEra>=5)
+                        return new(1.51f+StudyOffset,-1.884f+side*.405f,90,LabourCycle.SitRest,"客厅 · 看电视");
+                    if(i==1)return new(DiningX+.534f,-3.296f,0,LabourCycle.SitMeal,"堂屋 · 品茶");
+                    if(roomEra==1)return new(3.453f,-1.138f,0,LabourCycle.BeatWeft,"木机 · 织布");
+                    return new(2.493f+StudyOffset,-3.34f,0,roomEra==4?LabourCycle.SitRest:LabourCycle.SitRead,
+                        roomEra==4?"起居室 · 听收音机":"书斋 · 挑灯读书");
             }
         }
 
@@ -107,6 +115,7 @@ namespace Orbis.Flat
         Chore OccupationTask(int i)
         {
             if(roundBin)return BinTask(i);
+            if(openYard.HasValue)return YardTask(i);
             if (interiorUse==CityInteriorUse.Palace)return new(0,0,180,LabourCycle.Converse,"接待来客");
             bool opening=RoomBeat<.28f, closing=RoomBeat>.76f;
             if(!interiorShift.Producing)
@@ -243,7 +252,7 @@ namespace Orbis.Flat
                         _=>new(-2.682f,1.861f,180,LabourCycle.Sort,"放件上带")
                     };
                 case CityInteriorUse.Civic:
-                    if(i==0)return new(-.123f,2.15f,180,LabourCycle.Read,"商议公事");
+                    if(i==0)return new(-.123f,2.15f,180,roomEra<=1?LabourCycle.Converse:LabourCycle.Read,"商议公事");
                     return new(i%2==0?-2.875f:2.875f,.256f-(i/2)*1.24f,i%2==0?90:-90,LabourCycle.SitRest,"听议");
                 default:
                     if(i==0)return new(.106f,.324f,0,LabourCycle.Sort,"核对货物账本");

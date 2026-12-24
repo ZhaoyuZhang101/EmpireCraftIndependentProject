@@ -160,15 +160,12 @@ namespace Orbis.Flat
             switch (kind)
             {
                 case TownBuildingKind.Hall:
-                    if (LightFrame(s)) a.Round(0, 0, .18f, 3.33f, 1.90f, .22f, .98f, p.baseStone, 12);
-                    else a.Box(0, 0, .18f, 6.55f, .25f, 3.75f, p.baseStone);
-                    Steps(a, 0, -1.64f, .25f, 1.52f, .78f, a.simple ? 2 : 4);
-                    Pavilion(a, s, p, new Bay(kind, 0, .24f, .24f, 5.15f, 2.70f, 1.76f));
+                    CouncilBase(a,s);
+                    Pavilion(a, s, p, CouncilBay());
                     break;
                 case TownBuildingKind.Cottage:
-                    Pavilion(a, s, p, new Bay(kind, -.12f, .03f, .22f, 2.56f, 2.02f, 1.34f));
-                    a.Box(-.12f, 0, -1.03f, .81f, .09f, .37f, p.baseStone);
-                    Vessel(a, 1.10f, 0, -1.02f, .18f, .43f, p.beam);
+                    Pavilion(a, s, p, CampMain(s,0));
+                    CottageApron(a,p);
                     break;
                 case TownBuildingKind.Granary:
                     for (int side = -1; side <= 1; side += 2)
@@ -803,10 +800,51 @@ namespace Orbis.Flat
             a.Round(b.x,y+h*.90f,b.z,rx*.47f,rz*.47f,h*.10f,.05f,p.roof,n);
             a.Round(b.x,y+h*.32f,b.z,rx*.99f,rz*.99f,.043f,.99f,p.beam,n);
             a.Round(b.x,y+h*.66f,b.z,rx*.80f,rz*.80f,.043f,.98f,p.beam,n);
+            if(!a.simple)
+            {
+                // The ties follow the actual courses, including the change
+                // of slope below the smoke vent. Economise on the small huts.
+                bool hall=b.kind==TownBuildingKind.Hall;
+                float gauge=hall?.038f:.022f;
+                for(int i=0;i<n;i+=hall?1:2)
+                {
+                    float t=i*(2*Mathf.PI/n);
+                    Vector3 At(float r,float v)=>P(b.x+rx*r*Mathf.Cos(t),y+v*h,b.z+rz*r*Mathf.Sin(t));
+                    a.Beam(At(1.003f,.024f),At(.986f,.319f),gauge,gauge,p.beam);
+                    a.Beam(At(.986f,.319f),At(.792f,.658f),gauge,gauge,Shade(p.roof,-32));
+                    a.Beam(At(.792f,.658f),At(.476f,.9f),gauge,gauge,Shade(p.roof,-27));
+                    a.Beam(At(.476f,.9f),At(.119f,.984f),gauge,gauge,Shade(p.roof,-21));
+                    if(!hall)continue;
+                    float u=(i+1)*(2*Mathf.PI/n);
+                    var next=P(b.x+rx*.998f*Mathf.Cos(u),y+h*.224f,b.z+rz*.998f*Mathf.Sin(u));
+                    var here=At(.998f,.224f);
+                    var low=(next+here)*.5f-Vector3.up*(.091f*h);
+                    a.Beam(here,low,.045f,.047f,p.trim);
+                    a.Beam(low,next,.045f,.047f,p.trim);
+                }
+                a.Round(b.x,y+h*.975f,b.z,rx*.151f,rz*.151f,.069f,.82f,p.beam,n);
+                a.Round(b.x,y+h*.975f+.068f,b.z,rx*.095f,rz*.095f,.021f,1,Ink,n);
+                if(hall)
+                {
+                    a.Round(b.x,y+.028f,b.z,rx*1.008f,rz*1.008f,.089f,.999f,p.beam,n);
+                    a.Round(b.x,y+h*.484f,b.z,rx*.91f,rz*.91f,.051f,.988f,p.trim,n);
+                }
+            }
             if (!b.Open)
             {
                 float w=Mathf.Min(.71f,b.w*.37f);
                 a.Round(b.x,y,b.Front-.07f,w*.62f,.29f,h*.31f,.85f,p.wall,8);
+                if(!a.simple)
+                {
+                    // Back the dark arch with a solid timber portal, so it
+                    // cannot float in front of a tapered entrance at an angle.
+                    float z=b.Front-.285f;
+                    float top=Mathf.Max(.19f+w*.35f,h*.297f);
+                    a.Box(b.x,y,z,w*.93f,top,.153f,p.beam);
+                    a.Box(b.x,y+top,z,w*1.063f,.051f,.221f,p.trim);
+                    for(int sign=-1;sign<=1;sign+=2)
+                        a.Box(b.x+sign*w*.416f,y,z-.076f,.056f,top,.051f,p.trim);
+                }
                 KilnMouth(a,b.x,y+.015f,b.Front-.363f,w*.35f,Ink);
             }
         }

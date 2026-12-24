@@ -179,7 +179,15 @@ namespace Orbis.Flat
             var style=TownArchitecture.ResolveAcademyStyle(family,civ);
             audience=b.Kind==CityBuildingKind.Palace && !site.Village && site.City!=null && site.City.Realm?.Capital==site.City;
 
-            // Pick a cut side once on opening. Do not flip the furniture as the user pans.
+            // The wall that retracts follows the camera. The floor, door and
+            // inhabitants always share the building's own street orientation.
+            if(b.Kind!=CityBuildingKind.Palace)
+            {
+                roomRotation=Alignment(b.Axis);
+                BeginInterior(b,style,(float)b.Width,(float)b.Depth);
+                return;
+            }
+            // Keep the audience facing the viewing side of the royal court.
             var along=P(b.Axis);
             var normal=P(b.Axis.Perp);
             bool across=Mathf.Abs(Vector3.Dot(along,frame.Forward))>Mathf.Abs(Vector3.Dot(normal,frame.Forward));
@@ -187,7 +195,6 @@ namespace Orbis.Flat
             roomRotation=Quaternion.LookRotation(Vector3.Dot(back,frame.Forward)<0 ? -back : back,Vector3.up);
             float width=(float)(across?b.Depth:b.Width),depth=(float)(across?b.Width:b.Depth);
             BeginInterior(b,style,width,depth);
-            if(b.Kind!=CityBuildingKind.Palace) return;
             roomMesh=TownArchitecture.RoyalCourtHallMesh(style,true);
             var bounds=roomMesh.bounds;
             lotSize=new Vector3(width,bounds.size.y,depth);

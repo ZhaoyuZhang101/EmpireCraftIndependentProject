@@ -185,18 +185,121 @@ namespace Orbis.Flat
                     break;
 
                 default:
-                    Rug(.018f,-.981f,2.354f,5.129f,textile);
-                    Table(0,1.411f,3.016f,.857f,.916f,Oak);
-                    for(int i=0;i<4;i++)Book(-1.08f,.922f+.059f*i,1.327f,vols[i]);
-                    Box(.137f,.918f,1.411f,.922f,.016f,.53f,Cream);
-                    Cup(.882f,.921f,1.282f);
-                    for(int s=-1;s<=1;s+=2)
-                    {
-                        Books(s*3.184f,0,3.337f,2.354f,4);
-                        for(int j=0;j<3;j++)Stool(s*2.875f,.256f-j*1.24f);
-                    }
-                    Plant(-4.183f,0,-2.983f,.359f);
+                    CouncilChamber();
                     break;
+            }
+        }
+
+        void CouncilChamber()
+        {
+            if(era<=1)
+            {
+                // Early councils sit around a banked fire. The speaker's
+                // table carries clay tallies and the household grain measure.
+                m.Drum(0,.012f,-.66f,.748f,.076f,.719f,Coal,12);
+                for(int i=0;i<12;i++)
+                {
+                    float a=i*Mathf.PI/6;
+                    m.Drum(.728f*Mathf.Cos(a),.012f,-.66f+.728f*Mathf.Sin(a),.151f,.207f,.119f,
+                        i%2==0?0x84664a:0xa28c71,6);
+                }
+                for(int i=-1;i<=1;i++)
+                    Bar(-.514f,.124f,-.66f+i*.25f,.514f,.192f,-.66f-i*.25f,.104f,Oak);
+                Table(0,1.371f,2.51f,.804f,.85f,Oak);
+                for(int i=0;i<8;i++)m.Drum(-.887f+i*.159f,.852f,1.432f,.063f,.071f,.049f,i<5?Straw:Terra,6);
+                Basket(.824f,.852f,1.38f,.211f);
+                for(int s=-1;s<=1;s+=2)
+                {
+                    for(int j=0;j<3;j++)
+                    {
+                        float z=.256f-j*1.24f;
+                        m.Drum(s*2.875f,0,z,.327f,.394f,.291f,Oak,8);
+                        m.Drum(s*2.875f,.394f,z,.342f,.047f,.331f,j==0?textile:Straw,8);
+                    }
+                    Pot(s*3.234f,.017f,1.39f,.411f,Terra);
+                    Basket(s*2.629f,.017f,1.985f,.378f);
+                    Post(s*1.44f,2.838f,1.849f,Walnut,.128f);
+                    Box(s*1.44f,1.736f,2.842f,.753f,.074f,.166f,Oak);
+                    for(int j=-2;j<=2;j++)
+                    {
+                        float x=s*1.44f+j*.127f;
+                        float h=.875f-.095f*Mathf.Abs(j);
+                        Box(x,1.744f-h,2.761f,.119f,h,.054f,j%2==0?Straw:accent);
+                    }
+                }
+                return;
+            }
+            // The public benches face each other. Keep both the processional
+            // aisle and the space behind the clerk's desk free for actors.
+            Rug(0,-1.014f,2.1f,5.048f,textile);
+            int frame=modern?Rail:Walnut;
+            Table(0,1.411f,3.316f,.857f,.916f,modern?Pine:Oak);
+            Box(0,.217f,1.011f,3.012f,.584f,.094f,frame);
+            for(int i=-1;i<=1;i++)
+            {
+                Box(i*.966f,.274f,.958f,.864f,.459f,.044f,accent);
+                Box(i*.966f,.331f,.931f,.731f,.344f,.017f,modern?Steel:Oak);
+            }
+            if(modern)Computer(-.923f,1.396f,.919f);
+            else for(int i=0;i<4;i++)Book(-1.08f,.922f+.059f*i,1.327f,vols[i]);
+            Box(.137f,.918f,1.411f,.922f,.016f,.53f,Cream);
+            Cup(.882f,.921f,1.282f);
+            float sill=sides==0?.865f:RoundSill;
+            Box(0,.007f,3.298f,2.897f,sill,.135f,frame);
+            for(int s=-1;s<=1;s+=2)
+            {
+                if(sides==0)Books(s*3.181f,0,3.337f,2.354f,4);
+                else Books(s*3.503f,0,1.85f,1.011f,3);
+                float u=s*(sides==0?1.757f:1.61f);
+                Post(u,2.847f,sill,frame,.111f);
+                for(int j=0;j<3;j++)
+                {
+                    float z=.256f-j*1.24f;
+                    Stool(s*2.875f,z);
+                    Box(s*3.11f,.423f,z,.098f,.544f,.514f,frame);
+                    Box(s*2.863f,.433f,z,.466f,.039f,.435f,textile);
+                }
+                if(sides==0)
+                {
+                    Plant(s*4.081f,0,-2.826f,.371f);
+                    Table(s*4.294f,-.528f,.648f,2.558f,.858f,Oak);
+                    for(int j=0;j<4;j++)Book(s*4.295f,.861f,-1.415f+.523f*j,vols[3-j]);
+                }
+            }
+        }
+
+        // Batch the high backboard and both standards into the retractable
+        // rear wall. From behind the hall they must not hide the speaker.
+        void CouncilDisplay(CityStreetCraft wall)
+        {
+            if(use!=CityInteriorUse.Civic || era<=1)return;
+            int frame=modern?Rail:Walnut;
+            float sill=sides==0?.865f:RoundSill;
+            Vector3 Local(float x,float y,float z)=>sides==0?new Vector3(-x,y-sill,3.89f-z):new Vector3(x,y-sill,z);
+            void Panel(float x,float y,float z,float w,float h,float d,int color)
+            {
+                var p=Local(x,y,z);
+                wall.Box(p.x,p.y,p.z,w,h,d,color);
+            }
+            Panel(0,sill,3.298f,2.897f,2.495f-sill,.135f,frame);
+            Panel(0,.907f,3.214f,2.758f,1.456f,.045f,Bronze);
+            Panel(0,.991f,3.181f,2.592f,1.283f,.029f,modern?0xacc7b8:Canvas);
+            for(int i=0;i<7;i++)
+            {
+                float x=-1.144f+i*.325f;
+                float y=i is 2 or 3?1.821f:1.618f;
+                float next=i is 1 or 2?1.821f:1.618f;
+                wall.Beam(Local(x,y,3.143f),Local(x+.326f,next,3.143f),.079f,.079f,Teal);
+                wall.Beam(Local(x,1.095f+i*.127f,3.108f),Local(x+.33f,1.222f+i*.127f,3.108f),.042f,.042f,Terra);
+                if((i&1)==0)Panel(x,1.053f+i*.127f,3.074f,.086f,.093f,.077f,Walnut);
+            }
+            for(int s=-1;s<=1;s+=2)
+            {
+                float u=s*(sides==0?1.757f:1.61f);
+                Panel(u,sill,2.847f,.111f,2.444f-sill,.111f,frame);
+                Panel(u,2.281f,2.823f,.588f,.067f,.108f,Bronze);
+                Panel(u,.872f,2.767f,.473f,1.41f,.041f,accent);
+                Panel(u,.958f,2.731f,.472f,.06f,.055f,Straw);
             }
         }
 

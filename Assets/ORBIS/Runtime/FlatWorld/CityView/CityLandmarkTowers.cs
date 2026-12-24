@@ -75,6 +75,10 @@ namespace Orbis.Flat
             Drum(0,y+5.28f,0,.249f,4.962f,.076f,Brass,8);
         }
 
+        internal static float HelixRadius(float radius,float t,float phase)=>
+            radius*(.947f-.052f*t-.148f*Mathf.Sin(t*Mathf.PI))*(.901f+.112f*Mathf.Cos(4*phase));
+        internal static float HelixSweep(int variant)=>variant%2==0?1.768f:-1.768f;
+
         void Helix()
         {
             float baseWidth=w*.884f,baseDepth=d*.836f;
@@ -86,11 +90,11 @@ namespace Orbis.Flat
             const float level=3.923f;
             const float podium=5.427f;
             float radius=Mathf.Min(w,d)*.436f;
-            float sweep=variant%2==0?1.768f:-1.768f;
+            float sweep=HelixSweep(variant);
             Vector3 VertexAt(float storey,float k,float offset=0)
             {
                 float t=storey/stories,phase=k*Tau/sides;
-                float r=radius*(.947f-.052f*t-.148f*Mathf.Sin(t*Mathf.PI))*(.901f+.112f*Mathf.Cos(4*phase));
+                float r=HelixRadius(radius,t,phase);
                 return Ring(phase+t*sweep,r+offset,podium+level*storey,r+offset);
             }
             for(int j=0;j<stories;j++)

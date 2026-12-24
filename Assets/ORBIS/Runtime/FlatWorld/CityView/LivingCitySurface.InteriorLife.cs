@@ -105,7 +105,7 @@ namespace Orbis.Flat
             float t=roomLit[i]=Mathf.MoveTowards(roomLit[i],want ? 1 : 0,streetDelta>0 ? streetDelta*3.4f:1);
             if(t<.02f) return;
             var local=new Vector3(x,y,z);
-            bool modern=plan.Era>=4;
+            bool modern=roomEra>=5 || roomEra==4 && interiorUse is not (CityInteriorUse.Residence or CityInteriorUse.Civic);
             var bulb=standing ? Piece.Candle : modern ? Piece.Pendant:Piece.Amber;
             Put(bulb,local,Quaternion.identity,Vector3.one*(.48f+.52f*t));
             AddLantern(bay.MultiplyPoint3x4(local+Vector3.up*.17f),radius*(.42f+t*.58f));
@@ -138,25 +138,37 @@ namespace Orbis.Flat
         void DrawInteriorLife()
         {
             bool night=Town?.IsNight==true || InteriorMinute<360 || InteriorMinute>=1110;
-#if UNITY_EDITOR
+#if UNITY_EDITOR || ORBIS_CITY_PLAYER_TEST
             if(InteriorMinuteOverride>=0)night=InteriorMinute<360 || InteriorMinute>=1110;
 #endif
             bool open=interiorShift.Open && interiorUse!=CityInteriorUse.Residence;
+            if(openYard.HasValue){YardLife();return;}
             if(roundBin)
             {
                 DrawBinDoors(open,night && open);
                 DrawProcessing();
                 return;
             }
-            float leaf=open?72:InteriorDoor*86f;
-            Put(Piece.DoorLeaf,new Vector3(-.744f,.028f,-3.884f),Quaternion.Euler(0,-leaf,0),Vector3.one);
-            Put(Piece.DoorLeaf,new Vector3(.744f,.028f,-3.884f),Quaternion.Euler(0,180+leaf,0),Vector3.one);
+            if(roomDeck.Sides==0)
+            {
+                float leaf=open?72:InteriorDoor*86f;
+                Put(Piece.DoorLeaf,new Vector3(doorX-.744f,.028f,-3.884f),Quaternion.Euler(0,-leaf,0),Vector3.one);
+                Put(Piece.DoorLeaf,new Vector3(doorX+.744f,.028f,-3.884f),Quaternion.Euler(0,180+leaf,0),Vector3.one);
+            }
             if (interiorUse==CityInteriorUse.Residence)
             {
-                DrawDomestic(night);return;
+                if(HearthHome)DrawHearthLife(night);else DrawDomestic(night);
+                return;
             }
-            Lamp(0,night && open,-2.273f,2.132f,.093f,5.435f);
-            Lamp(1,night && open,2.301f,2.134f,1.356f,5.38f);
+            if(interiorUse==CityInteriorUse.Civic && roomEra<=1)
+            {
+                if(open)Fire(0,.187f,-.66f,.843f);
+            }
+            else
+            {
+                Lamp(0,night && open,-2.273f,2.132f,.093f,5.435f);
+                Lamp(1,night && open,2.301f,2.134f,1.356f,5.38f);
+            }
             DrawProcessing();
         }
 
@@ -169,40 +181,45 @@ namespace Orbis.Flat
             bool sleeping=routine==CityInteriorRoutine.Sleep;
             Lamp(0,night && routine==CityInteriorRoutine.Rise,3.974f,1.066f,3.141f,3.174f,true);
             Lamp(1,night && kitchen,-2.332f,2.142f,1.532f,4.48f);
-            Lamp(2,night && (dinner || home),-2.781f,2.103f,-2.155f,4.635f);
-            if(plan.Era>=4) Lamp(3,night && evening,2.561f,2.137f,-1.38f,4.331f);
-            else Lamp(3,night && evening,3.085f,.901f,-2.611f,4.592f,true);
-            Lamp(4,night && home,0,1.973f,-3.609f,3.173f);
+            Lamp(2,night && (dinner || home),DiningX,2.103f,-2.155f,4.635f);
+            if(roomEra>=5) Lamp(3,night && evening,2.561f+StudyOffset,2.137f,-1.38f,4.331f);
+            else Lamp(3,night && evening,3.085f+StudyOffset,.901f,-2.611f,4.592f,true);
+            Lamp(4,night && home,doorX,1.973f,-3.609f,3.173f);
             if(sleeping)
             {
                 float rise=.997f+.011f*Mathf.Sin(streetTime*1.12f);
-                Put(Piece.Quilt,new Vector3(2.51f,.707f,SleeperFoot+.485f/RoomScale.z),
+                Put(Piece.Quilt,new Vector3(2.51f,roomEra==1?.511f:.707f,SleeperFoot+.485f/RoomScale.z),
                     Quaternion.identity,new Vector3(1,rise,1/RoomScale.z));
             }
             else if(routine==CityInteriorRoutine.Wash || routine==CityInteriorRoutine.Work && HouseholdMinute<710)
             {
-                if(plan.Era>=4)for(int j=0;j<3;j++)
+                if(roomEra>=5)for(int j=0;j<3;j++)
                     Put(Piece.Drop,-1.59f,1.184f-.171f*Mathf.Repeat(streetTime*2.74f+j/3f,1),3.315f,.72f);
             }
             else if(routine==CityInteriorRoutine.Cook)
             {
-                Fire(-3.481f,.192f,2.652f,.737f);
+                if(roomEra<5)Fire(-3.481f,.192f,roomEra==1?2.481f:2.652f,.692f);
                 Steam(-3.487f,1.227f,3.113f,.741f);
                 Put(Piece.Dough,-3.391f,.886f,.535f,.94f);
             }
             else if(dinner)
             {
-                Put(Piece.Meal,-2.837f,.78f,-2.218f,.944f);Steam(-2.832f,.891f,-2.224f,.521f);
+                Put(Piece.Meal,DiningX,.78f,-2.218f,.944f);Steam(DiningX,.891f,-2.224f,.521f);
             }
             else if(evening)
             {
-                if(plan.Era>=4)
+                if(roomEra>=5)
                 {
                     Put(Piece.Screen,4.166f,.81f,-1.36f);
                     AddLantern(bay.MultiplyPoint3x4(new Vector3(3.944f,1.27f,-1.43f)),1.92f+.176f*Mathf.Sin(streetTime*7));
                     InteriorLights++;
                 }
-                else Steam(2.778f,.887f,-2.384f,.471f);
+                else if(roomEra==1)
+                {
+                    var loom=new CityInteriorMotion.Loom(Mathf.Repeat(streetTime/CityInteriorMotion.Loom.Period,1));
+                    Put(Piece.Shuttle,3.431f+.58f*loom.Shuttle,1.171f,-.623f,.72f);
+                }
+                else Steam(2.778f+StudyOffset,.887f,-2.384f,.471f);
             }
         }
 

@@ -17,7 +17,9 @@ namespace Orbis.Flat
         {
             internal Vector3 Cloth,Shade;
             internal float Span,Projection,ShadeWidth;
-            internal float HalfWidth,HalfDepth;
+            internal float HalfWidth,HalfDepth,UpperWidth,UpperDepth,FrontDoor,DoorWidth;
+            internal int Stone;
+            internal Vector3 FloorCentre;
             internal bool Shop;
         }
         static readonly ConditionalWeakTable<Mesh,Fittings> fittings = new();
@@ -452,6 +454,12 @@ namespace Orbis.Flat
                             brackets.Shop=shop;
                             brackets.HalfWidth=w.width*.5f;
                             brackets.HalfDepth=CentreZ-w.centre.z;
+                            brackets.UpperWidth=hx;
+                            brackets.UpperDepth=hz;
+                            brackets.FloorCentre=new Vector3(0,Sill,CentreZ);
+                            brackets.FrontDoor=(doorBay-1)*pitch;
+                            brackets.DoorWidth=villa || east ? 1.37f : 1.16f;
+                            brackets.Stone=(stone.r<<16)|(stone.g<<8)|stone.b;
                             if (era < 5) PeriodFront(w,pitch,doorBay);
                             if (era == 2) continue;
                             if (shop) Awning(w, doorBay == 0 ? pitch * .5f : doorBay == 2 ? -pitch * .5f : 0,

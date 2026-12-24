@@ -256,8 +256,8 @@ namespace Orbis.Flat
                     at-=facing*new Vector3(0,0,LabourPose.SeatOffset.z*LabourPose.WidthFor(r.AgeClass));
                 }
                 if(!frame.Visible(at,2.4f))continue;
-                float outside=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-3.44f,-4.35f,cast.At.z));
-                if (Mathf.Abs(cast.At.x)<.92f)door=Mathf.Max(door,Mathf.Clamp01(1.19f-Mathf.Abs(cast.At.z+3.994f)));
+                float outside=openYard.HasValue ? 1 : Mathf.SmoothStep(0,1,Mathf.InverseLerp(-3.44f,-4.35f,cast.At.z));
+                if (Mathf.Abs(cast.At.x-doorX)<.92f)door=Mathf.Max(door,Mathf.Clamp01(1.19f-Mathf.Abs(cast.At.z+3.994f)));
                 r.RainDoor(outside);
                 r.Feet=at;
                 r.Head=at+facing*LabourPose.FitAge(Vector3.up*1.68f+(seated ? LabourPose.SeatOffset : Vector3.zero),r.AgeClass);
@@ -292,7 +292,7 @@ namespace Orbis.Flat
                     return false;
                 }
                 // Route via a doorway when changing quarters.
-                goal=ThroughDoor(c.At,goal);
+                if(!HearthHome)goal=ThroughDoor(c.At,goal);
             }
             else if(interiorUse==CityInteriorUse.Apothecary)
                 goal=ClinicAisle(c.At,goal,RoomScale.x,RoomScale.z);
