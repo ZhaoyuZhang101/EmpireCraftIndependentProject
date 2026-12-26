@@ -824,7 +824,9 @@ public partial class Empire : RecordObject<EmpireData>
 
     public void NewEmperor(Person actor, bool isNew = false)
     {
-        if (actor == null) return;
+        // 授爵和帝国解散可能在同一轮发生。没有中央时不能登记即位，
+        // 也不能先扣正统、加威望。重立中央后由 RepairUnregisteredEmperor 补登。
+        if (actor == null || CoreKingdom == null) return;
         if (ConstitutionalSuccessionSystem.ThroneBound(this) &&
             !ConstitutionalSuccessionSystem.CanInherit(this, actor)) return;
         actor.SetEmpire(this);
@@ -953,6 +955,8 @@ public partial class Empire : RecordObject<EmpireData>
             if (usurpation) isNew = true;
         }
         
+        // 上面的成员离心、分裂回调也可能已解散本帝国。
+        if (CoreKingdom == null) return;
         data.empire_specific_clan = currentSpecificClan.id;
         if (isNew)
         {
