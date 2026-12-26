@@ -22,6 +22,9 @@ namespace Orbis.Flat
         // Finish uploads independent GPU buffers. A caller building many
         // consecutive batches can retain just one set of managed arrays.
         internal int VertexCapacity=>vertices.Capacity;
+        internal int IndexCount=>indices.Count;
+        internal CityInteriorAisles SurveyRoom(AstarPath engine,Vector3 scale,int sides,int first)=>
+            new(engine,scale,sides,vertices,indices,first);
         internal void Clear()
         {
             vertices.Clear();
@@ -30,13 +33,13 @@ namespace Orbis.Flat
             indices.Clear();
         }
 
-        internal Mesh Finish(string name)
+        internal Mesh Finish(string name,bool discard=true)
         {
             var m = new Mesh { name=name, hideFlags=HideFlags.DontSave };
             if (vertices.Count > 65534) m.indexFormat=IndexFormat.UInt32;
             m.SetVertices(vertices); m.SetNormals(normals); m.SetColors(colors);
             m.SetTriangles(indices,0,true);
-            m.UploadMeshData(true);
+            if(discard)m.UploadMeshData(true);
             return m;
         }
 

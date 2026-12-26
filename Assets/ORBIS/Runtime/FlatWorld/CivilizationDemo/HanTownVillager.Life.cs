@@ -24,6 +24,8 @@ namespace Orbis.Flat
         private int ageClass;
         private bool running;
         private TownProfession profession = TownProfession.Commoner;
+        private uint residentSeed;
+        private int residentEra = -1;
         private float baseHat = -1f;
         private float baseTunic = -1f;
 
@@ -34,12 +36,13 @@ namespace Orbis.Flat
         internal static int AgeClassFor(int age) => age >= 16 ? 0 : age >= 12 ? 2 : age >= 7 ? 1 : 3;
 
         /// <summary>Applies life stage (0 adult, 1 child, 2 teen, 3 small child) and occupation outfit.</summary>
-        internal void SetLife(TownProfession job, int lifeStage)
+        internal void SetLife(TownProfession job, int lifeStage, int era = 2)
         {
             if (properties == null) return;
             EndLabour();
             ageClass = Mathf.Clamp(lifeStage, 0, 3);
             profession = ageClass != 0 ? TownProfession.Child : job;
+            residentEra=era;
             ApplyLifeLook();
         }
 
@@ -54,6 +57,12 @@ namespace Orbis.Flat
             // Modern metropolis wardrobe: shirts, hoodies, jackets & trousers (encoded in the tens of look.y), bare-headed.
             look.y = Mathf.Repeat(look.y, 10f) + modernOutfit * 10f;
             if (modernOutfit > 0) hat = 0f;
+            if(residentEra>=0 && GuardRole==TownGuardRole.Civilian)
+            {
+                int era=fieldEra>=0 ? fieldEra : modernOutfit>0 && residentEra<4 ? 5 : residentEra;
+                bool covered=hat==1 && AppearanceIndex==0 && cultureFamily=="Huaxia";
+                look.z=TailoringTicket(look.z,residentSeed,profession,IsFemale,era,covered);
+            }
             int code = ageClass + (running ? 4 : 0);
             look.w = hat + code * 10f;
             properties.SetVector(LookId, look);
@@ -96,7 +105,7 @@ namespace Orbis.Flat
         internal static float ProfessionHat(TownProfession job, float fallback) => job switch
         {
             TownProfession.Farmer or TownProfession.Fisher or TownProfession.Woodcutter => 1f,  // straw hat
-            TownProfession.Porter => 3f,                                                          // hat + basket
+            TownProfession.Porter => 1f, // basket follows the manifest, never the job title
             TownProfession.Scholar or TownProfession.Merchant or TownProfession.Doctor
                 or TownProfession.Smith or TownProfession.Child => 0f,                            // bare-headed
             _ => fallback

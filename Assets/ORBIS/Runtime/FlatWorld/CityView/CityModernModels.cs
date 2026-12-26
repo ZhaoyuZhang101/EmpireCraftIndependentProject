@@ -373,17 +373,39 @@ namespace Orbis.Flat
         {
             Color32 wall = look.Brick[v % 3]; float h = 6 + storeys * 2;
             b.Box(0, 0, 0, w, h, d, wall, RoofGrey);
-            int teeth = Mathf.Max(2, Mathf.RoundToInt(w / 9)); float tw = w / teeth;
+            float pitch=v<6?9f:6.15f+((v-6)%5)*1.317f;
+            float crown=v<6?2.6f:1.85f+((v-6)/5)*.402f+(v-6)%5*.074f;
+            int teeth = Mathf.Max(2, Mathf.RoundToInt(w / pitch)); float tw = w / teeth;
             for (int i = 0; i < teeth; i++)
             {
                 float x0 = -w / 2 + i * tw, x1 = x0 + tw;
-                b.Face(new Vector3(x0, h, -d / 2), new Vector3(x0, h, d / 2), new Vector3(x1, h + 2.6f, d / 2), new Vector3(x1, h + 2.6f, -d / 2), new Vector3(-.4f, 1, 0), RoofGrey);
-                b.Face(new Vector3(x1, h, -d / 2), new Vector3(x1, h, d / 2), new Vector3(x1, h + 2.6f, d / 2), new Vector3(x1, h + 2.6f, -d / 2), Vector3.right, GlassBright);
-                b.Tri(new Vector3(x0, h, -d / 2), new Vector3(x1, h, -d / 2), new Vector3(x1, h + 2.6f, -d / 2), Vector3.back, wall);
-                b.Tri(new Vector3(x0, h, d / 2), new Vector3(x1, h, d / 2), new Vector3(x1, h + 2.6f, d / 2), Vector3.forward, wall);
+                b.Face(new Vector3(x0, h, -d / 2), new Vector3(x0, h, d / 2), new Vector3(x1, h + crown, d / 2), new Vector3(x1, h + crown, -d / 2), new Vector3(-.4f, 1, 0), RoofGrey);
+                b.Face(new Vector3(x1, h, -d / 2), new Vector3(x1, h, d / 2), new Vector3(x1, h + crown, d / 2), new Vector3(x1, h + crown, -d / 2), Vector3.right, GlassBright);
+                b.Tri(new Vector3(x0, h, -d / 2), new Vector3(x1, h, -d / 2), new Vector3(x1, h + crown, -d / 2), Vector3.back, wall);
+                b.Tri(new Vector3(x0, h, d / 2), new Vector3(x1, h, d / 2), new Vector3(x1, h + crown, d / 2), Vector3.forward, wall);
+                if(v>=6)
+                {
+                    int frames=Mathf.Clamp(Mathf.RoundToInt(d/4),2,7);
+                    for(int j=1;j<frames;j++)
+                        b.Box(x1,h,d*(j/(float)frames-.5f),.117f,crown,.118f,Slate,Steel);
+                    b.Box(x1,h+crown-.09f,0,.162f,.155f,d,Slate,Steel);
+                }
             }
-            b.Windows(w, d, 1.2f, 1, h - 1.5f, 5f, Glass, 2f);
-            b.Panel(-w * .3f, 0, -d / 2, 4.5f, 4.5f, true, Door);
+            // The loading entrance used to be coplanar with a window. Split
+            // the run at the opening and retain the upper clerestory there.
+            float doorX=-w*.286f,doorWidth=Mathf.Min(4.5f,w*.35f);
+            int windows=Mathf.Max(2,Mathf.FloorToInt(w/4.9f));
+            for(int i=0;i<windows;i++)
+            {
+                float x=w*((i+.5f)/windows-.5f),span=w/windows*.66f;
+                float sill=Mathf.Abs(x-doorX)<(span+doorWidth)*.5f+.21f?4.96f:1.21f;
+                b.Panel(x,sill,-d*.5f,span,h-sill-.62f,true,Glass);
+                b.Panel(x,1.21f,d*.5f,span,h-1.83f,false,Glass);
+                for(int j=-1;j<=1;j+=2)
+                    b.Box(x,sill,j*(d*.5f+.087f),.083f,h-sill-.62f,.069f,Steel,Steel);
+            }
+            b.Panel(doorX,0,-d*.5f,doorWidth,4.5f,true,Door);
+            b.Box(doorX,4.48f,-d*.5f-.171f,doorWidth+.173f,.173f,.377f,Slate,Steel);
             b.Prism(w / 2 - 3f, 0, d / 2 - 3f, 1.5f, h + 16 + (v % 3) * 4, 8, look.Brick[(v + 1) % 3], Dim(look.Brick[0], .5f));
             b.Box(-w / 2 + 4f, h, -d / 2 + 4f, 4f, 3.5f, 4f, Steel, RoofGrey);                               // water tank
         }
@@ -393,7 +415,8 @@ namespace Orbis.Flat
         {
             Color32 wall = v % 2 == 0 ? Concrete : look.Brick[3];
             b.Box(0, 0, 0, w, 5.5f, d, wall, RoofGrey);
-            b.Gable(0, 5.5f, 0, w, d, 2.5f, true, v % 2 == 0 ? Steel : RoofGrey, wall, .4f);
+            float rise=v<6?2.5f:1.67f+(v-6)%5*.461f;
+            b.Gable(0, 5.5f, 0, w, d, rise, true, v % 2 == 0 ? Steel : RoofGrey, wall, .4f);
             int doors = Mathf.Max(1, Mathf.RoundToInt(w / 12));
             for (int i=0;i<doors;i++)
             {
@@ -422,14 +445,15 @@ namespace Orbis.Flat
             // slopes, narrow skylights follow the exact pitch of the shed.
             float extent=d*.5f+.4f;
             int bays=Mathf.Clamp(Mathf.FloorToInt(w/5),1,12);
+            float daylight=v<6?.21f:.14f+(v-6)/5*.047f;
             for(int i=0;i<bays;i++)
             {
                 float cx=-w*.5f+(i+.5f)*w/bays;
-                float cut=w/bays*.21f;
+                float cut=w/bays*daylight;
                 for(int k=-1;k<=1;k+=2)
                 {
-                    var u=new Vector3(cx-cut,7.58f,k*extent*.18f);
-                    var v1=new Vector3(cx-cut,6.42f,k*extent*.644f);
+                    var u=new Vector3(cx-cut,5.53f+rise*.82f,k*extent*.18f);
+                    var v1=new Vector3(cx-cut,5.53f+rise*.356f,k*extent*.644f);
                     var across=new Vector3(cut*2,0,0);
                     b.Face(u,u+across,v1+across,v1,new Vector3(0,1,k*.25f),Glass);
                     for(int rib=0;rib<4;rib++)

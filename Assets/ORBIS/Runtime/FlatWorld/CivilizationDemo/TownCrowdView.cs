@@ -222,6 +222,7 @@ namespace Orbis.Flat
             }
             streetClock += Mathf.Clamp(delta, 0, .3f);
             streetCamera = camera;
+            streetArt.RainEra = Town.AcceptedEra;
             streetArt.Begin();
             PedestriansDrawn = 0;
             int active;

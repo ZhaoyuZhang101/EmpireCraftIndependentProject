@@ -7,7 +7,7 @@ namespace Orbis.Flat
     {
         internal static (Color32 wall,Color32 roof) Silhouette(CityBuilding b,int variant,uint key,bool industrial)
         {
-            int v=(variant+6*(int)((key>>13)&1))%12;
+            int v=CityLandmarkSpec.Design(variant,key);
             bool tower=b.Kind==CityBuildingKind.Highrise || b.Storeys>=22;
             int body=industrial?brick[v%6]:tower?glazing[(v+1)%6]:wallTones[v%6];
             int roof=industrial?Granite:tower?Steel:v%2==0?Coping:0x9baba4;

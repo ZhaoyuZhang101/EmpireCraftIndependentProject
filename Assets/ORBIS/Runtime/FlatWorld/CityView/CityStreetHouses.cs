@@ -27,9 +27,16 @@ namespace Orbis.Flat
 
         internal static int Variant(CityPoint centre) => CityAmenities.Facade(centre);
 
+        // Door position, business type and access routes still use the original
+        // six plans. The street index selects a second architectural family
+        // for that exact plan without changing its use when the town grows.
+        internal const int DesignCount=6+20;
+        internal static int Design(int plan,uint address)
+            => plan+6*(int)((address>>12)%(plan<2?5u:4u));
+
         internal static Mesh Build(string family, int era, CityBuildingKind kind, int variant, bool detailed)
         {
-            if (era < 1 || era > 5 || variant < 0 || variant > 5 ||
+            if (era < 1 || era > 5 || (uint)variant >= DesignCount ||
                 (kind != CityBuildingKind.House && kind != CityBuildingKind.Rowhouse && kind != CityBuildingKind.Villa))
                 return null;
             using var draft=new Draft(family,era,kind,variant,detailed);
@@ -144,7 +151,7 @@ namespace Orbis.Flat
             readonly List<Vector2> uv;
             readonly Region region;
             readonly CityBuildingKind kind;
-            readonly int era, v, floors;
+            readonly int era, v, floors, design, profile, joinery;
             readonly bool detail, row, villa, east, timber, terrace, shop;
             readonly float hx, hz, storey, eave;
             readonly Color32 plaster, roof, wood, accent, stone, trim;
@@ -157,7 +164,10 @@ namespace Orbis.Flat
                 this.region = region;
                 this.kind = kind;
                 this.era = era;
-                v = variant;
+                design=variant;
+                v=variant%6;
+                profile=variant/6;
+                joinery=variant<6?0:1+(variant-6)%5;
                 detail = detailed;
                 row = kind == CityBuildingKind.Rowhouse;
                 villa = kind == CityBuildingKind.Villa;
@@ -241,7 +251,7 @@ namespace Orbis.Flat
                     paint=v%2==0?0x47706b:east?0x8a5344:0x536579;
                 }
 
-                float patina = .94f + ((v * 3 + era) % 5) * .025f;
+                float patina = .94f + ((v * 3 + era+profile) % 5) * .025f;
                 plaster = Tone(C(wall), patina);
                 roof = Tone(C(tile), 1.96f - patina);
                 wood = C(beam);
@@ -279,7 +289,7 @@ namespace Orbis.Flat
 
             internal Mesh Upload()
             {
-                var mesh = new Mesh { name = $"Street {region} {kind} E{era} V{v} {(detail ? "near" : "mid")}", hideFlags = HideFlags.DontSave };
+                var mesh = new Mesh { name = $"Street {region} {kind} E{era} V{design} {(detail ? "near" : "mid")}", hideFlags = HideFlags.DontSave };
                 mesh.SetVertices(vertices);
                 mesh.SetNormals(normals);
                 mesh.SetColors(colours);
@@ -435,6 +445,13 @@ namespace Orbis.Flat
                                     height *= .64f;
                                     baseY += .24f;
                                 }
+                                if(!display && joinery>0)
+                                {
+                                    width*=joinery switch { 1=>.83f,2=>1.05f,3=>.91f,4=>.97f,_=>1.09f };
+                                    float shift=(joinery-3)*.052f;
+                                    baseY+=shift;
+                                    height-=shift;
+                                }
                                 Window(w, u, baseY, width, height, seed, front, display);
                                 if (era > 1 && detail && front && !display && bay == (doorBay == 0 ? 2 : 0) &&
                                     level == (floors > 1 ? 1 : 0) && (villa || v % 2 == 0))
@@ -461,7 +478,7 @@ namespace Orbis.Flat
                             brackets.DoorWidth=villa || east ? 1.37f : 1.16f;
                             brackets.Stone=(stone.r<<16)|(stone.g<<8)|stone.b;
                             if (era < 5) PeriodFront(w,pitch,doorBay);
-                            if (era == 2) continue;
+                            if (era <= 2) continue;
                             if (shop) Awning(w, doorBay == 0 ? pitch * .5f : doorBay == 2 ? -pitch * .5f : 0,
                                 pitch * (doorBay == 1 ? 2.75f : 1.85f));
                             else if (villa || east || v == 3) Porch(w, (doorBay - 1) * pitch);
@@ -610,6 +627,7 @@ namespace Orbis.Flat
                 if (!detail) return;
 
                 if (era < 5) PeriodWindow(w,u,y,width,h,front);
+                if (joinery>0 && !display && front) Tracery(w,u,y,width,h,frame);
                 if (era == 1) return;
                 Panel(w, u, y, width, .065f, .113f, Shadow);
                 Panel(w, u, y + h - .12f, width, .12f, .116f, Tone(glass, .6f));
@@ -631,6 +649,39 @@ namespace Orbis.Flat
                     Panel(w, x, y, .235f, h, .115f, accent);
                     Panel(w, x, y + .145f, .235f, .067f, .128f, Tone(accent, .66f));
                     Panel(w, x, y + h - .21f, .235f, .067f, .128f, Tone(accent, .66f));
+                }
+            }
+
+            // Thin raised rims sit outside the existing muntins. Keep rain
+            // shutters, sills, occupied glass and the shop canopy independent.
+            void Tracery(Wall w,float x,float y,float span,float h,Color32 frame)
+            {
+                float u=span*.416f,m=y+.51f*h,a=h*.31f;
+                var colour=era==1?wood:era==4?frame:east?wood:accent;
+                const float relief=.166f;
+                void Bar(float ax,float ay,float bx,float by)=>
+                    Brace(w,x+ax,m+ay,x+bx,m+by,.047f,relief,colour);
+                for(int s=-1;s<=1;s+=2)
+                {
+                    switch(joinery)
+                    {
+                        case 1: // split chevrons
+                            Bar(s*u,-a,0,a*.24f); Bar(0,a*.24f,s*u,a);
+                            break;
+                        case 2: // paired transom lights
+                            Bar(s*u,-a,s*u,a); Bar(0,s*a,s*u,s*a);
+                            break;
+                        case 3: // diagonal leaded panes
+                            Bar(0,a,u*s,0); Bar(0,-a,u*s,0);
+                            break;
+                        case 4: // upper lattice
+                            Bar(s*u,0,0,a); Bar(-u,s*a*.68f,u,s*a*.68f);
+                            break;
+                        default: // alternating vertical lights
+                            Bar(s*u*.82f,-a,s*u*.82f,a);
+                            Bar(s*u*.43f,-a,s*u*.43f,a);
+                            break;
+                    }
                 }
             }
 
@@ -759,8 +810,9 @@ namespace Orbis.Flat
             {
                 bool mediterranean = region == Region.Mediterranean;
                 bool thatch = region == Region.Earth || region == Region.Steppe;
-                bool hip = thatch || (villa || east || mediterranean ? v != 0 && v != 3 : v == 4);
-                bool alongX = hip || east || v == 2 || v == 5 || (row && v == 1);
+                bool hip = thatch || (profile==0 ? (villa || east || mediterranean ? v != 0 && v != 3 : v == 4) :
+                    profile is 2 or 4 || east && profile==3);
+                bool alongX = hip || east || (profile==0 ? v == 2 || v == 5 || (row && v == 1) : profile!=3);
                 float overX = row ? (east ? .4f : .245f) : east ? .585f : .36f;
                 float overZ = east ? .57f : .36f;
                 float length = alongX ? hx + overX : hz + overZ;
@@ -768,6 +820,11 @@ namespace Orbis.Flat
                 float ridge = hip ? length * (thatch ? .31f : east ? (v == 1 || v == 5 ? .68f : .48f) : .54f) : length;
                 float rise = span * (mediterranean ? .48f : east ? (v == 0 || v == 5 ? .62f : .49f) : thatch ? .67f :
                     (v == 0 || v == 3) && !villa ? .91f : v == 2 || villa ? .62f : .745f);
+                if(profile!=0)
+                {
+                    if(hip)ridge=length*(profile switch{1=>.266f,2=>.72f,3=>.55f,_=>.182f});
+                    rise*=profile switch{1=>1.14f,2=>.854f,3=>1.06f,_=>1.235f};
+                }
                 Vector3 axis = alongX ? Vector3.right : Vector3.forward;
                 Vector3 cross = alongX ? Vector3.forward : Vector3.right;
                 Vector3 origin = new Vector3(0, eave + .135f, CentreZ);
@@ -1109,7 +1166,9 @@ namespace Orbis.Flat
                 if(detail)
                 {
                     Block(o+new Vector3(.08f,.501f,-.066f),.313f,.147f,.323f,C(0xc89448),C(0x8b4d22));
-                    Planter(o+Vector3.right*1.243f,4);
+                    // A full-width bench leaves no room for a planter at its
+                    // end. Keep the narrow pots beside the central table.
+                    Planter(o+Vector3.right*.896f,2);
                 }
             }
 
@@ -1136,8 +1195,26 @@ namespace Orbis.Flat
                         Block(deck+new Vector3(j*hx*.264f,.01f,-hz-.167f),.132f,.14f,.163f,wood,wood);
                 }
                 Vector3 stair = deck + new Vector3(hx * (v % 2 == 0 ? .46f : -.46f), .192f, hz * (v==3?.29f:.41f));
-                Block(stair, 2.08f, 1.86f, 2.15f, Tone(plaster, .96f), roof);
-                Block(stair + Up * 1.86f, 2.3f, .18f, 2.37f, trim, Tone(roof, 1.18f));
+                float vault=1.86f+profile*.137f;
+                Block(stair, 2.08f, vault, 2.15f, Tone(plaster, .96f), roof);
+                Block(stair + Up * vault, 2.3f, .18f, 2.37f, trim, Tone(roof, 1.18f));
+                if(profile>0)
+                {
+                    // A clerestory ventilates the stair room. Louvres stop
+                    // short of the side returns and of the door lintel.
+                    var upper=new Wall(new Vector3(stair.x,stair.y,stair.z-1.075f),Vector3.back,2.08f);
+                    for(int i=0;i<joinery+1;i++)
+                    {
+                        float pitch=1.78f/(joinery+1);
+                        Panel(upper,(i-joinery*.5f)*pitch,1.842f,pitch*.801f,vault-1.888f,.031f,Shadow);
+                    }
+                    if(profile>=2)
+                        for(int side=-1;side<=1;side+=2)
+                        {
+                            var rail=stair+new Vector3(side*.942f,vault+.18f,0);
+                            Block(rail,.183f,.193f,2.04f,accent,trim);
+                        }
+                }
                 var room = new Wall(new Vector3(stair.x, 0, stair.z - 1.075f), Vector3.back, 2.08f);
                 Panel(room, 0, stair.y, .89f, 1.61f, .032f, wood);
                 if (era == 4)
@@ -1164,7 +1241,7 @@ namespace Orbis.Flat
                 Vector3 shade = new Vector3(-stair.x, stair.y, CentreZ - .25f);
                 if(v!=0)
                 {
-                    RooftopUse(shade,v);
+                    RooftopUse(shade,profile==0?v:1+(v-1+profile)%5);
                     if(detail)
                     {
                         Panel(room,0,stair.y+1.6f,1.13f,.135f,.053f,accent);

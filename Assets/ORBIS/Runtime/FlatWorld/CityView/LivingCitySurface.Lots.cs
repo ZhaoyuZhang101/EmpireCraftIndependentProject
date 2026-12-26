@@ -10,8 +10,7 @@ namespace Orbis.Flat
         readonly Dictionary<Vector2Int,List<CityBuilding>> blocks = new Dictionary<Vector2Int,List<CityBuilding>>();
         Dictionary<(TownBuildingKind,string,int,bool,bool),Mesh> sharedModels => activeArt.Shared;
 
-        // House, rowhouse and villa each have six variants at two detail levels.
-        const int HouseVariants = 6, HousesPerLevel = 3*HouseVariants;
+        const int HouseVariants = CityStreetHouses.DesignCount, HousesPerLevel = 3*HouseVariants;
         Mesh[] houses => activeArt.Houses;
         Mesh[] villageHouses {get=>activeArt.Rural; set=>activeArt.Rural=value;}
         CityStreetHouses.Region region;
@@ -245,6 +244,7 @@ namespace Orbis.Flat
                         anchor=pos+rotation*(new Vector3(0,0,depth*.157f)-Vector3.Scale(foot,scale));
                     }
                     PlaceStructure(mesh,anchor,rotation,drawScale);
+                    if(finest && frame.PixelsPerMetre>=6f)DrawLotDetails(b,mesh,anchor,rotation,drawScale);
                     if(entering)TraceFirstLot(LotPhase.Placed,b);
                     if(!CityAmenities.Is(b.Kind) && !IsSiteWork(b) && Town?.IsNight==true && plan.Era>=4) DrawNightFrontage(b,pos,rotation,width,depth,bounds.size.y*scale.y);
                     if(!CityAmenities.Is(b.Kind) && !IsSiteWork(b) && (frame.PixelsPerMetre>=6f || house && finest))
@@ -323,14 +323,20 @@ namespace Orbis.Flat
                 case CityBuildingKind.Workshop: return Shared(TownBuildingKind.Workshop,detail);
                 case CityBuildingKind.Watchtower: return Shared(TownBuildingKind.Watchtower,detail);
                 case CityBuildingKind.Granary: return Shared(TownBuildingKind.Granary,detail);
-                case CityBuildingKind.Hut: return TownArchitecture.CampWallStyle(family)
-                    ? Shared(TownBuildingKind.Cottage,detail,v%3) : CityModernModels.Hut(family,v%3);
+                case CityBuildingKind.Hut:
+                    int hut=CityModernModels.HutDesign(v%3,RoomKey(b));
+                    return TownArchitecture.CampWallStyle(family)
+                        ? TownArchitecture.CampLodge(family,hut,!detail) : CityModernModels.Hut(family,hut);
                 case CityBuildingKind.Longhouse: return CityModernModels.Longhouse(detail);
                 case CityBuildingKind.Kiln: return CityModernModels.Kiln(detail);
                 case CityBuildingKind.Store: return CityModernModels.Store(detail);
                 case CityBuildingKind.Hearth: return CityModernModels.Hearth(detail);
                 case CityBuildingKind.Pen: return CityModernModels.Pen(detail);
                 case CityBuildingKind.Totem: return CityModernModels.Totem(detail);
+                case CityBuildingKind.Warehouse:
+                case CityBuildingKind.Factory:
+                    return CityModernModels.Get(b.Kind,(float)b.Width,(float)b.Depth,b.Storeys,
+                        CityStreetHouses.Design(v,RoomKey(b)),family,detail);
                 default: return CityModernModels.Get(b.Kind,(float)b.Width,(float)b.Depth,b.Storeys,v,family,detail);
             }
         }
@@ -349,6 +355,7 @@ namespace Orbis.Flat
 
         Mesh HouseMesh(CityBuilding b,int variant,bool detail)
         {
+            variant=CityStreetHouses.Design(variant,RoomKey(b));
             var kind=b.Kind;
             int age=HouseEra(b);
             bool protectedBlock=age!=plan.Era;

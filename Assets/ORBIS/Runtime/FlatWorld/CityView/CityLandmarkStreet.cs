@@ -27,7 +27,7 @@ namespace Orbis.Flat
             if(span<.25f)return;
             var y=Vector3.up*bottom;
             Band(a+y,b+y,count*rise,paint);
-            int bays=Mathf.Clamp(Mathf.FloorToInt(span/(shop?3.38f:curtain?3.05f:2.76f)),1,26);
+            int bays=Mathf.Clamp(Mathf.FloorToInt(span/((shop?3.38f:curtain?3.05f:2.76f)+Rhythm*.223f)),1,26);
             float unit=span/bays;
             // At the regional end of the blend one continuous band still
             // indicates every storey. Nearer panes get individual mullions.
@@ -35,7 +35,7 @@ namespace Orbis.Flat
             for(int floor=0;floor<count;floor++)
             {
                 float sill=bottom+floor*rise+rise*(shop?.065f:curtain?.139f:.239f);
-                float window=rise*(shop?.748f:curtain?.785f:.558f);
+                float window=rise*((shop?.748f:curtain?.785f:.558f)+Profile*.025f);
                 for(int bay=0;bay<bays;bay+=step)
                 {
                     float trim=medium?curtain?.045f:shop?.112f:.5f+.074f*(variant%3):.322f;
@@ -50,6 +50,17 @@ namespace Orbis.Flat
                     {
                         var post=(left+right)*.5f+outward*.04f;
                         Beam(post,post+Vector3.up*window,.058f,Slate);
+                        if(variant>=12 && floor<3 && index==0)
+                        {
+                            // Caps, intermediate glazing bars and short louvers.
+                            // Everything is attached to the recessed glass plane.
+                            int bars=(variant-12)/5;
+                            for(int l=0;l<=bars;l++)
+                            {
+                                var rail=outward*.051f+Vector3.up*(window*(.91f-.087f*l));
+                                Beam(left+rail,right+rail,.066f,l==0?SteelLight:Slate);
+                            }
+                        }
                         Beam(left-Vector3.up*.061f,right-Vector3.up*.061f,.148f,Coping);
                         if(!shop && key%4==0)
                         {

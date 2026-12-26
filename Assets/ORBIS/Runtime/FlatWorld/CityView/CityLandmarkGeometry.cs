@@ -29,6 +29,10 @@ namespace Orbis.Flat
         readonly CityLandmarkSpec spec;
         readonly float w,d,flipX,flipZ;
         readonly int variant,floors;
+        // Five section profiles × four facade rhythms for the new families.
+        // All LODs read the same pair, including cold skyline and portal jobs.
+        float Profile=>variant<12?0:(variant-12)%5-2;
+        float Rhythm=>variant<12?0:(variant-12)/5-1.5f;
         readonly bool medium,near,reverse;
         const int Cream=0xe3decd, Marble=0xf1ebdf, Coping=0xc1bcb0, Ash=0x8a9191,
             Granite=0x69737b, Slate=0x3b4d59, Ink=0x253643, Night=0x233a4b,

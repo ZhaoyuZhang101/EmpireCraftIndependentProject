@@ -26,11 +26,11 @@ namespace Orbis.Flat
             if(fieldEra==era)return;
             fieldEra=era;
             int outfit=era>=4 ? EverydayOutfit(worker) : 0;
-            if(outfit==ModernOutfit)return;
             // A work pose has a temporary property block. Update the base
             // block as well so setting down the tool cannot restore old attire.
             EndLabour();
-            SetModernOutfit(outfit);
+            if(outfit==ModernOutfit)ApplyLifeLook();
+            else SetModernOutfit(outfit);
         }
 
 #if UNITY_EDITOR
@@ -152,7 +152,7 @@ namespace Orbis.Flat
             internal bool Modern;
 
             internal void Add(TownCrowdResident person, int slot, Matrix4x4 matrix, float clock, LabourCycle job=LabourCycle.None,
-                bool indoor=false,int uniform=0,HanTownVillager fieldMember=null)
+                bool indoor=false,int uniform=0,HanTownVillager fieldMember=null,float furrowMetres=-1f)
             {
                 int sex = person.Female ? 1 : 0;
                 var batch = DetailBatch(sex,person) ?? batches[sex];
@@ -164,13 +164,15 @@ namespace Orbis.Flat
                 if(job!=LabourCycle.None)
                 {
                     PoseWork(person,matrix,job,clock);
+                    if(furrowMetres>=0f)person.Pose.w=LabourPose.FurrowGait(furrowMetres);
                     batch.Poses[i]=person.Pose;
                     person.ResetAnimationBlend();
                 }
                 else
                 {
-                    var clip = assets.Clips[(int)person.Motion].Playback(1, person.AnimationTime(clock));
-                    float sample = clip.x + Mathf.Floor(clip.y * clip.w);
+                    float time=person.AnimationTime(clock,new Vector2(matrix.m03,matrix.m23),detailOwner!=null);
+                    var clip = assets.Clips[(int)person.Motion].Playback(1,time);
+                    var sample=TownCrowdResident.SampleClip(clip,detailed);
                     batch.Poses[i] = person.BlendPose(sample, clock);
                 }
                 var look = looks[sex, person.Style];
@@ -211,10 +213,22 @@ namespace Orbis.Flat
                 }
                 // Outdoor work, transit, walking and callers crossing a doorway
                 // use the same latched city event and the same identity ticket.
-                if(!indoor && RainActive && person.Outside01>0 && GearQueue!=null &&
-                    Shelter(person,matrix,job,batch,i,fit,fieldMember?.fieldEra ?? RainEra))
-                    hat=hat>=2f ? 2f : 0f;
-                if (person.HasBasket && hat < 2f) hat += 2f;
+                int era=fieldMember?.fieldEra ?? (Modern && RainEra<4 ? 5 : RainEra);
+                bool rain=!indoor && RainActive && person.Outside01>0 && GearQueue!=null &&
+                    Shelter(person,matrix,job,batch,i,fit,era);
+                bool seated=LabourPose.Seated(job) || job==LabourCycle.Rest;
+                bool mantle=rain && (era<2 || !person.RainGearPref.Umbrella);
+                bool regalia=special && detailed && person.AgeClass==0 && GearQueue!=null &&
+                    job is LabourCycle.None or LabourCycle.Converse;
+                // A carrier's empty hand, a seated diner and a worker gripping
+                // a tool must never inherit the previous delivery basket.
+                if(indoor || rain || seated || uniform!=0)hat=0;
+                if(person.HasBasket && job==LabourCycle.None && !indoor && (!rain || mantle))hat+=2;
+                bool headwear=(hat==1 || hat==3) && fit==0 && wardrobeFamily=="Huaxia" ||
+                    mantle || !Modern && (person.IsRoyal || person.IsOfficial)
+                    || indoor && uniform!=0 || job==LabourCycle.Rest;
+                bool outer=mantle || regalia || uniform!=0 || job==LabourCycle.Rest;
+                look.z=TailoringTicket(look.z,person,era,headwear,outer,seated);
                 look.w = PackLookW(hat, person.AgeClass, !indoor && person.Running);
                 batch.Looks[i] = look;
 #if UNITY_EDITOR
@@ -222,8 +236,7 @@ namespace Orbis.Flat
 #endif
                 batch.Matrices[i] = matrix;
                 batch.Ids[i] = (Color)ReadbackColor(slot);
-                if (special && detailed && person.AgeClass==0 && GearQueue!=null && job is LabourCycle.None or LabourCycle.Converse)
-                    Dress(person,matrix,sex+2*(person.Style%3),job==LabourCycle.Converse);
+                if(regalia)Dress(person,matrix,fit,job==LabourCycle.Converse,rain,mantle);
             }
 
             internal void Draw(Camera camera, int layer, Vector3 radial, Vector3 north)

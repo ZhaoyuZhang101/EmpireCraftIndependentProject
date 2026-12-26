@@ -17,6 +17,7 @@ namespace Orbis.Flat
             internal readonly Mesh[] Houses=new Mesh[4*HousesPerLevel];
             internal Mesh[] Rural;
             internal readonly Dictionary<int,Mesh> Walls=new();
+            internal readonly Dictionary<(CityBuildingDetails.Part,int,bool),Mesh> Details=new();
             internal readonly Dictionary<(CityBuildingKind,int,int,bool),Mesh> Amenities=new();
             internal readonly Dictionary<(CityYardKind,int,TownArchitecture.YardCraft,int,bool),Mesh> Yards=new();
             internal readonly Dictionary<(CityPlazaPart,int,int,bool),Mesh> Plaza=new();
@@ -170,7 +171,8 @@ namespace Orbis.Flat
                         if(Bank.Amenities.TryGetValue((b.Kind,style,version,Detail),out var mesh) && mesh)continue;
                         return new EntranceModel(Bank.Family,b.Kind,style,version,Detail,-1);
                     }
-                    int v=CityStreetHouses.Variant(b.Centre);
+                    int v=CityStreetHouses.Design(CityStreetHouses.Variant(b.Centre),
+                        CityLandmarkPlanner.DoorKey(next.City.Site.Seed,b.Centre));
                     bool legacy=next.Era>=4 && next.City.IsHistoric(b.Centre);
                     int slot=HouseSlot(b.Kind,v,Detail,legacy);
                     if(!Bank.Houses[slot])
@@ -272,6 +274,7 @@ namespace Orbis.Flat
             foreach(var mesh in art.Houses)ReleaseModel(mesh);
             if(art.Rural!=null)foreach(var mesh in art.Rural)ReleaseModel(mesh);
             foreach(var mesh in art.Walls.Values)ReleaseModel(mesh);
+            foreach(var mesh in art.Details.Values)ReleaseModel(mesh);
             foreach(var mesh in art.Amenities.Values)ReleaseModel(mesh);
             foreach(var mesh in art.Yards.Values)ReleaseModel(mesh);
             foreach(var mesh in art.Plaza.Values)ReleaseModel(mesh);

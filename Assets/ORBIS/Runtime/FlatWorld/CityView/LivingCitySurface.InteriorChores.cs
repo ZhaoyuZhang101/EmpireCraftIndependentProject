@@ -46,11 +46,11 @@ namespace Orbis.Flat
                 case CityInteriorRoutine.Rise:
                     return new(1.39f+i*1.47f,.896f,0,LabourCycle.Sort,"卧室 · 整理床铺");
                 case CityInteriorRoutine.Wash:
-                    if(i==1)return new(-3.39f,1.315f,180,LabourCycle.Sort,"厨房 · 备菜");
-                    return new(-1.599f,2.399f,0,LabourCycle.Wash,"盥洗台 · 洗漱");
+                    if(i==1)return new(-3.094f,PrepStand,180,LabourCycle.Sort,"厨房 · 备菜");
+                    return new(-1.599f,BasinStand,0,LabourCycle.Wash,"盥洗台 · 洗漱");
                 case CityInteriorRoutine.Cook:
-                    if(i==1)return new(-3.43f,1.284f,180,LabourCycle.Knead,"厨房 · 揉面");
-                    return new(-3.493f,2.334f,0,LabourCycle.Cook,"厨房 · 掌勺");
+                    if(i==1)return new(-3.094f,PrepStand,180,LabourCycle.Knead,"厨房 · 揉面");
+                    return new(-3.481f,3.161f-Mathf.Max(.74f/RoomScale.z,.545f+.19f/RoomScale.z),0,LabourCycle.Cook,"厨房 · 掌勺");
                 case CityInteriorRoutine.Breakfast:
                 case CityInteriorRoutine.Dinner:
                     return new(DiningX+side*.534f,-3.296f,0,LabourCycle.SitMeal,
@@ -60,19 +60,22 @@ namespace Orbis.Flat
                     if (commuter)return AcrossThreshold();
                     return new(DiningX+.585f,-1.625f,180,LabourCycle.Sort,"堂屋 · 收拾餐具");
                 case CityInteriorRoutine.Work:
-                    if (HouseholdMinute<710) return new(-1.52f,2.401f,0,LabourCycle.Wash,"盥洗台 · 清洗餐具");
-                    if (HouseholdMinute<843) return new(-3.453f,1.298f,180,LabourCycle.Knead,"厨房 · 备面");
+                    if (HouseholdMinute<710) return new(-1.52f,BasinStand,0,LabourCycle.Wash,"盥洗台 · 清洗餐具");
+                    if (HouseholdMinute<843) return new(-3.094f,PrepStand,180,LabourCycle.Knead,"厨房 · 备面");
                     return new(DiningX+.534f,-3.296f,0,roomEra==1?LabourCycle.SitRest:LabourCycle.SitWrite,
                         roomEra==1?"堂屋 · 歇息":"堂屋 · 整理账本");
                 default:
                     if (roomEra>=5)
-                        return new(1.51f+StudyOffset,-1.884f+side*.405f,90,LabourCycle.SitRest,"客厅 · 看电视");
+                        return new(1.59f+StudyOffset,-1.884f+side*.405f,90,LabourCycle.SitRest,"客厅 · 看电视",.135f);
                     if(i==1)return new(DiningX+.534f,-3.296f,0,LabourCycle.SitMeal,"堂屋 · 品茶");
-                    if(roomEra==1)return new(3.453f,-1.138f,0,LabourCycle.BeatWeft,"木机 · 织布");
+                    if(roomEra==1)return new(3.453f,-.61f-Loom.Reach/RoomScale.z,0,LabourCycle.BeatWeft,"木机 · 织布");
                     return new(2.493f+StudyOffset,-3.34f,0,roomEra==4?LabourCycle.SitRest:LabourCycle.SitRead,
                         roomEra==4?"起居室 · 听收音机":"书斋 · 挑灯读书");
             }
         }
+
+        float PrepStand=>.55f+Mathf.Max(.593f/RoomScale.z,.346f+.194f/RoomScale.z);
+        float BasinStand=>3.242f-Mathf.Max(.608f/RoomScale.z,.425f+.189f/RoomScale.z);
 
         internal static float DrawerPull(float time)
         {
@@ -168,7 +171,7 @@ namespace Orbis.Flat
                     if(BatchProgress>.76f)return new(.15f,.739f-.529f/RoomScale.z,0,LabourCycle.Sort,"检查料石棱角");
                     // Retain the original worker's arm length when a small
                     // rural store replaces a full-sized workshop shell.
-                    return new(.15f-.184f/RoomScale.x,1.044f-.779f/RoomScale.z,0,LabourCycle.Build,"凿面整形");
+                    return new(.15f-.184f/RoomScale.x,1.044f-.779f/RoomScale.z,0,LabourCycle.DressStone,"凿面整形");
                 case CityInteriorUse.FishShop:
                     var tray=new CityInteriorMotion.FishTray(BatchProgress);
                     float front=.813f-.478f/RoomScale.z;
@@ -188,7 +191,7 @@ namespace Orbis.Flat
                     if(i>0)return new(-3.78f,1.373f,0,LabourCycle.Push,"鼓动风箱");
                     if(opening)return new(-2.136f,1.387f,0,LabourCycle.Cook,"翻动炉料");
                     return closing ? new(2.067f,.63f,0,LabourCycle.Sort,"入水淬火") :
-                        new(-.094f,.236f,0,LabourCycle.Build,"锤锻农具");
+                        new(.149f-.184f/RoomScale.x,.978f-.701f/RoomScale.z,0,LabourCycle.ForgeHammer,"锤锻农具");
                 case CityInteriorUse.Pottery:
                     if(i>0)return new(3.133f,1.961f,0,LabourCycle.Sort,"整理陶器");
                     return new(0,.314f,0,LabourCycle.Knead,"转轮拉坯");

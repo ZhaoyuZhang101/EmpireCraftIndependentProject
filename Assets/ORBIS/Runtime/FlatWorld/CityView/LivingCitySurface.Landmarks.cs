@@ -167,7 +167,7 @@ namespace Orbis.Flat
             CityModernModels.ModernStyle style,bool entry,int line)
         {
             uint seed=CityLandmarkPlanner.DoorKey(sheet.City.Site.Seed,b.Centre);
-            int look=(variant+6*(int)((seed>>13)&1))%12;
+            int look=CityLandmarkSpec.Design(variant,seed);
             return new CityLandmarkSpec(b,look,corner,level,style,sheet.Era==4,entry,line);
         }
 

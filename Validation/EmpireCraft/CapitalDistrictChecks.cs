@@ -189,6 +189,13 @@ public static partial class RulesChecks
     public static void CapitalDistricts()
     {
         checks=0;
+        Check(DistrictFootprint.CapitalEra(0,15000)==0 &&
+            DistrictFootprint.CapitalEra(1,DistrictFootprint.SettlementPopulation-1)==0 &&
+            DistrictFootprint.CapitalEra(1,DistrictFootprint.SettlementPopulation)==1 &&
+            DistrictFootprint.CapitalEra(2,185000)==1 &&
+            DistrictFootprint.CapitalEra(3,14000)==2 && DistrictFootprint.CapitalEra(3,15000)==3 &&
+            DistrictFootprint.CapitalEra(6,40000)==4 && DistrictFootprint.CapitalEra(8,90000)==5,
+            "Provincial towns must be able to expand past the stockade without modernising early.");
         GameData.Folder=DataFolder();
         RuleData.Load();
         WorldLaws.Reset();

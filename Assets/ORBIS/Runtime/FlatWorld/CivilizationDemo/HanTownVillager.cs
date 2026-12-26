@@ -102,6 +102,7 @@ namespace Orbis.Flat
             actor.bodyMesh.sharedMesh = actor.civilianMesh = lease?.Mesh ?? mesh;
             actor.civilianLease = lease;
             actor.AppearanceIndex = appearance;
+            actor.residentSeed = seed;
             actor.cultureFamily = normalized;
             actor.body.sharedMaterial = assets.Material;
             actor.body.shadowCastingMode = ShadowCastingMode.On;
@@ -366,7 +367,7 @@ namespace Orbis.Flat
                         if(!file)throw new InvalidOperationException("Missing Han RT mesh.");
                         var geometry=file.GetData<byte>().GetSubArray(baseOffset,baseBytes).ToArray();
                         using var source=new BinaryReader(new MemoryStream(geometry,false));
-                        original=ReadMesh(source,baseVertices,baseIndices,baseLower,baseUpper,"Han RT · Pingmin");
+                        original=ReadMesh(source,baseVertices,baseIndices,baseLower,baseUpper,"Han RT · Pingmin",tailored:true);
                     }
                     mesh = original;
                     look = new Vector4((style + 2) % 5, style % 3, style == 2 ? 8 : style == 4 ? 7 : 6, accessories);
@@ -380,7 +381,7 @@ namespace Orbis.Flat
                     var lower = Read3(data);
                     var upper = Read3(data);
                     byte[] limbPigments = data.ReadBytes(35);
-                    outfit.Mesh = ReadMesh(data, vertices, indices, lower, upper, outfit.Family + " town resident", limbPigments);
+                    outfit.Mesh = ReadMesh(data, vertices, indices, lower, upper, outfit.Family + " town resident", limbPigments,tailored:true);
                 }
                 familyName = outfit.Family;
                 mesh = outfit.Mesh;
@@ -388,17 +389,19 @@ namespace Orbis.Flat
             }
 
             private Mesh ReadMesh(BinaryReader data, int vertices, int indices, Vector3 lower, Vector3 upper, string name,
-                byte[] limbPigments = null, bool mounted = false, int appearance = 0, HairMesh hair = null, bool infantry = false)
+                byte[] limbPigments = null, bool mounted = false, int appearance = 0, HairMesh hair = null, bool infantry = false,
+                bool tailored = false)
             {
                 using var timing=fitMesh.Auto();
                 int bodyCount = limbPigments == null ? 0 : sharedBody.Length;
                 int bodyIndices = limbPigments == null ? 0 : sharedFaces.Length;
                 int hairStart = vertices + bodyCount;
                 vertices = hairStart + (hair?.Points.Length ?? 0);
-                var points = new Vector3[vertices];
-                var normals = new Vector3[vertices];
-                var parts = new List<Vector4>(vertices);
-                var garment = new List<Vector4>(vertices);
+                int total=vertices+(tailored?TrimPoints:0);
+                var points = new Vector3[total];
+                var normals = new Vector3[total];
+                var parts = new List<Vector4>(total);
+                var garment = new List<Vector4>(total);
                 for (int i = 0; i < vertices; i++)
                 {
                     Vertex v = i < bodyCount ? sharedBody[i] : i < hairStart ? DecodeVertex(data,i-bodyCount,hairStart-bodyCount) : hair.Points[i-hairStart];
@@ -407,6 +410,10 @@ namespace Orbis.Flat
                     if (mounted && i < bodyCount)
                         v.Part.x = v.Part.x < 35 ? 245 + v.Part.x : 280 + v.Part.x - 242;
                     if (mounted && i >= hairStart) v.Part.x = 280;
+                    // Unfitted hair height remains available for close cuts,
+                    // independent of which of the six body curves is used.
+                    if(tailored && v.Part.w==0 && (v.Part.x==242 || v.Part.x==35))
+                        v.Garment.w=v.Position.y;
                     if (appearance != 0 && v.Part.x < 283) ShapeVertex(ref v, appearance);
                     // Hands and the equipment they hold share bind-space handles in
                     // older kits. Duplicate only the two prop channels, after fitting
@@ -422,10 +429,20 @@ namespace Orbis.Flat
                     garment.Add(v.Garment);
                 }
                 int hairFaces = bodyIndices + indices;
-                var faces = new int[hairFaces + (hair?.Faces.Length ?? 0)];
+                int originalIndices=hairFaces+(hair?.Faces.Length??0);
+                var faces = new int[originalIndices+(tailored?TrimIndices:0)];
                 if (bodyIndices != 0) sharedFaces.CopyTo(faces, 0);
                 DecodeFaces(data,faces,bodyIndices,hairFaces);
-                for (int i = hairFaces; i < faces.Length; i++) faces[i] = hairStart + hair.Faces[i-hairFaces];
+                for (int i = hairFaces; i < originalIndices; i++) faces[i] = hairStart + hair.Faces[i-hairFaces];
+                if(tailored)
+                {
+                    AddTailoring(appearance,points,normals,parts,garment,faces,originalIndices);
+                    for(int i=vertices;i<total;i++)
+                    {
+                        lower=Vector3.Min(lower,points[i]);
+                        upper=Vector3.Max(upper,points[i]);
+                    }
+                }
                 using var submit=submitMesh.Auto();
                 var mesh = new Mesh { name = name, vertices = points, normals = normals };
                 mesh.SetUVs(0, parts);

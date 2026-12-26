@@ -617,7 +617,7 @@ namespace Orbis.Flat
             a.Round(x,b.Top+.81f,flueZ,.13f,.13f,.11f,1,p.beam,8);
         }
 
-        static void FeltTent(Form a, Bay b, Pigments p, bool winter)
+        static void FeltTent(Form a, Bay b, Pigments p, bool winter,float rise=.49f,float opening=.28f)
         {
             float wallH=b.h*(winter?.66f:.75f), y=b.floor+wallH, rx=b.w*.54f, rz=b.d*.55f;
             int n=a.simple?8:16;
@@ -626,14 +626,15 @@ namespace Orbis.Flat
                 for (int i=1; i<=2; i++)
                     a.Round(b.x,b.floor+wallH*i*.35f,b.z,b.w*.507f,b.d*.509f,.05f,1,p.beam,n);
             a.Round(b.x,y-.035f,b.z,rx,rz,.13f,.96f,p.roof,n);
-            a.Round(b.x,y+.09f,b.z,rx*.96f,rz*.96f,.49f,.29f,p.roof,n);
-            a.Round(b.x,y+.58f,b.z,rx*.28f,rz*.28f,.08f,.91f,p.trim,n);
-            a.Round(b.x,y+.66f,b.z,rx*.205f,rz*.205f,.016f,1,Ink,n);
+            float top=y+.09f+rise;
+            a.Round(b.x,y+.09f,b.z,rx*.96f,rz*.96f,rise,opening/.96f,p.roof,n);
+            a.Round(b.x,top,b.z,rx*opening,rz*opening,.08f,.91f,p.trim,n);
+            a.Round(b.x,top+.08f,b.z,rx*opening*.732f,rz*opening*.732f,.016f,1,Ink,n);
             for (int i=0; i<(a.simple?4:8); i++)
             {
                 float angle=Mathf.PI*2f*(i+.5f)/(a.simple?4:8);
                 Vector3 end=P(Mathf.Cos(angle)*rx,0,Mathf.Sin(angle)*rz);
-                a.Beam(P(b.x,y+.106f,b.z)+end*.96f,P(b.x,y+.593f,b.z)+end*.28f,.035f,.039f,p.beam);
+                a.Beam(P(b.x,y+.106f,b.z)+end*.96f,P(b.x,top+.013f,b.z)+end*opening,.035f,.039f,p.beam);
             }
             if (winter)
             {
@@ -770,31 +771,40 @@ namespace Orbis.Flat
             }
         }
 
-        static void Roundhouse(Form a, Bay b, Pigments p)
+        static void Roundhouse(Form a, Bay b, Pigments p,float rise=1.1f,float shoulder=.59f)
         {
             Drum(a,b,p,.79f);
             float rx=b.w*.57f, rz=b.d*.59f, y=b.floor+b.h*.79f;
             int n=a.simple?8:12;
             a.Round(b.x,y-.09f,b.z,rx,rz,.14f,.98f,Shade(p.roof,-16),n);
-            a.Round(b.x,y+.05f,b.z,rx*.98f,rz*.98f,.55f,.60f,p.roof,n);
-            a.Round(b.x,y+.60f,b.z,rx*.59f,rz*.59f,.55f,.09f,Shade(p.roof,6),n);
-            a.Round(b.x,y+1.14f,b.z,rx*.064f,rz*.065f,.15f,.55f,p.beam,n);
+            a.Round(b.x,y+.05f,b.z,rx*.98f,rz*.98f,rise*.5f,shoulder/.98f,p.roof,n);
+            a.Round(b.x,y+.05f+rise*.5f,b.z,rx*shoulder,rz*shoulder,rise*.5f,.053f/shoulder,Shade(p.roof,6),n);
+            a.Round(b.x,y+.04f+rise,b.z,rx*.064f,rz*.065f,.15f,.55f,p.beam,n);
             if (!b.Open) a.Round(b.x,b.floor+b.h*.53f,b.z,b.w*.507f,b.d*.507f,.085f,1,p.trim,n);
             if (!a.simple)
                 for(int i=0;i<n;i++)
                 {
                     float t=i*Mathf.PI*2/n;
                     Vector3 ray=P(Mathf.Cos(t)*rx,0,Mathf.Sin(t)*rz);
-                    a.Beam(P(b.x,y+.06f,b.z)+ray*.98f,P(b.x,y+.61f,b.z)+ray*.59f,.035f,.039f,Shade(p.roof,-12));
+                    a.Beam(P(b.x,y+.06f,b.z)+ray*.98f,P(b.x,y+.06f+rise*.5f,b.z)+ray*shoulder,.035f,.039f,Shade(p.roof,-12));
                 }
         }
 
-        static void GrassDome(Form a, Bay b, Pigments p)
+        static void GrassDome(Form a, Bay b, Pigments p,float rise=1,int bands=0)
         {
             float rx=b.w*.54f, rz=b.d*.56f, y=b.floor, h=b.h+.47f;
             int n=a.simple?8:16;
             if (b.Open) { Drum(a,b,p,.49f); y+=b.h*.49f; h-=b.h*.48f; }
+            float portalH=h;
+            h*=rise;
             a.Round(b.x,y,b.z,rx,rz,h*.32f,.98f,p.roof,n);
+            for(int i=0;i<bands;i++)
+            {
+                float f=(i+1f)/(bands+1f);
+                float radius=.99f-.196f*f;
+                a.Round(b.x,y+h*(.32f+f*.34f),b.z,rx*radius,rz*radius,.031f,.99f,
+                    i%2==0?p.trim:p.beam,n);
+            }
             a.Round(b.x,y+h*.32f,b.z,rx*.98f,rz*.98f,h*.34f,.80f,p.roof,n);
             a.Round(b.x,y+h*.66f,b.z,rx*.784f,rz*.784f,h*.24f,.60f,Shade(p.roof,5),n);
             a.Round(b.x,y+h*.90f,b.z,rx*.47f,rz*.47f,h*.10f,.05f,p.roof,n);
@@ -833,13 +843,13 @@ namespace Orbis.Flat
             if (!b.Open)
             {
                 float w=Mathf.Min(.71f,b.w*.37f);
-                a.Round(b.x,y,b.Front-.07f,w*.62f,.29f,h*.31f,.85f,p.wall,8);
+                a.Round(b.x,y,b.Front-.07f,w*.62f,.29f,portalH*.31f,.85f,p.wall,8);
                 if(!a.simple)
                 {
                     // Back the dark arch with a solid timber portal, so it
                     // cannot float in front of a tapered entrance at an angle.
                     float z=b.Front-.285f;
-                    float top=Mathf.Max(.19f+w*.35f,h*.297f);
+                    float top=Mathf.Max(.19f+w*.35f,portalH*.297f);
                     a.Box(b.x,y,z,w*.93f,top,.153f,p.beam);
                     a.Box(b.x,y+top,z,w*1.063f,.051f,.221f,p.trim);
                     for(int sign=-1;sign<=1;sign+=2)
@@ -849,12 +859,13 @@ namespace Orbis.Flat
             }
         }
 
-        static void BarkLodge(Form a, Bay b, Pigments p)
+        static void BarkLodge(Form a, Bay b, Pigments p,float rise=1,int extraHoops=0)
         {
             // Birch bark panels wrap a bent-pole barrel. Both ends are visible from above.
-            int segments=a.simple?6:10, hoops=a.simple?3:6;
+            int segments=a.simple?6:10, hoops=(a.simple?3:6)+extraHoops;
             float rx=b.w*.53f, d=b.d*1.09f, height=b.h+.39f, knee=b.floor+(b.Open?.55f:.12f);
             height-=knee-b.floor;
+            height*=rise;
             Vector3 At(float t,float z) => P(b.x+rx*Mathf.Cos(t),knee+height*Mathf.Sin(t),z);
             float front=b.z-d*.5f, back=b.z+d*.5f;
             for(int j=0;j<segments;j++)

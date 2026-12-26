@@ -156,8 +156,15 @@ namespace Orbis.Flat
             mesh=null;
         }
 
+        CityInteriorAisles aisles;
         void ClearInteriorBay()
         {
+            if(aisles!=null)
+            {
+                aisles.Dispose();
+                aisles=null;
+                for(int i=0;i<staffCount;i++)staff[i].Trip=null;
+            }
             // The palace is a shared TownArchitecture asset.
             if (interiorUse!=CityInteriorUse.Palace) DropInteriorMesh(ref roomMesh);
             DropInteriorMesh(ref lowerStorey);
@@ -200,6 +207,11 @@ namespace Orbis.Flat
             var art=new CityInteriorArt(interiorUse,roomEra,interiorStyle,interiorKey,roomLevel,FloorCount(b),waterMill,
                 roomSides,doorX,b.Kind==CityBuildingKind.Longhouse,roomDeck);
             roomMesh=art.Furnish(RoomScale.x,RoomScale.z);
+            // Trains, moving trolleys, stretcher teams etc. already have
+            // scheduled paths. Only route changes between fixed stations.
+            if(navigation!=null && interiorUse is CityInteriorUse.Residence or CityInteriorUse.Forge or
+                CityInteriorUse.Carpentry or CityInteriorUse.Mill or CityInteriorUse.StoneYard or CityInteriorUse.Weave)
+                aisles=art.Survey(navigation.Engine,RoomScale);
             int sections=art.ServiceSide!=0 || roomSides!=0?4:3;
             for(int i=0;i<sections;i++)upperWalls[i]=art.UpperWall(i);
             if (FloorCount(b)>1)lowerStorey=art.Understorey();

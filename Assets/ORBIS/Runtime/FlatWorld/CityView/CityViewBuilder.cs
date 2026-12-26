@@ -229,8 +229,8 @@ namespace Orbis.Flat
     {
         public static readonly string[] EraNames = { "部落", "聚落", "古城", "扩城", "近代", "都市" };
         // Population at which each earlier stage is taken to have ended when a city's history is replayed.
-        static readonly int[] StagePopulation = { 900, 1500, DistrictFootprint.ExpansionPopulation, 60000, 160000, int.MaxValue };
-        // Cultures at or below this technology era (stone, copper) are still tribes; see TechResearchConfig.prehistoric_max_tier.
+        static readonly int[] StagePopulation = { DistrictFootprint.SettlementPopulation, 1500, DistrictFootprint.ExpansionPopulation, 60000, 160000, int.MaxValue };
+        // Detached rural hamlets retain their own development schedule.
         const int TribalTier = 2;
 
         // Village, walled town, grown town by size; the modern stages by the realm's technology era

@@ -21,17 +21,21 @@ namespace Orbis.Flat
 
         // The lower course ends at the foot of the next fringe. Merely
         // hanging a quad from an uninterrupted slope hides it inside the roof.
-        static void ReedRoof(Builder b,float y,float radius,float rise,int sides,Color32 straw,int seed)
+        static void ReedRoof(Builder b,float y,float radius,float rise,int sides,Color32 straw,int seed,int pattern=-1)
         {
+            int silhouette=pattern<0?0:pattern%5-2;
+            int weave=pattern<0?0:pattern/5+1;
+            rise*=1+.102f*silhouette;
             Vector3 Point(int i,float t)
             {
                 float angle=(i%sides)*Mathf.PI*2/sides;
                 float ripple=.032f*Mathf.Sin(3*angle+seed+5*t)*Mathf.Sin(t*Mathf.PI);
-                float r=radius*(1-t)*(1+.22f*t+ripple);
+                float shoulder=weave switch { 1=>-.16f,2=>.35f,3=>.77f,4=>.49f,_=>.22f };
+                float r=radius*(1-t)*(1+shoulder*t+ripple);
                 float hem=.083f*Mathf.Sin(3*angle+seed*2.1f+3*t)*(1-t);
                 return new Vector3(Mathf.Cos(angle)*r,y+t*rise+hem,Mathf.Sin(angle)*r);
             }
-            int rows=radius<3 ? 4 : seed+5;
+            int rows=weave>0?3+weave:radius<3 ? 4 : seed+5;
             var fringe=Vector3.up*Mathf.Min(.108f,rise/rows*.19f);
             var lash=Dim(Wattle,.813f);
             for(int j=0;j<rows;j++)
@@ -52,9 +56,10 @@ namespace Orbis.Flat
                     if((i+seed)%2==0 && j+1<rows)
                     {
                         var lift=Vector3.up*.025f;
-                        b.Face(Vector3.Lerp(a,c,.481f)+lift,Vector3.Lerp(a,c,.519f)+lift,
-                            Vector3.Lerp(end,high,.519f)+lift+fringe,
-                            Vector3.Lerp(end,high,.481f)+lift+fringe,normal,lash);
+                        float batten=weave==0?.019f:.017f+.009f*weave;
+                        b.Face(Vector3.Lerp(a,c,.5f-batten)+lift,Vector3.Lerp(a,c,.5f+batten)+lift,
+                            Vector3.Lerp(end,high,.5f+batten)+lift+fringe,
+                            Vector3.Lerp(end,high,.5f-batten)+lift+fringe,normal,lash);
                     }
                     if(j==1 || j==rows-2)
                     {
@@ -66,9 +71,47 @@ namespace Orbis.Flat
                     }
                 }
             }
-            // Wound reed cap sits below the original high point so the
-            // simulation footprint, height and crossing clearances do not move.
-            b.Prism(0,y+rise-.173f,0,.21f,.145f,8,lash,Dim(straw,1.1f));
+            // Tie a sheaf, cover the smoke gap or bind a hood on top of
+            // the crown. The doorway and the usable wall ring stay put.
+            float peak=y+rise;
+            if(weave==0)
+                b.Prism(0,peak-.173f,0,.21f,.145f,8,lash,Dim(straw,1.1f));
+            else
+            {
+                float collar=.30f+.056f*weave;
+                b.Prism(0,peak-.173f,0,collar,.215f,sides,Timber,lash);
+                var fresh=Dim(straw,1.24f);
+                if(weave==1)
+                {
+                    b.Cone(0,peak+.038f,0,collar,.46f,sides,fresh);
+                    b.Prism(0,peak+.22f,0,.226f,.071f,sides,Timber,Wattle);
+                }
+                else if(weave==2)
+                {
+                    b.Prism(0,peak+.041f,0,collar*.82f,.218f,sides,Soot,Soot);
+                    for(int i=0;i<6;i++)
+                    {
+                        float a=i*Mathf.PI/3;
+                        b.Box(Mathf.Cos(a)*collar*.864f,peak+.037f,Mathf.Sin(a)*collar*.864f,
+                            .072f,.231f,.073f,Timber,lash);
+                    }
+                    b.Prism(0,peak+.252f,0,.682f,.081f,sides,lash,lash);
+                    b.Cone(0,peak+.33f,0,.682f,.245f,sides,fresh);
+                }
+                else if(weave==3)
+                {
+                    b.Box(0,peak+.038f,0,.704f,.164f,.629f,Soot,lash);
+                    for(int i=-1;i<=1;i++)
+                        b.Box(i*.362f,peak+.195f,0,.362f,.152f+i*.038f,.969f,i==0?Timber:lash,fresh);
+                }
+                else
+                {
+                    b.Prism(0,peak+.035f,0,.732f,.102f,sides,lash,lash);
+                    b.Cone(0,peak+.134f,0,.732f,.695f,sides,fresh);
+                    b.Prism(0,peak+.507f,0,.344f,.072f,sides,Timber,lash);
+                    b.Cone(0,peak+.557f,0,.381f,.433f,sides,straw);
+                }
+            }
         }
 
         const float DoorPanel=.06f, PorchStep=.362f, ShortStep=.123f;
@@ -93,10 +136,15 @@ namespace Orbis.Flat
         // A dwelling of the first settlers. East: a pit house, low mud wall under a steep thatch cone with a
         // hooded door. West: a wattle roundhouse. South: a mud-brick box with a flat roof. Earth: a grass
         // beehive down to the ground.
+        internal static int HutDesign(int plan,uint address)
+            => plan+3*(int)((address>>12)%(plan==2?7u:8u));
+
         public static Mesh Hut(string family, int variant)
         {
-            var style = StyleOf(family); variant = Mathf.Abs(variant) % 3;
-            return Tribal(100 + (int)style * 10 + variant, $"City hut {style} {variant}", b =>
+            var style = StyleOf(family);
+            int design=Mathf.Abs(variant)%23,pattern=design-3;
+            variant=design%3;
+            return Tribal(100 + (int)style * 32 + design, $"City hut {style} {design}", b =>
             {
                 float k = 1f + variant * .08f; Color32 thatch = variant == 1 ? ThatchDark : Thatch;
                 var section=HutSection(style,variant);
@@ -107,7 +155,7 @@ namespace Orbis.Flat
                         // without moving the building centre or stretching its lot.
                         const float recess=PorchStep-DoorPanel;
                         b.Prism(0, 0, 0, section.Width*.5f, .8f, section.Sides, Mud, Mud);
-                        ReedRoof(b,.7f,3.7f*k,4.1f*k,10,thatch,variant);
+                        ReedRoof(b,.7f,3.7f*k,4.1f*k,10,thatch,variant,pattern);
                         b.RoofLine=1.5f;
                         b.Box(0, 0, -3.2f*k+recess*.5f, 1.5f, 1.5f, 1.6f*k-recess, Mud, thatch);
                         b.RoofLine=float.PositiveInfinity;
@@ -131,9 +179,25 @@ namespace Orbis.Flat
                         }
                         for(int i=-1;i<=1;i+=2)
                             b.Panel(i*1.54f*k,1.42f,-2.4f*k,.52f,.413f,true,Soot);
+                        if(pattern>=0)
+                        {
+                            // Leave the ladder landing free for access. Parallel
+                            // canes rest on lintels rather than piercing the mats.
+                            float h=1.21f+pattern%5*.173f;
+                            for(int j=-1;j<=1;j+=2)
+                            {
+                                for(int s=-1;s<=1;s+=2)
+                                    b.Box(-1.035f+s*1.17f,2.863f,j*1.49f,.116f,h,.122f,Timber,Wattle);
+                                b.Box(-1.035f,2.86f+h,j*1.49f,2.683f,.132f,.167f,Timber,Wattle);
+                            }
+                            int slats=4+pattern/5*2;
+                            for(int j=0;j<slats;j++)
+                                b.Box(-2.235f+2.4f*j/(slats-1),2.987f+h,0,1.56f/slats,.096f,3.364f,
+                                    ThatchDark,Dim(thatch,(j%2==0?1.25f:.915f)));
+                        }
                         break;
                     case ModernStyle.Earth:
-                        ReedRoof(b,.4f,3.3f*k,4.2f*k-.4f,9,thatch,variant);
+                        ReedRoof(b,.4f,3.3f*k,4.2f*k-.4f,9,thatch,variant,pattern);
                         // The low eave reaches the plinth, leaving only a
                         // shallow sill in front of the covered entry.
                         const float inset=ShortStep-DoorPanel;
@@ -146,7 +210,7 @@ namespace Orbis.Flat
                         break;
                     default:
                         b.Prism(0, 0, 0, section.Width*.5f, 1.6f, section.Sides, Wattle, Wattle);
-                        ReedRoof(b,1.5f,3.8f*k,3.4f*k,10,thatch,variant);
+                        ReedRoof(b,1.5f,3.8f*k,3.4f*k,10,thatch,variant,pattern);
                         EntryFrame(b,-3.0f*k,.9f,1.36f);
                         b.Panel(0, 0, -3.0f * k, .9f, 1.36f, true, Soot);
                         break;

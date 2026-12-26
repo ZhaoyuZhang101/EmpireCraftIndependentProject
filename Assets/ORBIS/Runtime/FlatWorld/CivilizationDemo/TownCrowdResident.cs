@@ -41,6 +41,8 @@ namespace Orbis.Flat
         TownStreetMotion lastMotion;
         bool sampledPose;
         float transitionFrom, transitionAt;
+        Vector2 lastFootprint;
+        float lastSampleTime, walkTime;
         internal readonly TownCrowdRoute Route;
         readonly TownStreetDuty duty;
         internal bool FreeForLeisure=>duty is TownStreetDuty.Errand or TownStreetDuty.Neighbour &&
@@ -450,21 +452,54 @@ namespace Orbis.Flat
 
         internal static float Fraction(uint x) => (Hash(x) >> 8) / 16777216f;
 
-        // The authored walk plants its foot about 0.058 m per 1/20-second frame.
-        internal float AnimationTime(float clock) => (Motion == TownStreetMotion.Walk ? (clock-TrafficWait)*stride/1.16f : clock) + PoseOffset;
+        // The Han walk moves a planted sole 0.058 m per authored frame.
+        // Local street matrices are in metres, even inside a scaled building.
+        // Drive the gait from actual travel, including short turns and queues.
+        // The older globe renderer uses planet coordinates and its own clock.
+        internal float AnimationTime(float clock, Vector2 footprint, bool metres)
+        {
+            bool walking=Motion==TownStreetMotion.Walk;
+            float elapsed=clock-lastSampleTime;
+            if(walking)
+            {
+                float width=LabourPose.WidthFor(AgeClass);
+                var delta=footprint-lastFootprint;
+                if(metres && sampledPose && lastMotion==Motion && elapsed>=0 && elapsed<.5f &&
+                   delta.sqrMagnitude<=1.44f)
+                {
+                    if(elapsed>0)walkTime+=delta.magnitude/(1.16f*width);
+                }
+                else walkTime=(clock-TrafficWait)*stride/(1.16f*width)+PoseOffset;
+            }
+            lastSampleTime=clock;
+            lastFootprint=footprint;
+            return walking ? walkTime : clock+PoseOffset;
+        }
 
         internal void ResetAnimationBlend()=>sampledPose=false;
 
-        internal Vector4 BlendPose(float sample, float clock)
+        internal static Vector4 SampleClip(Vector4 clip,bool smooth)
         {
-            if (!sampledPose) { sampledPose = true; lastMotion = Motion; transitionAt = -1; }
+            // Wrap inside this clip, never into the first key of another
+            // action in the same atlas. Far silhouettes keep one texture tap.
+            float phase=clip.y*clip.w;
+            float i=Mathf.Floor(phase),f=phase-i;
+            float key=clip.x+i;
+            if(!smooth || f<.0001f || clip.y<=1)return new Vector4(key,key,1,0);
+            return new Vector4(key,i+1>=clip.y?clip.x:key+1,f,0);
+        }
+
+        internal Vector4 BlendPose(Vector4 sample, float clock)
+        {
+            if (!sampledPose) { sampledPose = true; lastMotion = Motion; transitionAt = clock-1; }
             if (lastMotion != Motion)
             {
-                transitionAt = clock; transitionFrom = Pose.y; lastMotion = Motion;
+                transitionAt = clock; transitionFrom = Pose.z<.5f?Pose.x:Pose.y; lastMotion = Motion;
             }
-            float t = Mathf.Clamp01((clock - transitionAt) / .16f);
-            Pose = t >= 1 ? new Vector4(sample, sample, 1, 0) :
-                new Vector4(transitionFrom, sample, t * t * (3 - 2 * t), 0);
+            float age=clock-transitionAt;
+            float t = age<0?1:Mathf.Clamp01(age / .16f);
+            Pose = t >= 1 ? sample :
+                new Vector4(transitionFrom, sample.z<.5f?sample.x:sample.y, t * t * (3 - 2 * t), 0);
             return Pose;
         }
 

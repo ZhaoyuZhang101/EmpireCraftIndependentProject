@@ -61,8 +61,15 @@ namespace Orbis.Flat
         {
             quotedMonth=Site.City.World.Month;
             var prior=UpgradeSchedule.Target;
-            if(Site.PromotedSeat)UpgradeSchedule.RequestAtSeat(demand);
-            else UpgradeSchedule.Request(demand);
+            // An already populous settlement can qualify for the outer ward
+            // on the very day it learns bronze casting. Deliver the inner
+            // wall first. Both tenders still need hands, timber and stone.
+            var quote=demand;
+            if(!demand.Rural && !Site.PromotedSeat && demand.Era==3 && UpgradeSchedule.Built.Era<2)
+                quote=new UrbanSurvey(demand.Seed,2,demand.Step,demand.RuralStage,demand.Population,
+                    demand.Period,demand.Periods,demand.Trade,demand.Form,demand.Capital,demand.Vacant,demand.Roads);
+            if(Site.PromotedSeat)UpgradeSchedule.RequestAtSeat(quote);
+            else UpgradeSchedule.Request(quote);
             if(!prior.SamePlan(UpgradeSchedule.Target))UpgradeRevision++;
             // Record history on the calendar, independent of visiting a town.
             if(!Site.Village)CityViewBuilder.RecordSurvey(Site,demand);

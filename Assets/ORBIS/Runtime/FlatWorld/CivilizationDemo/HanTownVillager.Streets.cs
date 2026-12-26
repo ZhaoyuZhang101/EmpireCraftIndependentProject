@@ -69,7 +69,7 @@ namespace Orbis.Flat
 
             Batch DetailBatch(int sex,TownCrowdResident resident)
             {
-                if (!detailed || resident.HasBasket) return null; // LOD includes the rigged basket
+                if (!detailed) return null; // Both LODs carry their basket on the hand rig.
                 int look=sex+2*(resident.Style%3);
                 if (near[look]!=null) return near[look];
                 // A direct jump into a dense crowd keeps the two distant
@@ -111,8 +111,7 @@ namespace Orbis.Flat
                 if (action=="walk" || action==null)
                 {
                     var clip=assets.Clips[(int)(action=="walk"?Motion.Walk:Motion.Idle)].Playback(1,phase);
-                    float x=clip.x+Mathf.Floor(clip.y*clip.w);
-                    pose=new Vector4(x,x,1,0);
+                    pose=TownCrowdResident.SampleClip(clip,detailed && !lit);
                 }
                 else
                 {

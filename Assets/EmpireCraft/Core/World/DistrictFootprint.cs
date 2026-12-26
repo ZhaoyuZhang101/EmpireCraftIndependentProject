@@ -163,9 +163,14 @@ namespace EmpireCraft.Core
         // Harvest reservations are made before the camera has visited a
         // capital. Use the same inhabited radius that its street survey will
         // clear, independent of camera position and of the era preview slider.
+        // The settlement is the inhabited belt outside the founding stockade.
+        // It belongs to the same province. A district cannot spawn satellite
+        // hamlets in that province to absorb its population as a free site can.
+        public const int SettlementPopulation=900;
         public const int ExpansionPopulation=15000;
         public static int CapitalEra(int tier,int population) =>
-            tier<=2 ? 0 : tier>=8 ? 5 : tier>=6 ? 4 : population>=ExpansionPopulation ? 3 : 2;
+            tier<=0 ? 0 : tier<=2 ? (population>=SettlementPopulation ? 1 : 0) :
+            tier>=8 ? 5 : tier>=6 ? 4 : population>=ExpansionPopulation ? 3 : 2;
 
         public static double OccupiedRadius(int era,int population,int provinces) =>
             Math.Min(BuiltRadius(era,provinces),Math.Sqrt(CityGrowth.TargetArea(era,population)/Math.PI));

@@ -268,7 +268,7 @@ namespace Orbis.Flat
                 };
                 Directory.CreateDirectory(Folder);
                 File.WriteAllText(Path.Combine(Folder,"report.txt"),$"Player {Mode} Unity {Application.unityVersion} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName} quality={QualitySettings.names[QualitySettings.GetQualityLevel()]}\n");
-                Check(Mode is "EarthScale" or "Drive" or "Bench" or "DayBench" or "TraceDrive" or "LayerCost" or "Coverage" or "CoverageNight" or "GateFlags" or "Sound" or "RoadClearance" or "EraRooms","unknown benchmark");
+                Check(Mode is "EarthScale" or "Drive" or "Bench" or "DayBench" or "TraceDrive" or "LayerCost" or "Coverage" or "CoverageNight" or "GateFlags" or "Sound" or "RoadClearance" or "EraRooms" or "CityYears" or "CityOutlook" or "ResidentVariants" or "ArchitectureVariants" or "MotionAudit","unknown benchmark");
                 CheckStreetInstances();
                 await Wait(()=>(app=UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()) && app.World!=null && !app.Busy &&
                     (demo=UnityEngine.Object.FindFirstObjectByType<TownCivilizationDemo>()) && demo.DemonstrationSite!=null,"world",420);
@@ -306,6 +306,11 @@ namespace Orbis.Flat
                     }
                     Check(rendered>=6 && cam.cameraType==CameraType.Game,"Game camera was skipped");
                     if(Mode=="RoadClearance")await CheckRoadClearance();
+                    else if(Mode=="CityYears")await CheckCityYears();
+                    else if(Mode=="CityOutlook")await CheckCityOutlook();
+                    else if(Mode=="ResidentVariants")await CheckResidentVariants();
+                    else if(Mode=="ArchitectureVariants")await CheckArchitectureVariants();
+                    else if(Mode=="MotionAudit")await CheckMotionAudit();
                     else if(Mode=="EraRooms")await CheckEraRooms();
                     else if(Mode=="Sound")await CheckSound();
                     else if(Mode=="EarthScale")await CheckEarthScale();

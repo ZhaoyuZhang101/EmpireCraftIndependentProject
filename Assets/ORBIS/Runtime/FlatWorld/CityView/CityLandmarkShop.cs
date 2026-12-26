@@ -15,7 +15,8 @@ namespace Orbis.Flat
             float bevel=folded?Mathf.Min(width,depth)*.251f:0;
             float centre=-bevel*.5f;
             float opening=width-bevel;
-            const float ground=.148f,shop=3.674f,domestic=3.127f;
+            const float ground=.148f;
+            float shop=3.674f+Profile*.087f,domestic=3.127f+Rhythm*.115f;
             int plaster=spec.Style switch
             {
                 Style.Earth=>variant%2==0?0xd2b688:0xc3976a,
@@ -93,7 +94,7 @@ namespace Orbis.Flat
                 if(near)Planter(centre+reach*.521f,y+.458f,front-.24f,.198f,.518f,variant+floor);
             }
             at+=2*domestic;
-            float topWidth=width-.893f,topDepth=depth-1.158f;
+            float topWidth=width-.893f+Rhythm*.237f,topDepth=depth-1.158f-Profile*.161f;
             int upper=floors-3;
             Box(0,at-.092f,0,width+.137f,.13f,depth+.129f,Coping);
             Wing(0,at+.036f,.064f,topWidth,topDepth,upper,3.004f,SteelLight,Glass,true);

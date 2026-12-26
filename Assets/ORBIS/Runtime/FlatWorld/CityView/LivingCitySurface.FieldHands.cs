@@ -163,7 +163,11 @@ namespace Orbis.Flat
                     if(plot.Cargo.Wood>0)Enqueue(TownArchitecture.WorkMesh(TownWorkArt.Logs),baseMat);
                     if(plot.Cargo.Fruit>0)Enqueue(TownArchitecture.FieldMesh(FieldPiece.Basket),matrix*Matrix4x4.Translate(new Vector3(-.65f,0,.25f)));
                 }
-                actors.Add(person,id,matrix,streetTime+person.PoseOffset,action);
+                // Sowing traverses the rows in reverse, but the worker faces
+                // the return direction so distance still increases forwards.
+                float run=plot.Phase is FarmPhase.Tilling or FarmPhase.Sowing or FarmPhase.Reaping
+                    ? (float)(plot.Fraction*plot.RunLength) : -1f;
+                actors.Add(person,id,matrix,streetTime+person.PoseOffset,action,furrowMetres:run);
                 WorkSound(action,leg,streetTime+person.PoseOffset);
                 if(plot.Phase is FarmPhase.Felling or FarmPhase.Grubbing)
                 {

@@ -41,9 +41,9 @@ namespace Orbis.Flat
                     Stem(P(-.142f,.024f,0),P(.142f,.024f,0),.035f,oak);
                     break;
                 case LabourCycle.Till:
-                    Stem(P(.11f,.12f,-.24f),P(-.177f,-.046f,1.061f),.049f,wood);
-                    Box(-.172f,-.142f,.98f,.224f,.111f,.055f,steel);
-                    Box(-.172f,-.167f,.98f,.23f,.035f,.065f,bright);
+                    Stem(P(0,0,-.325f),P(0,0,1.019f),.049f,wood);
+                    Box(0,-.142f,.98f,.224f,.161f,.055f,steel);
+                    Box(0,-.167f,.98f,.23f,.035f,.065f,bright);
                     break;
                 case LabourCycle.Pick:
                 case LabourCycle.Sow:
@@ -63,13 +63,13 @@ namespace Orbis.Flat
                     }
                     break;
                 case LabourCycle.Fell:
-                    Stem(P(0,0,-.27f),P(0,0,.546f),.054f,wood);
+                    Stem(P(0,0,-.287f),P(0,0,.546f),.054f,wood);
                     Box(0,-.125f,.472f,.071f,.19f,.106f,steel);
                     Box(0,-.141f,.476f,.032f,.047f,.139f,bright);
                     Box(0,-.039f,.39f,.076f,.078f,.041f,tie);
                     break;
                 case LabourCycle.Quarry:
-                    Stem(P(0,0,-.22f),P(0,0,1.02f),.055f,wood);
+                    Stem(P(0,0,-.302f),P(0,0,1.02f),.055f,wood);
                     for(int i=-1;i<=1;i+=2)
                     {
                         Stem(P(0,0,.911f),P(i*.19f,0,.95f),.082f,steel);
@@ -83,7 +83,8 @@ namespace Orbis.Flat
                         .025f,.021f,.017f,.42f,i%3==1?0xefbd55u:0x9a8876u,5);
                     break;
                 case LabourCycle.Net:
-                    Stem(P(.088f,.041f,-.23f),P(-.151f,0,1.145f),.041f,reed);
+                    Stem(P(0,0,-.31f),P(0,0,.36f),.041f,reed);
+                    Stem(P(0,0,.36f),P(-.151f,0,1.145f),.041f,reed);
                     Vector3 bag=new(-.155f,-.49f,1.423f);
                     for(int i=0;i<12;i++)
                     {
@@ -95,7 +96,7 @@ namespace Orbis.Flat
                     }
                     break;
                 case LabourCycle.Row:
-                    Stem(P(-.47f,.083f,0),P(1.459f,-.974f,.058f),.057f,reed);
+                    Stem(P(-.47f,.314f,-.019f),P(1.459f,-.974f,.058f),.057f,reed);
                     f.Beam(P(1.093f,-.785f,.04f),P(1.64f,-1.09f,.057f),.181f,.046f,wood);
                     break;
                 case LabourCycle.Build:

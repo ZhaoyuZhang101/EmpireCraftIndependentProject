@@ -28,7 +28,7 @@ namespace Orbis.Flat
             int along=medium?11:5,across=near?18:medium?12:8;
             for(int shell=-1;shell<=1;shell++)
             {
-                float size=shell==0?1:shell<0?.653f:.811f;
+                float size=shell==0?1:shell<0?.653f+Profile*.107f:.811f+Rhythm*.09f;
                 float cx=shell*w*.287f;
                 float crest=15.647f*size;
                 Vector3 Sail(int i,int j)
@@ -143,8 +143,8 @@ namespace Orbis.Flat
             // groups of floodlights. At night the existing clock drives both.
             for(int i=0;i<steps;i++)
             {
-                Vector3 Canopy(int k,float r)=>Oval(k,r,height+1.68f+.948f*Mathf.Cos(2*Tau*k/steps)+
-                    (r-.744f)*4.215f);
+                Vector3 Canopy(int k,float r)=>Oval(k,r,height+1.68f+(.89f+Profile*.181f)*Mathf.Cos(2*Tau*k/steps)+
+                    (r-.744f)*(4.215f+Rhythm*1.34f));
                 var a=Canopy(i,.752f);var b=Canopy(i,1.063f);
                 var c=Canopy(i+1,1.063f);var e=Canopy(i+1,.752f);
                 Panel(a,b,c,e,i%6==1?LightGlass:i%2==1?Marble:0xd3dddf,Vector3.up);

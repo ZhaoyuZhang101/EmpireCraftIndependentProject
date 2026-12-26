@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -20,6 +21,35 @@ namespace Orbis.Flat
 
         static bool CampDwelling(CultureStyle s) => s == CultureStyle.Youmu || s == CultureStyle.WinterCamp ||
             s == CultureStyle.Bantu || s == CultureStyle.Zulu || s == CultureStyle.Ojibwe;
+
+        static readonly Dictionary<(CultureStyle,int,bool),Mesh> lodges=new();
+        internal static bool LodgeStyle(string family)=>CampDwelling(StyleOf(family));
+
+        // Retain the surveyed main room and its apron, porch, cooking hut and
+        // screen. Only the main roof, bindings and vents vary by address.
+        internal static Mesh CampLodge(string family,int design,bool simple)
+        {
+            var s=StyleOf(family);
+            int layout=design%3;
+            if(design<3 || !CampDwelling(s))return StreetMesh(family,TownBuildingKind.Cottage,layout,simple);
+            var key=(s,design,simple);
+            if(lodges.TryGetValue(key,out var model) && model)return model;
+            int pitch=(design-3)%5,course=(design-3)/5;
+            var p=Palette(s);
+            var cloth=new Pigments(p.wall,p.beam,Shade(p.roof,course*10-15),p.trim,p.baseStone);
+            var form=new Form(simple);
+            var main=CampMain(s,layout);
+            switch(s)
+            {
+                case CultureStyle.Bantu: Roundhouse(form,main,cloth,.73f+.184f*pitch,.477f+course*.084f);break;
+                case CultureStyle.Zulu: GrassDome(form,main,cloth,.92f+.074f*pitch,course+1);break;
+                case CultureStyle.Ojibwe: BarkLodge(form,main,cloth,.92f+.062f*pitch,course);break;
+                default: FeltTent(form,main,cloth,s==CultureStyle.WinterCamp,.367f+pitch*.102f,.196f+.044f*course);break;
+            }
+            if(layout==0)CottageApron(form,p);
+            else CampHouse(form,s,p,layout,true);
+            return lodges[key]=form.FinishBuilding($"{s} lodge {design} {(simple?"atlas":"street")}");
+        }
 
         static bool TerracedDwelling(CultureStyle s) => s == CultureStyle.Xizang || s == CultureStyle.India ||
             s == CultureStyle.Arab || s == CultureStyle.Kosher || s == CultureStyle.Persepolis ||

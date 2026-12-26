@@ -7,9 +7,9 @@ namespace Orbis.Flat
         void Media()
         {
             float width=w*.861f,depth=d*.837f;
-            float bevel=Mathf.Min(width,depth)*.283f;
+            float bevel=Mathf.Min(width,depth)*(.283f+Profile*.039f);
             Plaza(width,depth);
-            float rise=4.193f,y=.397f;
+            float rise=4.193f+Rhythm*.108f,y=.397f;
             Wing(0,y,0,width,depth,1,rise,Granite,Glass,false,true,bevel);
             Porch(-width*.175f,y,-depth*.5f,5.71f,1.53f,Slate);
             y+=rise;
@@ -79,11 +79,11 @@ namespace Orbis.Flat
             // through deck columns, creating real attachment points for signs.
             int parts=medium?14:8;
             int bays=Mathf.Clamp(Mathf.FloorToInt(width/(medium?4.516f:8)),5,23);
-            float vault=Mathf.Min(8.271f,depth*.37f);
+            float vault=Mathf.Min(8.271f,depth*.37f)*(1+Profile*.087f);
             Vector3 Roof(float x,float t)
             {
                 float a=t*Mathf.PI;
-                float k=.94f-.164f*Mathf.Cos(x/width*Mathf.PI*2);
+                float k=.94f-(.164f+Rhythm*.09f)*Mathf.Cos(x/width*Mathf.PI*2);
                 return new Vector3(x,height+1.261f+vault*Mathf.Sin(a)*k,-Mathf.Cos(a)*depth*.607f);
             }
             for(int i=0;i<=bays;i++)

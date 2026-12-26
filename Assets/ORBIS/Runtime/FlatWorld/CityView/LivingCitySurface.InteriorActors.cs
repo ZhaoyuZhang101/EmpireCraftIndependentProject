@@ -15,6 +15,8 @@ namespace Orbis.Flat
             internal float Yaw,Stride;
             internal string Label;
             internal bool Placed, Present;
+            internal CityInteriorAisles.Trip Trip;
+            internal Vector3 Destination;
             internal LabourCycle Task;
             internal CityInteriorRoutine Routine;
         }
@@ -267,7 +269,7 @@ namespace Orbis.Flat
                 cast.Label=moving && !duty.Walking ? "走向工位" : duty.Label;
                 var model=Matrix4x4.TRS(at,facing,Vector3.one);
                 actors.Add(r,cast.Slot,model,clock,job,indoor:outside<=0,uniform:ShiftUniform(i));
-                if(i==0)InteriorPose=job;else staffVisible++;
+                if(i==0)InteriorPose=LabourPose.Stationary(job);else staffVisible++;
                 DrawUniform(i,model,job);
             }
             InteriorDoor=Mathf.MoveTowards(InteriorDoor,door,streetDelta*4f);
@@ -278,40 +280,63 @@ namespace Orbis.Flat
         // the actor to reach the bench. A jumped calendar seeks directly.
         bool PlaceInRoom(ref RoomCast c,Chore task,bool snap)
         {
-            if (!c.Placed || snap || task.Walking || task.Following)
+            bool departure=interiorUse==CityInteriorUse.Residence && routine==CityInteriorRoutine.Depart && c.Routine!=routine;
+            if (!c.Placed || snap || task.Walking && !departure || task.Following)
             {
+                c.Trip=null;c.Destination=task.Target;
                 c.At=task.Target;c.Yaw=task.Yaw;c.Placed=true;c.Routine=routine;
                 return task.Walking;
             }
-            var goal=task.Target;
+            var destination=task.Walking && departure ? new Vector3(doorX,.012f,-.84f) : task.Target;
+            var goal=destination;
             if (interiorUse==CityInteriorUse.Residence && c.Routine!=routine)
             {
                 if (routine==CityInteriorRoutine.Sleep || c.Routine==CityInteriorRoutine.Sleep)
                 {
+                    c.Trip=null;c.Destination=goal;
                     c.At=goal;c.Yaw=task.Yaw;c.Routine=routine;
                     return false;
                 }
-                // Route via a doorway when changing quarters.
-                if(!HearthHome)goal=ThroughDoor(c.At,goal);
+                // The isolated building preview has no pathfinding engine.
+                if(aisles==null && !HearthHome)goal=ThroughDoor(c.At,goal);
             }
             else if(interiorUse==CityInteriorUse.Apothecary)
                 goal=ClinicAisle(c.At,goal,RoomScale.x,RoomScale.z);
+            if(aisles!=null)
+            {
+                if((c.Destination-destination).sqrMagnitude>.0064f)
+                {
+                    c.Destination=destination;
+                    c.Trip=aisles.Start(c.At,destination);
+                }
+                if(c.Trip!=null)
+                {
+                    if(c.Trip.Steps==null)return true;
+                    while(c.Trip.Next<c.Trip.Steps.Length &&
+                        (c.Trip.Steps[c.Trip.Next]-c.At).sqrMagnitude<.0064f)c.Trip.Next++;
+                    if(c.Trip.Next<c.Trip.Steps.Length)goal=c.Trip.Steps[c.Trip.Next];
+                    else c.Trip=null;
+                }
+            }
             var delta=goal-c.At;
             if (delta.sqrMagnitude<.0064f)
             {
                 c.At=goal;
                 // Do not play a wash or meal pose on an intermediate
                 // doorway waypoint before reaching the corresponding room.
-                if((goal-task.Target).sqrMagnitude>=.0064f)return true;
+                if((goal-destination).sqrMagnitude>=.0064f)return true;
                 c.Routine=routine;
                 c.Yaw=Mathf.MoveTowardsAngle(c.Yaw,task.Yaw,streetDelta*420f);
-                if(interiorUse==CityInteriorUse.Apothecary && Mathf.Abs(Mathf.DeltaAngle(c.Yaw,task.Yaw))>1)return true;
-                return false;
+                if((interiorUse==CityInteriorUse.Apothecary || aisles!=null) && Mathf.Abs(Mathf.DeltaAngle(c.Yaw,task.Yaw))>1)return true;
+                return task.Walking;
             }
             float d=Vector3.Scale(delta,RoomScale).magnitude;
             float amount=Mathf.Min(1,1.7f*streetDelta/Mathf.Max(.001f,d));
-            c.At+=delta*amount;
-            c.Yaw=Mathf.MoveTowardsAngle(c.Yaw,Mathf.Atan2(delta.x,delta.z)*Mathf.Rad2Deg,streetDelta*540);
+            float turn=Mathf.Atan2(delta.x*RoomScale.x,delta.z*RoomScale.z)*Mathf.Rad2Deg;
+            c.Yaw=Mathf.MoveTowardsAngle(c.Yaw,turn,streetDelta*540);
+            // Stop sliding sideways through a turn in a stretched room.
+            float angularGap=Mathf.Abs(Mathf.DeltaAngle(c.Yaw,turn));
+            c.At+=delta*(amount*Mathf.Clamp01((90-angularGap)/55));
             return true;
         }
 

@@ -156,7 +156,7 @@ namespace Orbis.Flat
                         int v = data.ReadInt32(), i = data.ReadInt32();
                         var lower = Read3(data);
                         var upper = Read3(data);
-                        mesh = ReadMesh(data, v, i, lower, upper, family + " · resident " + look, data.ReadBytes(35), false, look);
+                        mesh = ReadMesh(data, v, i, lower, upper, family + " · resident " + look, data.ReadBytes(35), false, look,tailored:true);
                     }
                     else
                     {

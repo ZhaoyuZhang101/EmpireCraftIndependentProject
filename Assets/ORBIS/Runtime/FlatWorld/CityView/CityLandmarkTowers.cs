@@ -34,7 +34,7 @@ namespace Orbis.Flat
                     _=>remaining
                 });
                 remaining-=count;
-                float ww=width*(1-tier*.147f),dd=depth*(1-tier*.156f);
+                float ww=width*(1-tier*(.147f+Profile*.012f)),dd=depth*(1-tier*(.156f+Rhythm*.011f));
                 float height=3.714f*count;
                 Wing(0,y,0,ww,dd,count,3.714f,stone,Night);
                 int columns=medium?Mathf.Max(2,Mathf.RoundToInt(ww/3.596f)):2;
@@ -77,7 +77,8 @@ namespace Orbis.Flat
 
         internal static float HelixRadius(float radius,float t,float phase)=>
             radius*(.947f-.052f*t-.148f*Mathf.Sin(t*Mathf.PI))*(.901f+.112f*Mathf.Cos(4*phase));
-        internal static float HelixSweep(int variant)=>variant%2==0?1.768f:-1.768f;
+        internal static float HelixSweep(int variant)=>(variant%2==0?1:-1)*
+            (variant<12?1.768f:1.17f+((variant-12)%5)*.307f);
 
         void Helix()
         {
@@ -136,8 +137,9 @@ namespace Orbis.Flat
                 var a=VertexAt(stories,j);var b=VertexAt(stories,j+1);
                 var centre=Vector3.up*y;
                 Panel(a,b,centre,centre,Steel,Vector3.up);
-                var t=a+Vector3.up*(2.139f+1.324f*Mathf.Sin(j*Tau/sides));
-                var r=b+Vector3.up*(2.139f+1.324f*Mathf.Sin((j+1)*Tau/sides));
+                float frequency=variant<12?1:1+(variant-12)/5;
+                var t=a+Vector3.up*(2.139f+1.324f*Mathf.Sin(j*frequency*Tau/sides));
+                var r=b+Vector3.up*(2.139f+1.324f*Mathf.Sin((j+1)*frequency*Tau/sides));
                 Panel(a,t,r,b,Glass,a-centre);
                 Beam(t,r,.16f,Ice,NightAccent);
             }
@@ -152,9 +154,9 @@ namespace Orbis.Flat
             Wing(0,.397f,0,width,depth,2,4.081f,SteelLight,Glass,false,true);
             Porch(0,.397f,-depth*.5f,6,1.699f,Slate);
             const float y=8.559f,rise=3.805f;
-            float span=width*.305f,centre=width*.283f;
+            float span=width*(.305f+Profile*.018f),centre=width*.283f;
             int shorter=floors-2-Mathf.Max(1,floors/10);
-            int linked=Mathf.Min(shorter-3,(int)(floors*.614f));
+            int linked=Mathf.Min(shorter-3,(int)(floors*(.614f+Rhythm*.092f)));
             for(int i=-1;i<=1;i+=2)
             {
                 float x=centre*i,z=depth*i*.057f;
@@ -181,7 +183,7 @@ namespace Orbis.Flat
                 Machinery(x,top+.665f,z,span*.776f,depth*.377f,2.314f,Steel);
             }
             float foot=y+linked*rise,halfGap=centre-span*.5f+.071f;
-            float bridge=depth*.366f;
+            float bridge=depth*(.366f+Rhythm*.057f);
             Box(0,foot-.517f,0,halfGap*2,.527f,bridge+.318f,Slate);
             Wing(0,foot,0,halfGap*2,bridge,2,rise,SteelLight,LightGlass,true);
             float roof=foot+2*rise;
@@ -216,8 +218,8 @@ namespace Orbis.Flat
             for(int i=0;i<floors;i++)
             {
                 float y=baseY+i*rise;
-                float xShift=((i+variant)%3-1)*.026f*w;
-                float zShift=((i+variant*2)%3-1)*.027f*d;
+                float xShift=((i+variant)%3-1)*(.024f+Profile*.008f)*w;
+                float zShift=((i+variant*2)%3-1)*(.024f+Rhythm*.007f)*d;
                 float ww=w*(i%2==0?.856f:.894f),dd=d*(i%2==0?.907f:.841f);
                 Box(xShift,y-.249f,zShift,ww,.271f,dd,Cream,Coping);
                 for(int j=-1;j<=1;j+=2)
@@ -274,7 +276,7 @@ namespace Orbis.Flat
             // Concrete tripod, tapered lift shaft and the steel evacuation stair.
             for(int k=0;k<3;k++)
             {
-                float angle=(k+.325f)*Tau/3;
+                float angle=(k+.325f+Rhythm*.09f)*Tau/3;
                 var a=Ring(angle,radius*.748f,podium,radius*.748f);
                 var b=Ring(angle,radius*.203f,head-8.472f,radius*.203f);
                 Beam(a,b,1.773f,Marble);
@@ -287,7 +289,7 @@ namespace Orbis.Flat
             Drum(0,head+4.24f,0,radius,1.051f,radius*.942f,SteelLight,medium?32:16);
             Drum(0,head+5.26f,0,radius*.934f,3.66f,radius*.907f,Glass,medium?32:16,Pane(197,true));
             Drum(0,head+8.902f,0,radius*.962f,.364f,radius*.957f,Ice,medium?32:16,NightAccent);
-            Drum(0,head+9.246f,0,radius*.965f,3.211f,radius*.262f,SteelLight,medium?32:16);
+            Drum(0,head+9.246f,0,radius*.965f,3.211f,radius*(.262f+.049f*Profile),SteelLight,medium?32:16);
             if(medium)for(int k=0;k<24;k++)
             {
                 float angle=k*Tau/24;

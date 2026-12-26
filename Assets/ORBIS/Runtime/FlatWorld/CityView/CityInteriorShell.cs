@@ -215,11 +215,16 @@ namespace Orbis.Flat
             }
         }
 
+        int fittingsStart;
+        internal CityInteriorAisles Survey(AstarPath engine,Vector3 scale)=>
+            m.SurveyRoom(engine,scale,sides,fittingsStart);
+
         internal Mesh Furnish(float widthScale=1,float depthScale=1)
         {
             if(deck.Sides>0)GalleryFloor();
             else if(sides>0)RoundFloor();
             else Floorboards();
+            fittingsStart=m.IndexCount;
             switch (use)
             {
                 case CityInteriorUse.Residence: Home(); break;

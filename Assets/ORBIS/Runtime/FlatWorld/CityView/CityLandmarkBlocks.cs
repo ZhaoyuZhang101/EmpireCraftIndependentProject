@@ -10,9 +10,9 @@ namespace Orbis.Flat
             bool high=spec.Kind==CityBuildingKind.Highrise;
             bool slab=spec.Kind==CityBuildingKind.Slab;
             float thickness=high?3.72f:slab?2.974f:3.159f;
-            float rise=thickness+(variant%4)*.047f;
+            float rise=thickness+(variant%4)*.047f+Rhythm*.042f;
             float width=w-2.31f,depth=d-2.868f;
-            float baseHeight=(high?4.113f:3.423f)+.087f*(variant%5);
+            float baseHeight=(high?4.113f:3.423f)+.087f*(variant%5)+Profile*.076f;
             bool arcade=variant%3==0 || high;
             bool corner=spec.Corner>0 && !high;
             float bevel=corner?Mathf.Min(3.334f,Mathf.Min(width,depth)*.251f):0;
@@ -99,7 +99,7 @@ namespace Orbis.Flat
                         float x=-.5f*width+period*(k+.5f);
                         float length=Mathf.Min(period-.422f,3.762f);
                         int side=slab || key%3==1 ? -1:1;
-                        Balcony(x,at,depth*.5f*side,length,side,trim,key);
+                        Balcony(x,at,depth*.5f*side,length*(1-.058f*Mathf.Abs(Profile)),side,trim,key);
                     }
                 }
                 if(near && !spec.Industrial)

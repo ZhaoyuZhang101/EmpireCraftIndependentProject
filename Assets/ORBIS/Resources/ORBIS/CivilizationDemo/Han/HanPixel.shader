@@ -189,7 +189,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         float remapPigment(float row, float4 look)
         {
             if (row == 2) return look.x;
-            if (row == 6) return look.z;
+            if (row == 6) return (uint)look.z & 255u;
             return row;
         }
         float facePigment(float3 p, float skin, float beard)
@@ -209,6 +209,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             float ax = abs(p.x);
             float brow = -8.2606 * ax * ax + .49052 * ax + .159174;
             if (p.z > .1 && ax > .016 && ax < .052 && abs(p.y - brow + .0004) < .0023) return 5;
+            if (p.z > .115 && ax > .020 && ax < .044 && abs(p.y - brow + .022) < .0075) return 5;
             if (p.z > .136 && abs(p.x) < .024 - 40 * (p.y - .0716) * (p.y - .0716)
                 && p.y > .061 && p.y < .084) return 20;
             return skin;
@@ -277,6 +278,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             half3 rawRgb = modernCloth(i, sourceRow, pigment.a)
                 ? modernGarment(floor(i.look.y / 10), i.bindHeight, p.xy)
                 : pigment.rgb;
+            rawRgb=hanDyedTrim(i.part,i.fabric,i.bindHeight,i.look.z,rawRgb);
             half3 albedo = GammaToLinearSpace(GongbiPigment(rawRgb));
             half3 colour = albedo * (indirect + direct * shadow + watch);
             if (pigment.a > .5 && lightCosine > 0)

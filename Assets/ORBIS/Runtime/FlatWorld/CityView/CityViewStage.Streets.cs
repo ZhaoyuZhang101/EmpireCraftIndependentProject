@@ -11,7 +11,7 @@ namespace Orbis.Flat
         {
             bool major=b.Landmark!=CityLandmarkKind.None;
             int corner=CityLandmarkSpec.NeedsCorner(b)?CityLandmarkSpec.CornerIndex(b,city.Graph):0;
-            int look=(variant+6*(int)((key>>13)&1))%12;
+            int look=CityLandmarkSpec.Design(variant,key);
             int line=entrance?metro?.For(b)?.Route.Number??0:0;
             var spec=new CityLandmarkSpec(b,look,corner,major || entrance || b.Storeys>=22?1:0,
                 CityModernModels.StyleOf(family),city.Era==4,entrance,line);
@@ -48,6 +48,7 @@ namespace Orbis.Flat
             {
                 int era=b.RuralEra>0 ? b.RuralEra :
                     city.IsHistoric(b.Centre)?Math.Min(3,city.Era):city.Era;
+                variant=CityStreetHouses.Design(variant,key);
                 var code=(b.Kind,era,variant);
                 if(!cottages.TryGetValue(code,out var house))
                 {
@@ -65,14 +66,19 @@ namespace Orbis.Flat
                 case CityBuildingKind.Workshop:return GameMesh(TownBuildingKind.Workshop,0);
                 case CityBuildingKind.Watchtower:return GameMesh(TownBuildingKind.Watchtower,0);
                 case CityBuildingKind.Granary:return GameMesh(TownBuildingKind.Granary,0);
-                case CityBuildingKind.Hut:return TownArchitecture.CampWallStyle(family)?
-                    GameMesh(TownBuildingKind.Cottage,variant%3):CityModernModels.Hut(family,variant%3);
+                case CityBuildingKind.Hut:
+                    int hut=CityModernModels.HutDesign(variant%3,key);
+                    return TownArchitecture.CampWallStyle(family)?
+                        TownArchitecture.CampLodge(family,hut,true):CityModernModels.Hut(family,hut);
                 case CityBuildingKind.Longhouse:return CityModernModels.Longhouse();
                 case CityBuildingKind.Kiln:return CityModernModels.Kiln();
                 case CityBuildingKind.Pen:return CityModernModels.Pen();
                 case CityBuildingKind.Store:return CityModernModels.Store();
                 case CityBuildingKind.Hearth:return CityModernModels.Hearth();
                 case CityBuildingKind.Totem:return CityModernModels.Totem();
+                case CityBuildingKind.Warehouse:
+                case CityBuildingKind.Factory:
+                    return CityModernModels.Get(b.Kind,(float)b.Width,(float)b.Depth,b.Storeys,CityStreetHouses.Design(variant,key),family);
                 default:return CityModernModels.Get(b.Kind,(float)b.Width,(float)b.Depth,b.Storeys,variant,family);
             }
         }
@@ -141,7 +147,7 @@ namespace Orbis.Flat
             size.x*=.94f;size.z*=.94f;
             var proxy=Matrix4x4.TRS(StageOrigin+position,rotation,Vector3.one);
             if(large && b.Kind is CityBuildingKind.Midrise or CityBuildingKind.Slab or CityBuildingKind.Highrise)
-                SkylineOutline(batch,proxy,b,size,wall,roof,variant);
+                SkylineOutline(batch,proxy,b,size,wall,roof,CityLandmarkSpec.Design(variant,seed));
             else batch.Block(proxy,Vector3.zero,size,gable,wall,roof);
             batch.Stamp(start,curve);
         }

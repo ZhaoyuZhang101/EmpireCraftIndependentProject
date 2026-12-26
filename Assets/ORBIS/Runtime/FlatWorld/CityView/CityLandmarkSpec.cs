@@ -15,6 +15,10 @@ namespace Orbis.Flat
         internal readonly byte Line;
         internal readonly ulong Key;
 
+        internal const int DesignCount=12+20;
+        internal static int Design(int plan,uint address)
+            => plan+6*(int)((address>>13)%(plan<2?6u:5u));
+
         internal CityLandmarkSpec(CityBuilding b,int variant,int corner,int detail,
             CityModernModels.ModernStyle style,bool industrial,bool metro=false,int line=0)
         {
@@ -22,7 +26,7 @@ namespace Orbis.Flat
                 b.Storeys>=10?CityBuildingKind.Slab:CityBuildingKind.Midrise):b.Kind;
             Landmark=b.Landmark;
             Style=style;
-            Variant=Mathf.Clamp(variant,0,11);
+            Variant=Mathf.Clamp(variant,0,DesignCount-1);
             Corner=Mathf.Clamp(corner,0,4);
             Level=Mathf.Clamp(detail,0,2);
             Floors=Mathf.Clamp(b.Storeys,1,128);
@@ -31,9 +35,11 @@ namespace Orbis.Flat
             Line=Metro?(byte)Mathf.Clamp(line,0,255):(byte)0;
             Width=Mathf.Clamp(Mathf.RoundToInt((float)b.Width),6,420);
             Depth=Mathf.Clamp(Mathf.RoundToInt((float)b.Depth),6,420);
+            // 9 + 9 + 8 + 5 design + 3 corner + 2 LOD + 7 building kind.
+            // The high 21 bits still identify the venue, culture and metro.
             Key=(ulong)(uint)Width | (ulong)(uint)Depth<<9 | (ulong)(uint)Floors<<18 |
-                (ulong)(uint)Variant<<26 | (ulong)(uint)Corner<<30 | (ulong)(uint)Level<<33 |
-                (ulong)Kind<<35 | (ulong)Landmark<<43 | (ulong)Style<<51 | (industrial?1ul<<54:0) |
+                (ulong)(uint)Variant<<26 | (ulong)(uint)Corner<<31 | (ulong)(uint)Level<<34 |
+                (ulong)Kind<<36 | (ulong)Landmark<<43 | (ulong)Style<<51 | (industrial?1ul<<54:0) |
                 (Metro?1ul<<55:0) | (ulong)Line<<56;
         }
 
@@ -41,7 +47,7 @@ namespace Orbis.Flat
         {
             this=original;
             Level=detail;
-            Key=(original.Key & ~(3UL<<33)) | (ulong)(uint)detail<<33;
+            Key=(original.Key & ~(3UL<<34)) | (ulong)(uint)detail<<34;
         }
         internal CityLandmarkSpec Lower(int detail)=>new(this,detail);
 

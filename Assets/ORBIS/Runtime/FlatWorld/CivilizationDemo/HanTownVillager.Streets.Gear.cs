@@ -77,14 +77,18 @@ namespace Orbis.Flat
                 GearQueue=null;
             }
 
-            void Dress(TownCrowdResident p,Matrix4x4 model,int fit,bool gestures=false)
+            void Dress(TownCrowdResident p,Matrix4x4 model,int fit,bool gestures,bool rain,bool mantle)
             {
+                // A hood and cape occupy the head and shoulder sockets. An
+                // umbrella leaves the chest free but owns the right hand.
+                if(mantle)return;
                 bool reigns=(p.Roles&LifeRole.Ruler)!=0;
                 if (p.IsRoyal)
                 {
                     if (!Modern) Wear(reigns?StreetGear.Diadem:StreetGear.Tiara,Socket.Head,new Vector3(.028f,1.608f,.012f));
                     Wear(Modern ? StreetGear.Sash : StreetGear.Collar,Socket.Chest,new Vector3(.027f,1.306f,-.005f));
-                    if (reigns && !Modern) Wear(StreetGear.Order,Socket.Right,new Vector3(.284f,.788f,.025f));
+                    if (reigns && !Modern && !rain && !gestures)
+                        Wear(StreetGear.Order,Socket.Right,new Vector3(.284f,.788f,.025f));
                 }
                 else if (p.IsOfficial)
                 {
@@ -93,7 +97,7 @@ namespace Orbis.Flat
                 }
                 else if (p.IsScholar)
                 {
-                    Wear(StreetGear.Book,Socket.Left,new Vector3(-.220f,.78f,.021f));
+                    if(!gestures)Wear(StreetGear.Book,Socket.Left,new Vector3(-.220f,.78f,.021f));
                     Wear(StreetGear.Satchel,Socket.Waist,new Vector3(.198f,.993f,-.041f));
                 }
                 else if(p.Roaming) Wear(StreetGear.Pack,Socket.Chest,new Vector3(.027f,1.08f,-.14f));

@@ -145,7 +145,7 @@ namespace Orbis.Flat
                     // Life stage & dress: children get child proportions; heads of household dress as scholars/merchants.
                     var job = m.IsChild ? TownProfession.Child
                         : (mi == 0 ? ((gi & 1) == 0 ? TownProfession.Scholar : TownProfession.Merchant) : TownProfession.Commoner);
-                    actor.SetLife(job, m.IsChild ? HanTownVillager.AgeClassFor(m.Age) : 0);
+                    actor.SetLife(job, m.IsChild ? HanTownVillager.AgeClassFor(m.Age) : 0, Town.AcceptedEra);
                     notableActors.Add(new NotableMemberActor
                     {
                         Group = g,

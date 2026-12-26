@@ -7,13 +7,20 @@ namespace Orbis.Flat
     internal readonly partial struct LabourPose
     {
         internal const float StepMetres=.864f;
-        readonly int gait;
+        // Leave the arms, grip and tool on the work clock. A spare instance
+        // channel carries the first loaded-walk key plus the distance phase.
+        // See applyPose in HanTownPose.cginc. -1 is reserved for umbrellas.
+        internal static float FurrowGait(float metres) =>
+            -2f-Index(LabourCycle.CarryStep,0)-Mathf.Min(.9999f,Mathf.Repeat(metres/StepMetres,1f));
+        readonly int gait, brace;
         internal static bool Travelling(LabourCycle job) => job is LabourCycle.ServeStep or LabourCycle.PushStep or LabourCycle.CarryStep;
         internal static LabourCycle Stationary(LabourCycle job) => job switch
         {
             LabourCycle.ServeStep=>LabourCycle.Serve,
             LabourCycle.PushStep=>LabourCycle.Push,
             LabourCycle.CarryStep=>LabourCycle.Carry,
+            LabourCycle.ForgeHammer or LabourCycle.DressStone=>LabourCycle.Build,
+            LabourCycle.PotStir=>LabourCycle.Cook,
             _=>job
         };
 
@@ -34,20 +41,25 @@ namespace Orbis.Flat
 
         static class Gait
         {
-            internal static readonly Matrix4x4[] legs=Build();
+            internal static readonly Matrix4x4[] legs=Build(false);
+            internal static readonly Matrix4x4[] braced=Build(true);
+            // Drop the hips and shift the centre of mass behind a heavy blow.
+            // Unlike the walking table the braced pose keeps BOTH soles still.
+            internal static Vector3 Weight(int amount) =>
+                new Vector3(.019f,-.076f,-.056f)*(amount/(Frames-1f));
             internal static Vector3 Pelvis(float t)
             {
                 float sway=Mathf.Sin(t*(2*Mathf.PI));
                 return new Vector3(-.016f*sway,-.017f+.013f*sway*sway,0);
             }
 
-            static Matrix4x4[] Build()
+            static Matrix4x4[] Build(bool bracing)
             {
                 var table=new Matrix4x4[Frames*18];
                 for(int frame=0;frame<Frames;frame++)
                 {
                     float phase=frame/(float)Frames;
-                    var offset=Pelvis(phase);
+                    var offset=bracing?Weight(frame):Pelvis(phase);
                     void Leg(int first,Vector3 hip,Vector3 knee,Vector3 ankle)
                     {
                         // The stance sole moves back by exactly the distance
@@ -56,7 +68,7 @@ namespace Orbis.Flat
                         float f=Mathf.Clamp01(2*u-1);
                         float lift=Mathf.Sin(Mathf.PI*f);
                         float z=StepMetres*(.25f-u+Mathf.SmoothStep(0,1,f));
-                        var step=new Vector3(0,.092f*lift*lift,z);
+                        var step=bracing?Vector3.zero:new Vector3(0,.092f*lift*lift,z);
                         var root=hip+offset;
                         var foot=ankle+step;
                         var delta=foot-root;

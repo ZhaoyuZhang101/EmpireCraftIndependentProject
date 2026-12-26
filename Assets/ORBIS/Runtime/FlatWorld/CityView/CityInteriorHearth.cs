@@ -29,12 +29,13 @@ namespace Orbis.Flat
             for(int i=0;i<11;i++)
             {
                 float a=i*(Mathf.PI*2/11);
+                if(Mathf.Sin(a)<-.82f)continue; // leave the cook a clear stance
                 m.Drum(x+.713f*Mathf.Cos(a),.021f,z+.713f*Mathf.Sin(a),.209f,.175f+(i%3)*.033f,.152f,
                     i%2==0?0x827362:0xa0917a,6);
             }
             for(int j=0;j<3;j++)
             {
-                float a=j*2*Mathf.PI/3+.49f;
+                float a=j*2*Mathf.PI/3+Mathf.PI*.5f;
                 float dx=Mathf.Cos(a),dz=Mathf.Sin(a);
                 Bar(x-dx*.462f,.126f+j*.043f,z-dz*.462f,x+dx*.462f,.166f+j*.043f,z+dz*.462f,.126f,Walnut);
                 Bar(x+dx*.751f,.175f,z+dz*.751f,x-dx*.16f,1.884f,z-dz*.16f,.071f,Oak);
@@ -116,8 +117,8 @@ namespace Orbis.Flat
                 case CityInteriorRoutine.Rise:
                     return new(1.435f+i*1.1f,-.671f,0,LabourCycle.Sort,"收拾铺席");
                 case CityInteriorRoutine.Cook:
-                    return i==0?new(HearthPlan.PotX,.473f,0,LabourCycle.Cook,"火塘 · 搅拌陶釜"):
-                        new(-2.219f,2.215f,0,LabourCycle.Knead,"和面备粮");
+                    return i==0?new(HearthPlan.PotX,HearthPlan.PotZ-.743f/RoomScale.z,0,LabourCycle.PotStir,"火塘 · 搅拌陶釜"):
+                        new(-1.921f,2.911f-.618f/RoomScale.z,0,LabourCycle.Knead,"和面备粮");
                 case CityInteriorRoutine.Wash:case CityInteriorRoutine.Work:
                     return i==0?new(-2.811f,.622f,-90,LabourCycle.Wash,"陶盆 · 打水洗涤"):
                         new(-2.769f,-.266f,-90,LabourCycle.Sort,"挑拣谷物");
@@ -145,7 +146,7 @@ namespace Orbis.Flat
             if(cook)
             {
                 Steam(x,.942f,z,.78f);
-                Put(Piece.Dough,-2.045f,.81f,2.842f,.68f);
+                Put(Piece.Dough,-1.918f,.81f,2.842f,.68f);
             }
             if(routine is CityInteriorRoutine.Breakfast or CityInteriorRoutine.Dinner)
             {

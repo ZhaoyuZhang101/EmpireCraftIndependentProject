@@ -35,6 +35,9 @@ namespace Orbis.Flat
             assets.ReturnIdentity(dutyLease);
             dutyLease = next;
             GuardRole = role;
+            // Leave all civilian tailoring behind on duty, then restore
+            // the same pattern when the resident returns to their trade.
+            if(residentEra>=0)ApplyLifeLook();
             SetMotion(travelSpeed, requestedWork);
         }
 

@@ -200,7 +200,7 @@ namespace Orbis.Flat
             {
                 if(roomEra<5)Fire(-3.481f,.192f,roomEra==1?2.481f:2.652f,.692f);
                 Steam(-3.487f,1.227f,3.113f,.741f);
-                Put(Piece.Dough,-3.391f,.886f,.535f,.94f);
+                Put(Piece.Dough,-3.094f,.886f,.575f,.94f);
             }
             else if(dinner)
             {

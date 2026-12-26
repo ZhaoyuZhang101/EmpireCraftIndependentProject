@@ -27,6 +27,8 @@ struct HanVertex
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
+#include "HanTailoring.cginc"
+
 void sampleRows(float handle, float frame, out float4 x, out float4 y, out float4 z)
 {
     float2 uv = (float2(handle * 3, frame) + .5) * _HanAtlas_TexelSize.xy;
@@ -69,7 +71,7 @@ float sampledFrame(float4 playback, float elapsed)
 float4 currentPose()
 {
     float4 pose = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanPose);
-    if (pose.w <= 0) return pose; // Fixed atlas sample. A negative flag raises the umbrella arm.
+    if (pose.w <= 0) return pose; // Fixed keys. -1 raises an umbrella, <= -2 adds a field stride.
     float elapsed = max(0, _Time.y - pose.x);
     float current = sampledFrame(UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanClip), elapsed);
     float blend = saturate(pose.z + elapsed * pose.y);
@@ -82,10 +84,11 @@ void applyPose(inout HanVertex v, float4 pose)
     float4 x, y, z;
     float4 impact = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanImpact);
     float handle = v.part.x;
+    fitHanGarment(v,handle,hanTicket(UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanLook).z));
     float bindHeight = v.vertex.y;
     // Fit the right arm in bind space, then follow the ordinary chest
     // transform. The other arm, stride and pose cross-fade are untouched.
-    UNITY_BRANCH if (pose.w<0 && handle>=28 && handle<=32)
+    UNITY_BRANCH if (pose.w == -1 && handle>=28 && handle<=32)
     {
         float4x4 raised = handle<30 ? _HanRainUpper : (handle<32 ? _HanRainFore : _HanRainHand);
         v.vertex=mul(raised,v.vertex);
@@ -125,6 +128,21 @@ void applyPose(inout HanVertex v, float4 pose)
             y = lerp(previousY, y, pose.z);
             z = lerp(previousZ, z, pose.z);
         }
+    }
+    // Only moving field workers have this channel. Follow the furrow with
+    // the soles and fade back to the tool's weight shift up through the hips.
+    UNITY_BRANCH if (pose.w <= -2 && handle < 18)
+    {
+        float key = -pose.w - 2;
+        float first = floor(key), phase = frac(key) * 24.0; // LabourPose.Frames
+        float lower = floor(phase);
+        float4 x0, y0, z0, x1, y1, z1;
+        sampleRows(handle, first + lower, x0, y0, z0);
+        sampleRows(handle, first + (lower >= 23 ? 0 : lower + 1), x1, y1, z1);
+        float stride = 1 - smoothstep(.55, .91, bindHeight);
+        x = lerp(x, lerp(x0, x1, frac(phase)), stride);
+        y = lerp(y, lerp(y0, y1, frac(phase)), stride);
+        z = lerp(z, lerp(z0, z1, frac(phase)), stride);
     }
     gHanBindHeight = bindHeight;
     v.vertex = float4(dot(x, v.vertex), dot(y, v.vertex), dot(z, v.vertex), 1);
