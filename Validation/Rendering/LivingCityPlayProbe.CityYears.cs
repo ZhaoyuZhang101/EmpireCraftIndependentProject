@@ -11,6 +11,17 @@ using EmpireCraft.Presentation;
 
 namespace Orbis.Flat
 {
+    public sealed partial class FlatWorldApp
+    {
+        internal void OpenCampaignProbeSlot(string directory)
+        {
+            var meta=JsonUtility.FromJson<SlotMeta>(File.ReadAllText(Path.Combine(directory,"meta.json")));
+            if(!meta.core || !File.Exists(Path.Combine(directory,"core.ecs")))
+                throw new InvalidDataException("Campaign probe needs both halves of a save");
+            LoadSlot(new Slot{dir=directory,meta=meta});
+        }
+    }
+
     public sealed partial class TownCivilizationDemo
     {
         internal TownSettlement SurveyTown(int id)=>states.TryGetValue(id,out var town)?town:null;
@@ -43,17 +54,34 @@ namespace Orbis.Flat
         static async Task CheckCityYears()
         {
             app.SetFieldSaveTestPause(true);
+            FlatWorldApp.ProbeSaveDirectory=Path.Combine(Folder,"autosaves");
+            int resume=FilmOption("-resumeMonth",0);
+            if(resume>0)
+            {
+                var previous=app.World;
+                var slot=Environment.GetEnvironmentVariable("ORBIS_QA_SLOT");
+                Check(Directory.Exists(slot),"missing campaign probe slot");
+                app.OpenCampaignProbeSlot(slot);
+                await Wait(()=>!app.Busy && app.World!=previous,"loading saved campaign",1200);
+                await Wait(()=>(demo=app.GetComponentsInChildren<TownCivilizationDemo>()
+                    .FirstOrDefault(d=>d.Empire?.Map==app.World))!=null && demo.MayVisitCity,"restoring city",1200);
+                Check(EmpireCoreDriver.Instance.Restored,"save opened as a fresh world");
+                app.SetFieldSaveTestPause(true);
+                nav=app.Navigation;
+                Report($"LOADED {Path.GetFileName(slot)} month={demo.Empire.Month} live={demo.Empire.Living.Count}");
+            }
             var core=demo.Empire;
             var driver=EmpireCoreDriver.Instance;
             var runner=driver.Runner;
-            Check(ReferenceEquals(runner.World,core) && CityMapLayer.PreviewEra<0 && core.Month==0,"requires fresh world");
+            Check(ReferenceEquals(runner.World,core) && CityMapLayer.PreviewEra<0 && core.Month==resume,
+                "unexpected start month "+core.Month);
             int years=FilmOption("-years",500), id=FilmOption("-seat",site.Key);
             int start=core.Month;
             bool film=FilmOption("-film",0)>0;
             site=demo.FindSiteForCity(id);
             Check(site?.City!=null && site.Scale>0,"missing seat "+id);
             var seat=site.City;
-            if(film)
+            if(film && resume==0)
             {
                 // Start on the next local noon. Subsequent samples are separated
                 // by whole months; the season and sun still follow the calendar.
@@ -67,6 +95,10 @@ namespace Orbis.Flat
             using var csv=new StreamWriter(Path.Combine(Folder,"cities.tsv"));
             using var shots=new StreamWriter(Path.Combine(Folder,"timeline.tsv"));
             using var tech=new StreamWriter(Path.Combine(Folder,"technology.tsv"));
+            using var projects=new StreamWriter(Path.Combine(Folder,"research.tsv"));
+            using var memory=new StreamWriter(Path.Combine(Folder,"footprint.tsv"));
+            projects.WriteLine("month\tculture\tproject\ttier\tprogress\tcost\tsizeFactor\tdiffusionDiscount\tunfundedPoints");
+            memory.WriteLine("month\tseconds\tmanagedBytes\tunityAllocatedBytes\tunityReservedBytes");
             tech.WriteLine("month\tculture\tlevel\ttierCap\tcalendarCap\teraLock\ttier\tknown\tbank\tunfunded\tiron\tactive");
             shots.WriteLine("month\tid\tpeople\ttier\tknown\tplan\tbuilt\ttarget\tprogress\torders\tbuildings\tworks\tstreets\tclashes\troadHits\tmaxHeight");
             int lastTier=-1,lastBuilt=-1,lastTarget=-1,lastPhase=-1;
@@ -98,7 +130,7 @@ namespace Orbis.Flat
                     bool building=bill.Built.Era!=bill.Target.Era && bill.Phase!=lastPhase;
                     if(change || building || m<=240 && m%6==0 || m%60==0 || m==years*12)
                     {
-                        await FilmStreets(m,bill,tier,TechnologySystem.GetState(culture).researched_techs.Count,
+                        await FilmStreets(core.Month,bill,tier,TechnologySystem.GetState(culture).researched_techs.Count,
                             shots,change || m==years*12 || m==240);
                         lastTier=tier;lastBuilt=bill.Built.Era;lastTarget=bill.Target.Era;lastPhase=bill.Phase;
                     }
@@ -116,12 +148,21 @@ namespace Orbis.Flat
                         // Read existing targets only. GetResearchTargets runs the
                         // AI and would alter the state that we want to observe.
                         if(seen.Add(culture))
+                        {
                             tech.WriteLine(FormattableString.Invariant($"{core.Month}\t{culture}\t{TechnologySystem.GetCultureLevel(culture)}\t{TechnologySystem.GetMaxTierForCulture(culture)}\t{TechnologySystem.CalendarMaxTier()}\t{TechnologySystem.EraLockTier}\t{a}\t{research.researched_techs.Count}\t{research.research_bank:F2}\t{research.last_unfunded:F2}\t{TechnologySystem.HasMaterial(culture,"iron")}\t{string.Join(",",research.current_techs)}"));
+                            foreach(var project in research.current_techs)
+                                if(TechnologySystem.TryGetTech(project,out var node))
+                                    projects.WriteLine(FormattableString.Invariant($"{core.Month}\t{culture}\t{project}\t{node.tier}\t{TechnologySystem.GetProgress(culture,project):F2}\t{TechnologySystem.GetCost(culture,node):F2}\t{TechnologySystem.GetSizeCostFactor(culture):F3}\t{TechnologySystem.GetDiffusionDiscount(culture,project):F3}\t{research.last_unfunded:F2}"));
+                        }
                         var stock=demo.StockpileFor(s);
                         csv.WriteLine(FormattableString.Invariant($"{core.Month}\t{s.Key}\t{s.Name}\t{s.Population}\t{culture}\t{a}\t{research.researched_techs.Count}\t{research.last_yearly_points:F2}\t{CityViewBuilder.EraOf(s)}\t{u?.Built.Era}\t{u?.Built.Step}\t{u?.Completed}\t{u?.Progress:F3}\t{u?.Timber}\t{u?.Stone}\t{stock.Wood}\t{stock.Stone}"));
                     }
                     csv.Flush();
                     tech.Flush();
+                    projects.Flush();
+                    // Do not force a collection during the timed simulation.
+                    memory.WriteLine(FormattableString.Invariant($"{core.Month}\t{watch.Elapsed.TotalSeconds:F3}\t{GC.GetTotalMemory(false)}\t{UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong()}\t{UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong()}"));
+                    memory.Flush();
                     if(m%120==0 || m<37)
                     {
                         var target=demo.FindSiteForCity(id);
@@ -132,6 +173,18 @@ namespace Orbis.Flat
                 }
             }
             Check(ReferenceEquals(driver.Runner,runner) && core.Month==start+years*12,"incomplete monthly series");
+            if(FilmOption("-requireAutosave",0)!=0)
+            {
+                await Frames(4);
+                string[] saves=Directory.GetDirectories(FlatWorldApp.ProbeSaveDirectory,"auto_*");
+                Check(saves.Length==Math.Min(3,years/10),"wrong autosave count "+saves.Length);
+                foreach(string dir in saves)
+                {
+                    var file=new FileInfo(Path.Combine(dir,"core.ecs"));
+                    Check(file.Exists && file.Length>0 && File.Exists(Path.Combine(dir,"world.orbis")),"incomplete save "+dir);
+                    Report($"AUTOSAVE {Path.GetFileName(dir)} size={file.Length}");
+                }
+            }
         }
 
         static async Task FilmStreets(int month,CityUpgradeSchedule bill,int tier,int known,StreamWriter shots,bool detail)

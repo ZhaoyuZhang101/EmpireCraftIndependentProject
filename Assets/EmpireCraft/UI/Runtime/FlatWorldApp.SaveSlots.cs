@@ -34,6 +34,11 @@ namespace Orbis.Flat
         internal static string ProbeSaveDirectory { get; set; }
         static string SavesRoot => Application.isBatchMode && !string.IsNullOrEmpty(ProbeSaveDirectory)
             ? ProbeSaveDirectory : Path.Combine(Application.persistentDataPath, "saves");
+#elif ORBIS_CITY_PLAYER_TEST
+        // The campaign probe may restart from a previous run. Its rotation
+        // of three autosaves must never prune the input run or other slots.
+        internal static string ProbeSaveDirectory { get; set; }
+        static string SavesRoot => ProbeSaveDirectory ?? Path.Combine(Application.persistentDataPath, "saves");
 #else
         static string SavesRoot => Path.Combine(Application.persistentDataPath, "saves");
 #endif

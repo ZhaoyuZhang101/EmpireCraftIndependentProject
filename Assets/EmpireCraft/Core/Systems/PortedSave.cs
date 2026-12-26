@@ -51,9 +51,11 @@ namespace EmpireCraft.Core
 
         // A standalone world only needs the local links. Keep the existing compressed
         // JSON section and avoid importing unrelated static systems on activation.
-        static bool RestoreLeadersOnly(EmpireWorld w, byte[] raw)
+        static bool RestoreLeadersOnly(EmpireWorld w, byte[] packed)
         {
-            using var stream = new MemoryStream(raw);
+            // Probe only the opening tokens. A full save usually starts with
+            // actorsExtraData, so this never needs an expanded copy in RAM.
+            using var stream = new GZipStream(new MemoryStream(packed, false), CompressionMode.Decompress);
             using var text = new StreamReader(stream, Encoding.UTF8);
             using var reader = new JsonTextReader(text);
             try
@@ -75,15 +77,18 @@ namespace EmpireCraft.Core
             if (!Applies(w))
             {
                 var links = w == null ? null : CityLeadersOf(w);
-                return links == null ? Array.Empty<byte>() :
-                    Pack(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new { city_leaders = links })));
+                if (links == null) return Array.Empty<byte>();
+                using var leaders = new MemoryStream(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new { city_leaders = links })));
+                return Pack(leaders);
             }
             string folder = Folder();
             try
             {
                 DataManager.SaveAll(folder);
                 string file = Path.Combine(folder, DataManager.EmpireCraftSaveFileName);
-                return File.Exists(file) ? Pack(File.ReadAllBytes(file)) : Array.Empty<byte>();
+                if (!File.Exists(file)) return Array.Empty<byte>();
+                using var input = File.OpenRead(file);
+                return Pack(input);
             }
             finally { Remove(folder); }
         }
@@ -91,12 +96,12 @@ namespace EmpireCraft.Core
         public static void Restore(EmpireWorld w, byte[] packed)
         {
             if (packed == null || packed.Length == 0 || !ReferenceEquals(EmpireWorld.Current, w)) return;
-            byte[] raw = Unpack(packed);
-            if (RestoreLeadersOnly(w, raw)) return;
+            if (RestoreLeadersOnly(w, packed)) return;
             string folder = Folder();
             try
             {
-                File.WriteAllBytes(Path.Combine(folder, DataManager.EmpireCraftSaveFileName), raw);
+                using (var output = File.Create(Path.Combine(folder, DataManager.EmpireCraftSaveFileName)))
+                    Unpack(packed, output);
                 DataManager.LoadAll(folder);
                 ProvincialEconomy.Restore(w);
             }
@@ -117,19 +122,22 @@ namespace EmpireCraft.Core
             catch (UnauthorizedAccessException) { }
         }
 
-        static byte[] Pack(byte[] raw)
+        // A long campaign can expand beyond the CLR byte[] limit even when
+        // core.ecs is only 200 MB. Keep the same v8 gzip member on disk,
+        // streaming the raw side in both directions. Only the compressed
+        // section participates in the outer format's 32-bit length limit.
+        internal static byte[] Pack(Stream raw)
         {
             using var output = new MemoryStream();
-            using (var gzip = new GZipStream(output, CompressionLevel.Optimal, true)) gzip.Write(raw, 0, raw.Length);
+            using (var gzip = new GZipStream(output, CompressionLevel.Optimal, true))
+                raw.CopyTo(gzip, 1 << 16);
             return output.ToArray();
         }
 
-        static byte[] Unpack(byte[] packed)
+        internal static void Unpack(byte[] packed,Stream output)
         {
-            using var input = new GZipStream(new MemoryStream(packed), CompressionMode.Decompress);
-            using var output = new MemoryStream();
-            input.CopyTo(output);
-            return output.ToArray();
+            using var input = new GZipStream(new MemoryStream(packed, false), CompressionMode.Decompress);
+            input.CopyTo(output, 1 << 16);
         }
     }
 }
