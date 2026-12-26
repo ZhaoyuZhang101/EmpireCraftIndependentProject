@@ -62,7 +62,7 @@ namespace Orbis.Flat
                     // so it cannot accidentally consume a regular entrance.
                     int corner=CityLandmarkSpec.NeedsCorner(b)?CityLandmarkSpec.CornerIndex(b,next.City.Graph):0;
                     var spec=BlockSpec(next,b,CityStreetHouses.Variant(b.Centre),corner,0,
-                        CityModernModels.StyleOf(Bank.Family),false,0);
+                        CityModernModels.StyleOf(Bank.Family),false,0,TownArchitecture.StyleOf(Bank.Family));
                     if(Blocks?.ContainsKey(spec.Key)==true)return null;
                     blockJob??=new CityLandmarkGeometry.Job();
                     blockJob.Set(spec);

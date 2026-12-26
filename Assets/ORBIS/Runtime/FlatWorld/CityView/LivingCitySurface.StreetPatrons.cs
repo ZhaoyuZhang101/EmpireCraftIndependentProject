@@ -116,8 +116,7 @@ namespace Orbis.Flat
                 r.Drawn=true;
                 r.AtNight=Town.IsNight;
                 var model=Matrix4x4.TRS(foot,s.Facing,Vector3.one);
-                actors.Add(r,s.Slot,model,beat,job);
-                if(!sit)Enqueue(InteriorProp(CityInteriorPart.Apron),model*LabourPose.Attachment(r.Pose,18));
+                actors.Add(r,s.Slot,model,beat,job,uniformCut:sit?ResidentUniform.None:ResidentUniform.Apron);
                 PatronsDrawn++;
             }
         }

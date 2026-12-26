@@ -29,7 +29,8 @@ namespace Orbis.Flat
             0x29786f,0xaf733b,0x913855,0x4d7270,0x447c78,0xb56239,0x687343};
 
         internal CityInteriorArt(CityInteriorUse program,int age,TownArchitecture.AcademyStyle style,uint lotSeed,
-            int level,int total,bool waterDriven=false,int polygon=0,float door=0,bool communal=false,CityInteriorDeck venue=default)
+            int level,int total,bool waterDriven=false,int polygon=0,float door=0,bool communal=false,
+            CityInteriorDeck venue=default,string family=null)
         {
             use=program;era=age;seed=lotSeed;floor=level;floors=total;
             waterMill=waterDriven;
@@ -46,6 +47,30 @@ namespace Orbis.Flat
                 or CityInteriorUse.Supermarket or CityInteriorUse.Metro or CityInteriorUse.Station;
             floorA=hard ? 0xb7bfbd : modern ? 0xd9b996 : era switch {0=>0xa98259,1=>0xba905e,2=>0xc8a37d,3=>0xa67c58,_=>0xa27555};
             floorB=hard ? 0xaab2b0 : modern ? 0xd4ae88 : era switch {0=>0x98714c,1=>0xb28755,2=>0xbe9b73,3=>0x967152,_=>0x926748};
+            region=ResidentialStyle.For(family??style.ToString());
+            homeDesign=ResidentialStyle.Interior(lotSeed,level);
+            var p=region.Paint;
+            if(program!=CityInteriorUse.Residence)
+            {
+                trim=Dye(trim,p.beam,modern?.28f:.65f);
+                accent=Dye(accent,p.trim,modern?.45f:.73f);
+                body=Dye(body,p.wall,modern?.174f:.41f);
+                textile=Dye(rugs[(Suite+Partition*3+(int)region.Family)%rugs.Length],p.roof,.18f);
+                floorA=Dye(floorA,hard?p.baseStone:p.wall,hard?.24f:.38f);
+                floorB=Dye(floorB,hard?p.baseStone:p.beam,.22f);
+                uint course=hard?Suite switch {0=>0xa3b4bd,1=>0xd0d5c8,2=>0xb1c5bf,3=>0xc8bdad,_=>0x8c999e}:
+                    Suite switch {0=>p.beam,1=>0xcc9966,2=>p.baseStone,3=>0xb67555,_=>0xe0cead};
+                floorA=Dye(floorA,course,hard?.35f:.52f);
+                floorB=Dye(floorB,course,hard?.39f:.48f);
+                return;
+            }
+            plan=new ResidentialPlan(homeDesign,era,entry);
+            trim=Dye(trim,p.beam,modern?.38f:.77f);
+            body=Dye(body,p.wall,modern?.26f:.56f);
+            accent=Dye(accent,p.trim,modern?.47f:.82f);
+            textile=Dye(rugs[(homeDesign+(int)region.Family)%rugs.Length],p.roof,.27f);
+            floorA=Dye(floorA,p.wall,.27f);
+            floorB=Dye(floorB,p.beam,.15f);
         }
 
         void Box(float x,float y,float z,float width,float height,float depth,int c) =>
@@ -87,6 +112,12 @@ namespace Orbis.Flat
         }
         void Table(float x,float z,float w,float d,float h=.77f,int col=Pine)
         {
+            if(use!=CityInteriorUse.Residence && h>.34f && w>.59f && d>.41f)
+            {
+                WorkTableBase(x,z,w,d,h);
+                WorkSurface(x,z,w,d,h,col);
+                return;
+            }
             for(int i=-1;i<=1;i+=2)for(int j=-1;j<=1;j+=2)
                 Post(x+i*(w*.5f-.105f),z+j*(d*.5f-.105f),h-.06f,modern?Rail:Oak,.09f);
             Box(x,h-.164f,z,w-.16f,.09f,d-.16f,modern?Steel:Walnut);
@@ -96,8 +127,11 @@ namespace Orbis.Flat
         {
             Table(x,z,.49f,.48f,.433f,modern?accent:Oak);
             if (face==0) return;
-            for(int i=-1;i<=1;i+=2) Box(x+i*.189f,.405f,z-.212f*face,.067f,.52f,.07f,trim);
-            Box(x,.711f,z-.212f*face,.452f,.17f,.07f,modern?accent:Oak);
+            float rise=use==CityInteriorUse.Residence?.52f:.48f+Suite*.052f;
+            for(int i=-1;i<=1;i+=2) Box(x+i*.189f,.405f,z-.212f*face,.067f,rise,.07f,trim);
+            if(use==CityInteriorUse.Residence)
+                Box(x,.711f,z-.212f*face,.452f,.17f,.07f,modern?accent:Oak);
+            else ChairBack(x,z-.212f*face,false);
         }
         void Book(float x,float y,float z,int color)
         {
@@ -121,6 +155,8 @@ namespace Orbis.Flat
             Box(x,y+h*.5f-.03f,z+.15f,width,.07f,.11f,Walnut);
             Box(x,y,z+.117f,width,h,.113f,Walnut);
             for(int i=-1;i<=1;i+=2)Box(x+i*(width*.5f-.035f),y,z,.073f,h,.37f,Oak);
+            if(use!=CityInteriorUse.Residence && y+h<2.48f)
+                CaseHead(x,y+h,z,width,.34f);
             int n=Mathf.Max(2,Mathf.FloorToInt((width-.18f)/.125f));
             for (int row=0;row<=rows;row++)
             {
@@ -146,20 +182,8 @@ namespace Orbis.Flat
         void Floorboards()
         {
             Box(0,-.176f,0,10,.152f,8,0x765f53);
-            bool tile=use is CityInteriorUse.Hospital or CityInteriorUse.Station or CityInteriorUse.Metro
-                or CityInteriorUse.Factory or CityInteriorUse.Supermarket;
-            bool flagstone=use==CityInteriorUse.Civic || era==2 && use==CityInteriorUse.Residence;
-            int rows=tile?8:flagstone?7:era<=1?11:19, count=tile?10:flagstone?8:3;
-            float dz=7.76f/rows;
-            for(int i=0;i<rows;i++)
-            {
-                float z=-3.88f+(i+.5f)*dz;
-                for(int j=0;j<count;j++)
-                {
-                    float x=-4.89f+(j+.5f)*9.78f/count;
-                    Box(x,-.025f,z,9.78f/count,.025f,dz,((i*5+j*7)&3)<2?floorA:floorB);
-                }
-            }
+            if(use==CityInteriorUse.Residence)ResidentialFloor();
+            else WorkplaceFloor();
             for (int edge=-1;edge<=1;edge+=2)
             {
                 if(ServiceSide==edge)
@@ -198,6 +222,7 @@ namespace Orbis.Flat
             Box(entry,-.041f,-3.865f,1.5f,.078f,.269f,trim);
             if (floors>1)
             {
+                if(use==CityInteriorUse.Residence)fittingsStart=m.IndexCount;
                 // Keep the ambulance lane, hoist and dispatch racks clear.
                 if(use==CityInteriorUse.Factory)
                 {
@@ -215,19 +240,25 @@ namespace Orbis.Flat
             }
         }
 
-        int fittingsStart;
+        int fittingsStart=-1;
+        internal int FurnitureStart=>fittingsStart;
         internal CityInteriorAisles Survey(AstarPath engine,Vector3 scale)=>
             m.SurveyRoom(engine,scale,sides,fittingsStart);
 
-        internal Mesh Furnish(float widthScale=1,float depthScale=1)
+        internal Mesh Furnish(float widthScale=1,float depthScale=1,bool keepCpuCopy=false)
         {
             if(deck.Sides>0)GalleryFloor();
             else if(sides>0)RoundFloor();
             else Floorboards();
-            fittingsStart=m.IndexCount;
+            if(fittingsStart<0)fittingsStart=m.IndexCount;
             switch (use)
             {
-                case CityInteriorUse.Residence: Home(); break;
+                case CityInteriorUse.Residence:
+                    Home();
+                    // Never reflect an odd-sided wall. The roof and the
+                    // independently rendered window panels keep their phase.
+                    if(plan.FlipFront)m.MirrorLocalX(fittingsStart);
+                    break;
                 case CityInteriorUse.Concert: ConcertHall(); break;
                 case CityInteriorUse.Athletics: PracticeCourt(); break;
                 case CityInteriorUse.Observation: SkyGallery(); break;
@@ -243,7 +274,7 @@ namespace Orbis.Flat
                 case CityInteriorUse.Farm: case CityInteriorUse.FishShop: Distribution();break;
                 default: Services(widthScale,depthScale);break;
             }
-            return m.Finish("City / "+use+" E"+era+" · floor "+floor);
+            return m.Finish("City / "+use+" E"+era+" · floor "+floor,!keepCpuCopy);
         }
 
         // The moving part starts on top of the dado. The doors have a real
@@ -285,7 +316,8 @@ namespace Orbis.Flat
                     return;
                 }
                 w.Box(x,.164f,0,span,1.19f,.087f,modern?Glass:timber?0xf0d29a:0xbcbda9);
-                int panes=modern?3:timber || era==2?5:era==4?4:2;
+                int panes=Mathf.Clamp(region.Divisions+Partition-2,2,modern?5:8);
+                if(era>=2 && span>1.144f)WindowReturn(w,x,span);
                 for (int i=1;i<panes;i++)
                     w.Box(x+span*(i/(float)panes-.5f),.164f,0,.046f,1.21f,.135f,trim);
                 w.Box(x,.95f,0,span,.051f,.149f,trim);

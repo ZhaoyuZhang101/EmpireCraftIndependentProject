@@ -443,7 +443,8 @@ namespace Orbis.Flat
 
         // ---------- Grand CK3-Style 3D Royal Court Throne Hall ----------
 
-        static void BuildRoyalCourtGeometry(Form a, AcademyStyle style, bool cutaway)
+        static void BuildRoyalCourtGeometry(Form a, AcademyStyle style, bool cutaway,
+            ResidentialStyle? region=null,int design=0)
         {
             var p = AcademyPaletteFor(style);
             float hallW = 12.4f, hallD = 10.6f, wallH = 5.65f;
@@ -453,7 +454,7 @@ namespace Orbis.Flat
             uint marbleA = style == AcademyStyle.Huaxia || style == AcademyStyle.Japan ? 0x766454u : 0xd4c6acu;
             uint marbleB = Shade(marbleA, -16);
             a.Box(0, -.20f, 0, hallW + .8f, .20f, hallD + .8f, Shade(p.stone, -30));
-            int nx = 8, nz = 7;
+            int nx = region.HasValue?6+region.Value.Divisions:8, nz = 7;
             float tw = hallW / nx, td = hallD / nz;
             for (int ix = 0; ix < nx; ix++)
                 for (int iz = 0; iz < nz; iz++)
@@ -464,6 +465,7 @@ namespace Orbis.Flat
             uint carpet = style == AcademyStyle.Islamic ? p.roof
                 : style == AcademyStyle.Roma || style == AcademyStyle.Viking ? 0x8f2428u
                 : RedCloth;
+            if(region.HasValue)carpet=AudienceCloth(region.Value,design);
             a.Box(0, .05f, -1.05f, 3.05f, .03f, 7.20f, carpet);
             a.Box(0, .078f, -1.05f, 2.65f, .012f, 6.95f, Gold);
             a.Box(0, .088f, -1.05f, 2.38f, .010f, 6.80f, carpet);
@@ -526,6 +528,8 @@ namespace Orbis.Flat
             for (int g = -1; g <= 1; g++)
                 a.Box(g * .56f, daisTop + 3.90f, tz - .27f, .28f, .22f, .03f, Gold);
 
+            if(region.HasValue)CourtCanopy(a,region.Value,design,carpet);
+
             // 5. Back Throne Hall Wall + Grand Imperial Screen + Twin Tapestry Banners
             uint wallTint = Shade(p.wall, -6);
             a.Box(0, 0, backZ, hallW + .4f, wallH, .34f, wallTint);
@@ -557,9 +561,10 @@ namespace Orbis.Flat
                 a.Box(wx - side * .16f, 0, .65f, .10f, .62f, hallD - 1.45f, p.stone);
                 a.Box(wx - side * .16f, wallH - .32f, .65f, .26f, .32f, hallD - 1.30f, p.beam);
 
-                for (int i = 0; i < 4; i++)
+                int posts=region.HasValue ? 3+design/5:4;
+                for (int i = 0; i < posts; i++)
                 {
-                    float pz = Mathf.Lerp(-3.4f, 3.8f, i / 3f);
+                    float pz = Mathf.Lerp(-3.4f, 3.8f, (float)i/(posts-1));
                     float px = side * (hallW * .5f - 1.15f);
                     a.Box(px, 0, pz, .72f, .28f, .72f, p.stone);
                     a.Box(px, .28f, pz, .56f, .10f, .56f, Gold);
@@ -568,8 +573,9 @@ namespace Orbis.Flat
                     a.Box(px, wallH - .52f, pz, .78f, .14f, .78f, Gold);
                     a.Box(px, wallH - .38f, pz, .92f, .14f, .92f, p.beam);
                     // Side wall banners & draped velvet curtains between columns
-                    if (i < 3)
-                        Banner(a, wx - side * .22f, wallH - 1.15f, pz + 1.2f, .14f, 2.25f, i % 2 == 0 ? carpet : p.trim);
+                    if (i+1 < posts)
+                        Banner(a, wx - side * .22f, wallH - 1.15f, pz + 3.6f/(posts-1), .14f, 2.25f, i % 2 == 0 ? carpet : p.trim);
+                    if (region.HasValue)AudienceCapital(a,region.Value,design,px,pz,wallH);
                 }
             }
 

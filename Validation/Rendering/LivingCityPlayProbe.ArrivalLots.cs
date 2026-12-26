@@ -1,4 +1,4 @@
-#if UNITY_EDITOR
+#if UNITY_EDITOR || ORBIS_CITY_PLAYER_TEST
 using System;
 using System.Diagnostics;
 using System.Text;
@@ -14,7 +14,7 @@ namespace Orbis.Flat
         }
         FirstLotCost[] firstLotCosts;
         long lotLast,lotBegin,lotSetup,lotDuration;
-        int lotUploads,lotQueries,lotWork;
+        int lotUploads,lotQueries,lotWork,preloadedModels;
 
         partial void TraceFirstLot(LotPhase phase,CityBuilding building)
         {
@@ -26,6 +26,7 @@ namespace Orbis.Flat
                 if(firstLotCosts==null)firstLotCosts=new FirstLotCost[64];
                 else Array.Clear(firstLotCosts,0,firstLotCosts.Length);
                 lotQueries=lotWork=0;
+                preloadedModels=skylineModels.Count;
                 lotBegin=lotLast=Stopwatch.GetTimestamp();
                 return;
             }
@@ -60,7 +61,7 @@ namespace Orbis.Flat
                 breakdown.Append($" {(CityBuildingKind)i}={c.Count}/{c.Skyline}/{c.Facilities}:"+
                     $"{Ms(c.Models):F2}/{Ms(c.Peak):F2}/{Ms(c.Place):F2}/{Ms(c.Front):F2}");
             }
-            return $"ENTRY LOT #{site.Key} requests={lotQueries} liveWork={lotWork} skylineUploads={lotUploads} "+
+            return $"ENTRY LOT #{site.Key} requests={lotQueries} liveWork={lotWork} skylineUploads={lotUploads} preloaded={preloadedModels} "+
                 $"total={Ms(lotDuration):F2} setup={Ms(lotSetup):F2} models={Ms(models):F2} "+
                 $"place={Ms(place):F2} front={Ms(front):F2} other={Ms(lotDuration-lotSetup-models-place-front):F2} "+
                 "kind=lots/sky/facility:model/peak/place/front"+breakdown;

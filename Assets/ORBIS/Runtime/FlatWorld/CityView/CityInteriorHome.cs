@@ -81,13 +81,34 @@ namespace Orbis.Flat
         }
         void Couch(float x,float z)
         {
-            Box(x,.092f,z,.865f,.297f,1.98f,Walnut);
-            Box(x-.367f,.313f,z,.205f,.665f,2.02f,textile);
+            // Anchor both hips at the same place on all five frames. The
+            // angle and quilting of the back and the arm profiles can change.
+            bool split=Suite is 1 or 4;
+            bool timberSeat=FinishStyle is ResidentialStyle.Finish.Joinery or ResidentialStyle.Finish.Paper;
+            int wood=timberSeat?Oak:Suite==4?Steel:trim;
+            int cloth=Suite==3?Cream:accent;
+            float height=Suite switch {0=>.95f,1=>1.08f,2=>.826f,3=>.881f,_=>1.164f};
+            if(Suite==3)Box(x,0,z,.819f,.247f,1.934f,wood);
+            else for(int i=-1;i<=1;i+=2)for(int j=-1;j<=1;j+=2)
+                m.Box(x+i*.349f,.006f,z+j*.881f,.085f,.239f,.086f,wood,.127f,.118f);
+            Box(x,.238f,z,.889f,.146f,1.977f,wood);
+            if(!split)Box(x-.369f,.326f,z,.18f,height-.326f,1.97f,textile);
             for(int i=-1;i<=1;i+=2)
             {
-                Box(x+.071f,.366f,z+i*.406f,.698f,.19f,.799f,modern?accent:Straw);
-                Box(x,.336f,z+i*.918f,.984f,.354f,.201f,textile);
-                Box(x-.207f,.572f,z+i*.584f,.155f,.382f,.407f,i>0?Canvas:0xe4ae68);
+                float u=z+i*.406f,arm=z+i*.918f;
+                m.Box(x+.071f,.379f,u,.728f,.177f,.804f,cloth,.691f,.786f);
+                if(split)m.Box(x-.368f,.341f,z+i*.458f,.204f,height-.341f,.906f,textile,.13f,.878f);
+                if(timberSeat || Suite==2)
+                {
+                    for(int s=-1;s<=1;s+=2)Box(x+s*.36f,.354f,arm,.085f,.338f,.093f,wood);
+                    Box(x,.665f,arm,.903f,.075f,.126f,wood);
+                }
+                else m.Box(x,.336f,arm,.941f,.344f+Suite*.019f,.201f,textile,.881f,.159f);
+                if(Suite==1 || Suite==3)
+                    m.Box(x-.239f,.566f,z+i*.609f,.113f,.31f,.348f,i>0?textile:Canvas,.081f,.341f);
+                if(Suite==4)
+                    for(int j=0;j<3;j++)
+                        Box(x-.265f,.58f,u+(j-1)*.219f,.057f,.512f,.183f,accent);
             }
         }
 
@@ -97,69 +118,47 @@ namespace Orbis.Flat
             // A central passage connects the entrance with the bedroom, wash
             // station, kitchen and living room. The furniture leaves an aisle
             // on both sides; a resident never needs to walk across a tabletop.
-            for(int s=-1;s<=1;s+=2)
-            {
-                Box(s*3.609f,.006f,.068f,2.408f,.805f,.102f,body);
-                Box(s*3.609f,.808f,.068f,2.408f,.066f,.149f,trim);
-                if(era==1)
-                {
-                    for(int j=0;j<8;j++)
-                        Box(s*.762f,.007f,1.43f+j*.302f,.098f,j%2==0?.947f:.833f,.278f,j%2==0?Straw:Pine);
-                    Box(s*.762f,.731f,2.49f,.147f,.074f,2.438f,Oak);
-                    continue;
-                }
-                Box(s*.762f,.006f,2.472f,.105f,1.07f,2.63f,body);
-                Box(s*.762f,1.067f,2.472f,.134f,.058f,2.67f,trim);
-                for(int i=0;i<5;i++) Box(s*.762f,1.12f,1.85f+i*.442f,.062f,.661f,.064f,trim);
-                Box(s*.762f,1.776f,2.747f,.109f,.061f,2.03f,trim);
-            }
-            PeriodBed();
+            ScreenWall(-1);ScreenWall(1);
+            int back=m.IndexCount;
+            PeriodBed();RegionalBed();
             Table(3.97f,2.967f,.792f,.754f,.675f,modern?Porcelain:Pine);
             if(era>1)Book(3.961f,.685f,2.788f,accent);
             else Basket(3.902f,.675f,2.794f,.173f);
             m.Drum(3.989f,.679f,3.139f,.174f,.173f,.089f,era==4?Bronze:Terra);
             m.Drum(3.989f,.85f,3.139f,modern?.213f:.086f,.221f,modern?.127f:.141f,modern?Canvas:Bronze);
-            Box(4.374f,.006f,1.089f,.735f,1.468f,1.55f,modern?0xc4a584:Oak);
-            for(int i=0;i<3;i++)
-            {
-                Box(3.999f,.106f+i*.443f,1.089f,.067f,.393f,1.393f,modern?body:Pine);
-                Box(3.958f,.343f+i*.443f,1.089f,.041f,.06f,.268f,Bronze);
-            }
-            Plant(4.237f,1.471f,1.459f,.193f);
+            Armoire();
 
             PeriodKitchen();Sink(-1.592f,3.242f);
             Table(-3.341f,.549f,2.32f,.685f,.829f,modern?Cream:Pine);
             Box(-3.634f,.831f,.546f,.92f,.049f,.479f,Straw);
             Bowl(-2.594f,.834f,.544f,Apple);
-            Pot(-4.421f,.006f,2.461f,.282f,Terra);
-            Pot(-4.416f,.006f,1.857f,.241f,0x507879);
+            if(modern)KitchenJoinery();
+            else
+            {
+                Pot(-4.421f,.006f,2.426f,.249f,Terra);
+                if(Suite%2==0)Basket(-4.416f,.006f,1.729f,.253f);
+                else Pot(-4.416f,.006f,1.857f,.241f,0x507879);
+            }
+            if(plan.FlipRear!=plan.FlipFront)m.MirrorLocalX(back);
             float tx=DiningX(entry);
-            Rug(tx,-2.094f,3.024f,2.521f,era==1?Straw:textile);
-            Table(tx,-2.45f,1.94f,.918f);
+            HomeMat(tx,-2.094f,entry<0?2.412f:entry>0?2.304f:2.432f,2.521f,era==1?Straw:textile);
+            DiningTable(tx,-2.45f);
             for(int j=-1;j<=1;j+=2)
             {
-                Stool(tx+j*.534f,-3.296f,era<=2?0:1);
+                DiningSeat(tx+j*.534f,-3.296f);
                 Bowl(tx+j*.566f,.77f,-2.56f,j<0?Apple:Leaf);
                 Cup(tx+.08f+j*.601f,.77f,-2.166f);
             }
             Pot(tx,.77f,-2.43f,.17f,Teal);
-            if(era==1)
-            {
-                for(int i=0;i<3;i++)Basket(-4.30f+i*.607f,.009f,-.419f,.281f);
-            }
-            else Books(-3.78f,.008f,-.342f,1.681f,2);
-            if(entry==0)Plant(-4.392f,0,-3.278f,.27f);
+            DryLarder();
+            if(entry==0)Plant(-4.331f,0,-3.278f,.216f);
             float dx=StudyShift(entry);
-            Rug(2.276f+dx,-1.848f,2.74f,2.482f,modern?0x789497:accent);
+            HomeMat(2.276f+dx,-1.848f,entry>0?2.294f:2.74f,2.482f,modern?Dye(0x789497,region.Paint.trim,.45f):accent,true);
             if(modern)
             {
                 Couch(1.524f+dx,-1.89f);
-                Box(4.325f,.007f,-1.337f,.669f,.576f,1.968f,Oak);
-                Box(4.33f,.583f,-1.337f,.163f,.152f,.435f,Coal);
-                Box(4.29f,.732f,-1.337f,.142f,1.022f,1.668f,Coal);
-                Box(4.207f,.79f,-1.337f,.037f,.909f,1.539f,InkBlue);
-                Table(3.17f+dx,-1.788f,.655f,1.15f,.448f,Canvas);
-                Book(3.142f+dx,.448f,-2.043f,accent);Cup(3.254f+dx,.448f,-1.588f);
+                MediaCabinet();
+                CoffeeTable(3.17f+dx,-1.788f);
             }
             else PeriodStudy(dx);
         }

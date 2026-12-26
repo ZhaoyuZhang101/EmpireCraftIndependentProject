@@ -6,15 +6,17 @@ namespace Orbis.Flat
 {
     internal static partial class CityModernModels
     {
-        static readonly Dictionary<(CityBuildingKind, int, int, string, bool), Mesh> facilityModels = new();
+        static readonly Dictionary<(CityBuildingKind, int, int, string, bool, int), Mesh> facilityModels = new();
         static readonly Color32 YardTimber = C(0x805937), CutWood = C(0xc79562), Chalk = C(0xf1e3bd),
             YardClay = C(0xc49b78), Turf = C(0x858958), Furrow = C(0x735d39), Iron = C(0x515e65);
 
-        internal static Mesh Facility(CityBuildingKind kind, int tier, int progress, string family, bool finest=true)
+        internal static Mesh Facility(CityBuildingKind kind, int tier, int progress, string family, bool finest=true,int design=0)
         {
             family ??= "Huaxia";
             int period = tier >= 8 ? 3 : tier >= 6 ? 2 : tier >= 3 ? 1 : 0;
-            var key = (kind, kind == CityBuildingKind.Academy ? Mathf.Clamp(tier, 1, 3) : period, progress, family, finest);
+            bool occupied=kind==CityBuildingKind.House && progress==0;
+            var key = (kind, occupied?0:kind == CityBuildingKind.Academy ? Mathf.Clamp(tier, 1, 3) : period,
+                progress, family, finest,occupied?design:0);
             if (facilityModels.TryGetValue(key, out var mesh) && mesh) return mesh;
             var b = new Builder { RoofLine=kind==CityBuildingKind.FishingBoat ? float.PositiveInfinity : 3 };
             var style = StyleOf(family);
@@ -41,6 +43,8 @@ namespace Orbis.Flat
             if (kind==CityBuildingKind.Academy && progress==0)
                 Fit(TownArchitecture.AcademyPrototype(TownArchitecture.ResolveAcademyStyle(family),tier,!finest),
                     0,1,width*.88f,depth*.86f,.4f);
+            else if(occupied)
+                Fit(TownArchitecture.Homestead(family,design,!finest),0,.25f,width*.86f,depth*.88f,.4f);
             else if (!finest)
                 BuildFacilityShell(b,kind,period,progress,family,width,depth);
             else if (progress > 0)
@@ -114,9 +118,6 @@ namespace Orbis.Flat
                         for (int i = -4; i <= 4; i++) b.Box(i * 6, .6f, -6, 3.2f, .05f, .45f, Chalk, Chalk);
                         Wing(-12, 8, 21, 10); Wing(8, 8, 12, 9);
                         b.Box(25, .4f, 7, 3, 7, 3, Concrete, Iron); b.Box(25, 7.4f, 7, 4.7f, 2, 4.7f, GlassBright, Iron);
-                        break;
-                    case CityBuildingKind.House:
-                        Fit(TownArchitecture.StreetMesh(family,TownBuildingKind.Cottage,0,false),0,.25f,width*.86f,depth*.88f,.4f);
                         break;
                     case CityBuildingKind.Watchtower:
                         Regional(TownBuildingKind.Watchtower,0,0,width*.82f,depth*.82f);

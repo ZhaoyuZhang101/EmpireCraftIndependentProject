@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -92,7 +91,7 @@ namespace Orbis.Flat
             assets.Model(family, style, appearance == 0, out var mesh, out var look, out var familyName);
             string normalized = familyName == "Han RT" ? "Huaxia" : familyName;
             var lease = appearance == 0 ? null : assets.AcquireIdentity(normalized, appearance, TownGuardRole.Civilian);
-            if (female) look.y = 0;
+            look.y=FacialHair(seed,female,0);
             var root = new GameObject(familyName + " · 平民");
             root.transform.SetParent(parent, false);
             if (parent) root.layer = parent.gameObject.layer;
@@ -113,6 +112,8 @@ namespace Orbis.Flat
             actor.phaseSeconds = ((seed >> 8) & 65535u) / 65536f * 4f;
             actor.walkPhase = Mathf.Repeat(actor.phaseSeconds, 1f);
             actor.properties.SetVector(LookId, look);
+            actor.residentEra=2;
+            actor.ApplyLifeLook();
             actor.clockStart = Time.timeSinceLevelLoad;
             actor.clip = assets.Clips[(int)Motion.Idle].Playback(1, actor.clockStart + actor.phaseSeconds);
             actor.SetPlayback(actor.clip, false);
@@ -194,17 +195,13 @@ namespace Orbis.Flat
         private sealed partial class SharedAssets
         {
             private Mesh original;
-            readonly int baseOffset,baseBytes,baseVertices,baseIndices;
-            readonly Vector3 baseLower,baseUpper;
+            int kitBase;
             public readonly Material Material;
             public readonly Clip[] Clips;
             private Texture2D ramps, poses;
             public Texture PoseAtlas => poses;
             private readonly byte[] civilianPalette;
-            private readonly byte[] wardrobe;
             private readonly Dictionary<string, Outfit> outfits = new Dictionary<string, Outfit>(StringComparer.OrdinalIgnoreCase);
-            private Vertex[] sharedBody;
-            private int[] sharedFaces;
 
             [StructLayout(LayoutKind.Sequential)]
             private struct Vertex
@@ -269,7 +266,6 @@ namespace Orbis.Flat
                 public string Family;
                 public ushort Primary, Alternate;
                 public readonly ushort[] Skin = new ushort[4];
-                public int Offset, Length;
                 public Mesh Mesh;
             }
 
@@ -283,23 +279,19 @@ namespace Orbis.Flat
                     if(!costumes)costumes = Resources.Load<TextAsset>(ResourcePath + "ResidentWardrobe");
                 }
                 if (!source || !shader || !costumes) throw new InvalidOperationException("Missing town resident resources.");
-                wardrobe = costumes.bytes;
                 byte[] extraPalette;
-                using(loadOutfits.Auto())extraPalette=ReadOutfitIndex();
-                // The rig and palette are shared. Only an unmodified
-                // Huaxia civilian needs the embedded full-resolution mesh.
+                using(loadOutfits.Auto())extraPalette=ReadOutfitIndex(costumes.bytes);
+                // Preserve the original atlas and pigments, skip the old geometry.
                 var bytes=source.GetData<byte>();
                 const int fixedHeader=7*sizeof(int)+6*sizeof(float);
                 using var header=new BinaryReader(new MemoryStream(bytes.GetSubArray(0,fixedHeader).ToArray(),false));
                 if(header.ReadUInt32()!=0x31564e48u)throw new InvalidDataException("Unknown Han RT mesh version.");
-                baseVertices=header.ReadInt32();
-                baseIndices=header.ReadInt32();
+                int baseVertices=header.ReadInt32();
+                int baseIndices=header.ReadInt32();
                 int controls=header.ReadInt32(),frames=header.ReadInt32(),paletteRows=header.ReadInt32(),clipCount=header.ReadInt32();
-                baseLower=Read3(header);
-                baseUpper=Read3(header);
                 int directory=checked(clipCount*12+paletteRows*16);
-                baseOffset=checked(fixedHeader+directory);
-                baseBytes=checked(baseVertices*VertexBytes+baseIndices*sizeof(ushort));
+                int baseOffset=checked(fixedHeader+directory);
+                int baseBytes=checked(baseVertices*VertexBytes+baseIndices*sizeof(ushort));
                 using var data=new BinaryReader(new MemoryStream(bytes.GetSubArray(fixedHeader,directory).ToArray(),false));
                 Clips = new Clip[clipCount];
                 for (int i = 0; i < clipCount; i++) Clips[i] = new Clip(data);
@@ -321,134 +313,140 @@ namespace Orbis.Flat
                 TownArchitecture.ApplyMapLighting(Material);
             }
 
-            private byte[] ReadOutfitIndex()
+            private byte[] ReadOutfitIndex(byte[] wardrobe)
             {
                 using var data = new BinaryReader(new MemoryStream(wardrobe, false));
                 if (data.ReadUInt32() != 0x32545752u) throw new InvalidDataException("Unknown town wardrobe version.");
                 int count = data.ReadUInt16(), rows = data.ReadUInt16();
                 byte[] palette = data.ReadBytes(rows * 16);
-                sharedBody = new Vertex[data.ReadInt32()];
-                sharedFaces = new int[data.ReadInt32()];
-                int length = data.ReadInt32();
-                using (var geometry = OpenGeometry((int)data.BaseStream.Position, length))
-                {
-                    for (int i = 0; i < sharedBody.Length; i++) sharedBody[i] = DecodeVertex(geometry,i,sharedBody.Length);
-                    DecodeFaces(geometry,sharedFaces,0,sharedFaces.Length);
-                }
-                data.BaseStream.Position += length;
+                kitBase=data.ReadInt32();
+                data.ReadInt32(); // Legacy body index count
+                int length=data.ReadInt32();
+                data.BaseStream.Position+=length;
                 for (int i = 0; i < count; i++)
                 {
                     var outfit = new Outfit { Family = data.ReadString(), Primary = data.ReadUInt16(), Alternate = data.ReadUInt16() };
                     for (int tone = 0; tone < outfit.Skin.Length; tone++) outfit.Skin[tone] = data.ReadUInt16();
-                    outfit.Offset = data.ReadInt32();
-                    outfit.Length = data.ReadInt32();
+                    data.BaseStream.Position+=8;
                     outfits.Add(outfit.Family, outfit);
+                }
+                // Winter garments reuse the steppe dyes, but never share the
+                // fitted mesh. Old military archives only have the steppe kit.
+                if(!outfits.ContainsKey("WinterCamp") && outfits.TryGetValue("Youmu",out var steppe))
+                {
+                    var winter=new Outfit {Family="WinterCamp",Primary=steppe.Primary,Alternate=steppe.Alternate};
+                    steppe.Skin.CopyTo(winter.Skin,0);
+                    outfits.Add(winter.Family,winter);
                 }
                 return palette;
             }
 
-            private BinaryReader OpenGeometry(int offset, int length)
-            {
-                var packed = new MemoryStream(wardrobe, offset, length, false);
-                var inflated = new DeflateStream(packed, CompressionMode.Decompress);
-                return new BinaryReader(new BufferedStream(inflated, 32768));
-            }
+            static string EquipmentFamily(string family)=>family=="WinterCamp"?"Youmu":family;
 
             public void Model(string family, int style, bool needOriginal, out Mesh mesh, out Vector4 look, out string familyName)
             {
-                family = family?.Trim();
+                family=TownArchitecture.StyleOf(family).ToString();
                 float accessories = style == 2 || style == 5 ? 0f : 1f;
                 if (string.Equals(family, "Huaxia", StringComparison.OrdinalIgnoreCase))
                 {
                     familyName = "Han RT";
-                    if(needOriginal && !original)
-                    {
-                        var file=Resources.Load<TextAsset>(ResourcePath+"Pingmin");
-                        if(!file)throw new InvalidOperationException("Missing Han RT mesh.");
-                        var geometry=file.GetData<byte>().GetSubArray(baseOffset,baseBytes).ToArray();
-                        using var source=new BinaryReader(new MemoryStream(geometry,false));
-                        original=ReadMesh(source,baseVertices,baseIndices,baseLower,baseUpper,"Han RT · Pingmin",tailored:true);
-                    }
+                    if(needOriginal && !original)original=Sew(family,0,new ResidentPattern(family,0,true));
                     mesh = original;
                     look = new Vector4((style + 2) % 5, style % 3, style == 2 ? 8 : style == 4 ? 7 : 6, accessories);
                     return;
                 }
                 if (family == null || !outfits.TryGetValue(family, out var outfit)) outfit = outfits["Neutral"];
-                if (needOriginal && !outfit.Mesh)
-                {
-                    using var data = OpenGeometry(outfit.Offset, outfit.Length);
-                    int vertices = data.ReadInt32(), indices = data.ReadInt32();
-                    var lower = Read3(data);
-                    var upper = Read3(data);
-                    byte[] limbPigments = data.ReadBytes(35);
-                    outfit.Mesh = ReadMesh(data, vertices, indices, lower, upper, outfit.Family + " town resident", limbPigments,tailored:true);
-                }
+                if(needOriginal && !outfit.Mesh)
+                    outfit.Mesh=Sew(outfit.Family,0,new ResidentPattern(outfit.Family,0,true));
                 familyName = outfit.Family;
                 mesh = outfit.Mesh;
                 look = new Vector4(outfit.Skin[style % 4], style % 3, style == 2 || style == 4 ? outfit.Alternate : outfit.Primary, accessories);
             }
 
-            private Mesh ReadMesh(BinaryReader data, int vertices, int indices, Vector3 lower, Vector3 upper, string name,
-                byte[] limbPigments = null, bool mounted = false, int appearance = 0, HairMesh hair = null, bool infantry = false,
-                bool tailored = false)
+            internal Mesh Sew(string family,int appearance,ResidentPattern pattern)
             {
                 using var timing=fitMesh.Auto();
-                int bodyCount = limbPigments == null ? 0 : sharedBody.Length;
-                int bodyIndices = limbPigments == null ? 0 : sharedFaces.Length;
-                int hairStart = vertices + bodyCount;
-                vertices = hairStart + (hair?.Points.Length ?? 0);
-                int total=vertices+(tailored?TrimPoints:0);
-                var points = new Vector3[total];
-                var normals = new Vector3[total];
-                var parts = new List<Vector4>(total);
-                var garment = new List<Vector4>(total);
-                for (int i = 0; i < vertices; i++)
+                if(appearance!=0)Fit(pattern,appearance);
+                // Enclose the full walking, seated and working envelopes, not
+                // just the rest pose. Includes optional basket and headwear.
+                var bounds=new Bounds(new Vector3(0,.88f,.08f),new Vector3(2.35f,2.35f,2.6f));
+                return Upload(pattern.Points,pattern.Normals,pattern.Parts,pattern.Fabrics,pattern.Faces,
+                    bounds,$"{family} · resident {appearance}");
+            }
+
+            void Fit(ResidentPattern pattern,int appearance)
+            {
+                for(int i=0;i<pattern.Points.Length;i++)
                 {
-                    Vertex v = i < bodyCount ? sharedBody[i] : i < hairStart ? DecodeVertex(data,i-bodyCount,hairStart-bodyCount) : hair.Points[i-hairStart];
-                    if (i < bodyCount && v.Part.x < limbPigments.Length)
-                        v.Part.y = v.Part.z = limbPigments[(int)v.Part.x];
-                    if (mounted && i < bodyCount)
-                        v.Part.x = v.Part.x < 35 ? 245 + v.Part.x : 280 + v.Part.x - 242;
-                    if (mounted && i >= hairStart) v.Part.x = 280;
-                    // Unfitted hair height remains available for close cuts,
-                    // independent of which of the six body curves is used.
-                    if(tailored && v.Part.w==0 && (v.Part.x==242 || v.Part.x==35))
-                        v.Garment.w=v.Position.y;
-                    if (appearance != 0 && v.Part.x < 283) ShapeVertex(ref v, appearance);
-                    // Hands and the equipment they hold share bind-space handles in
-                    // older kits. Duplicate only the two prop channels, after fitting
-                    // their shapes, so climbing hands can leave the equipment slung.
-                    if (infantry && i >= bodyCount && i < hairStart)
-                    {
-                        if (v.Part.x == 27) v.Part.x = CivilianHandles + extraGuardHandles;
-                        else if (v.Part.x == 32) v.Part.x = CivilianHandles + extraGuardHandles + 1;
-                    }
-                    points[i] = v.Position;
-                    normals[i] = v.Normal;
-                    parts.Add(v.Part);
-                    garment.Add(v.Garment);
+                    var v=new Vertex{Position=pattern.Points[i],Normal=pattern.Normals[i]};
+                    ShapeVertex(ref v,appearance);
+                    pattern.Points[i]=v.Position;
+                    pattern.Normals[i]=v.Normal;
                 }
-                int hairFaces = bodyIndices + indices;
-                int originalIndices=hairFaces+(hair?.Faces.Length??0);
-                var faces = new int[originalIndices+(tailored?TrimIndices:0)];
-                if (bodyIndices != 0) sharedFaces.CopyTo(faces, 0);
-                DecodeFaces(data,faces,bodyIndices,hairFaces);
-                for (int i = hairFaces; i < originalIndices; i++) faces[i] = hairStart + hair.Faces[i-hairFaces];
-                if(tailored)
+            }
+
+            // Guard archives contain only the equipment after a shared
+            // vertex prefix. Retain the authored weapons, armour, horses and
+            // carriages; rebase their indices onto the new fitted character.
+            Mesh Uniform(string family,int appearance,BinaryReader data,int vertices,int indices,
+                Vector3 lower,Vector3 upper,bool mounted,bool infantry,string name)
+            {
+                using var timing=fitMesh.Auto();
+                var body=new ResidentPattern(family,appearance,true,true,mounted);
+                if(appearance!=0)Fit(body,appearance);
+                var pigment=data.ReadBytes(35);
+                if(pigment.Length!=35)throw new EndOfStreamException();
+                int start=body.Points.Length;
+                int size=checked(start+vertices);
+                var points=new Vector3[size];
+                var normals=new Vector3[size];
+                var parts=new Vector4[size];
+                var garment=new Vector4[size];
+                body.Points.CopyTo(points,0);body.Normals.CopyTo(normals,0);
+                body.Parts.CopyTo(parts,0);body.Fabrics.CopyTo(garment,0);
+                for(int i=0;i<start;i++)
                 {
-                    AddTailoring(appearance,points,normals,parts,garment,faces,originalIndices);
-                    for(int i=vertices;i<total;i++)
-                    {
-                        lower=Vector3.Min(lower,points[i]);
-                        upper=Vector3.Max(upper,points[i]);
-                    }
+                    int handle=(int)parts[i].x-(mounted?245:0);
+                    if((uint)handle<35 && parts[i].w is 24 or 25 or 27)
+                        parts[i].y=pigment[handle];
                 }
+                for(int i=0;i<vertices;i++)
+                {
+                    Vertex v=DecodeVertex(data,i,vertices);
+                    if(appearance!=0 && v.Part.x<283)ShapeVertex(ref v,appearance);
+                    if(infantry)
+                    {
+                        if(v.Part.x==27)v.Part.x=CivilianHandles+extraGuardHandles;
+                        else if(v.Part.x==32)v.Part.x=CivilianHandles+extraGuardHandles+1;
+                    }
+                    int k=start+i;
+                    points[k]=v.Position;normals[k]=v.Normal;
+                    parts[k]=v.Part;garment[k]=v.Garment;
+                }
+                var faces=new int[checked(body.Faces.Length+indices)];
+                body.Faces.CopyTo(faces,0);
+                DecodeFaces(data,faces,body.Faces.Length,faces.Length);
+                for(int i=body.Faces.Length;i<faces.Length;i++)
+                {
+                    int local=faces[i]-kitBase;
+                    if((uint)local>=(uint)vertices)throw new InvalidDataException("Military equipment index outside kit");
+                    faces[i]=start+local;
+                }
+                float pad=appearance==0?.14f:.28f;
+                var bounds=new Bounds((lower+upper)*.5f,upper-lower+Vector3.one*pad);
+                return Upload(points,normals,parts,garment,faces,bounds,$"{family} · {name} · {appearance}");
+            }
+
+            static Mesh Upload(Vector3[] points,Vector3[] normals,Vector4[] parts,Vector4[] garment,
+                int[] faces,Bounds bounds,string name)
+            {
                 using var submit=submitMesh.Auto();
-                var mesh = new Mesh { name = name, vertices = points, normals = normals };
-                mesh.SetUVs(0, parts);
-                mesh.SetUVs(1, garment);
-                mesh.SetTriangles(faces, 0, false);
-                mesh.bounds = new Bounds((lower + upper) * .5f, upper - lower + Vector3.one * .04f);
+                var mesh=new Mesh{name=name};
+                if(points.Length>65535)mesh.indexFormat=IndexFormat.UInt32;
+                mesh.vertices=points;mesh.normals=normals;
+                mesh.SetUVs(0,parts);mesh.SetUVs(1,garment);
+                mesh.SetTriangles(faces,0,false);
+                mesh.bounds=bounds;
                 mesh.UploadMeshData(true);
                 return mesh;
             }

@@ -46,6 +46,11 @@ namespace Orbis.Flat
             ApplyLifeLook();
         }
 
+        // Hair is part of the persistent identity. The body shape is not
+        // a proxy for a beard and young residents are always clean shaven.
+        static float FacialHair(uint seed,bool female,int age)=>
+            female || age!=0 ? 0 : (TownCrowdResident.Hash(seed^0x87a2c391u)%7) switch { 1=>1, 2=>2, _=>0 };
+
         private void ApplyLifeLook()
         {
             if (properties == null || body == null) return;
@@ -55,12 +60,15 @@ namespace Orbis.Flat
             look.z = row >= 0 ? row : baseTunic;
             float hat = ProfessionHat(profession, baseHat);
             // Modern metropolis wardrobe: shirts, hoodies, jackets & trousers (encoded in the tens of look.y), bare-headed.
-            look.y = Mathf.Repeat(look.y, 10f) + modernOutfit * 10f;
-            if (modernOutfit > 0) hat = 0f;
-            if(residentEra>=0 && GuardRole==TownGuardRole.Civilian)
+            bool civilian=GuardRole==TownGuardRole.Civilian;
+            look.y = FacialHair(residentSeed,IsFemale,ageClass) + (civilian?modernOutfit*10f:0);
+            if (!civilian || modernOutfit > 0) hat = 0f;
+            if(residentEra>=0 && civilian)
             {
                 int era=fieldEra>=0 ? fieldEra : modernOutfit>0 && residentEra<4 ? 5 : residentEra;
-                bool covered=hat==1 && AppearanceIndex==0 && cultureFamily=="Huaxia";
+                if(modernOutfit==0)
+                    hat=OutdoorHat(TownArchitecture.StyleOf(cultureFamily),profession,residentSeed,era,hat);
+                bool covered=hat==1;
                 look.z=TailoringTicket(look.z,residentSeed,profession,IsFemale,era,covered);
             }
             int code = ageClass + (running ? 4 : 0);
@@ -100,6 +108,26 @@ namespace Orbis.Flat
                 TownProfession.Cook or TownProfession.Weaver => (pick & 1) == 0 ? 7 : 1,
                 _ => 1 + pick
             };
+        }
+
+        // Use the same decision in a field trip and a street instance. No
+        // dependence on animation phase, hour, crowd index or rainfall.
+        static float OutdoorHat(TownArchitecture.CultureStyle region,TownProfession job,uint identity,int era,float fallback)
+        {
+            if(era<1 || era>3 || job is not (TownProfession.Commoner or TownProfession.Merchant
+                or TownProfession.Weaver or TownProfession.Scholar)) return fallback;
+            int rate=region switch
+            {
+                TownArchitecture.CultureStyle.WinterCamp=>9,
+                TownArchitecture.CultureStyle.Arab or TownArchitecture.CultureStyle.India or
+                    TownArchitecture.CultureStyle.Persepolis or TownArchitecture.CultureStyle.Swahili=>7,
+                TownArchitecture.CultureStyle.Youmu or TownArchitecture.CultureStyle.Slavonic or
+                    TownArchitecture.CultureStyle.Manzhou or TownArchitecture.CultureStyle.Xizang=>5,
+                TownArchitecture.CultureStyle.Frankish or TownArchitecture.CultureStyle.Viking or
+                    TownArchitecture.CultureStyle.Germanic or TownArchitecture.CultureStyle.Western=>3,
+                _=>0
+            };
+            return (int)(TownCrowdResident.Hash(identity^0xc6b7194du)%10)<rate?1:fallback;
         }
 
         internal static float ProfessionHat(TownProfession job, float fallback) => job switch

@@ -3,7 +3,7 @@ namespace Orbis.Flat
     internal sealed partial class CityInteriorArt
     {
         // A side entrance needs a clear path from the stoop to the passage.
-        internal static float DiningX(float door)=>door<0?-1.424f:-2.82f;
+        internal static float DiningX(float door)=>door<0?-1.424f:door>0?-2.537f:-2.82f;
         internal static float StudyShift(float door)=>door>0?-1.314f:0;
 
         void PeriodBed()
@@ -26,17 +26,13 @@ namespace Orbis.Flat
             Mattress(x,z);
             if(era==2)
             {
-                // Carved lattice screen behind a low lacquer bed.
-                for(int i=-5;i<=5;i++)
-                    Box(x+i*.171f,.953f,z+1.102f,.061f,.567f,.081f,trim);
-                Box(x,1.476f,z+1.102f,2.08f,.097f,.15f,accent);
                 for(int j=-1;j<=1;j+=2)
                 {
                     Box(x+j*.927f,.34f,z,.065f,.104f,2.14f,accent);
                     Box(x+j*.904f,.429f,z-1.031f,.091f,.095f,.091f,Bronze);
                 }
             }
-            if(era==3)
+            if(era==3 && (Suite is 0 or 2 || Suite==4 && FinishStyle is not (ResidentialStyle.Finish.Weave or ResidentialStyle.Finish.Felt or ResidentialStyle.Finish.Paper)))
             {
                 // Drawn-back curtains leave the bed and its occupants visible.
                 for(int s=-1;s<=1;s+=2)
@@ -60,7 +56,8 @@ namespace Orbis.Flat
             if(era==4)
             {
                 // Curved iron head rail and a ribbed cast-iron radiator.
-                for(int j=-4;j<=4;j++)m.Drum(x+j*.211f,.966f,z+1.074f,.032f,.361f,.032f,Rail);
+                int bars=region.Divisions+Suite;
+                for(int j=-bars;j<=bars;j++)m.Drum(x+j*.852f/bars,.966f,z+1.074f,.032f,.361f,.032f,Rail);
                 Bar(x-.88f,1.319f,z+1.074f,x+.88f,1.319f,z+1.074f,.065f,Bronze);
                 for(int j=0;j<6;j++)Box(-4.59f,.135f,-.893f-j*.183f,.239f,.695f,.13f,Steel);
                 Box(-4.602f,.224f,-1.33f,.131f,.121f,1.285f,Rail);
@@ -68,12 +65,14 @@ namespace Orbis.Flat
             if(era==5)
             {
                 Box(2.49f,.874f,3.573f,1.956f,.144f,.121f,accent);
-                for(int i=0;i<3;i++)
+                int pictures=1+Suite%3;
+                for(int i=0;i<pictures;i++)
                 {
-                    float u=1.873f+i*.617f;
-                    Box(u,1.233f,3.612f,.475f,.533f,.051f,InkBlue);
-                    Box(u,1.27f,3.581f,.403f,.455f,.018f,i==1?0xd79373:0x699189);
-                    Box(u,1.274f,3.568f,.401f,.123f,.018f,Cream);
+                    float u=2.49f+((i+.5f)/pictures-.5f)*1.834f;
+                    float w=1.48f/pictures;
+                    Box(u,1.233f,3.612f,w,.533f,.051f,trim);
+                    Box(u,1.27f,3.581f,w-.071f,.455f,.018f,i==1?0xd79373:accent);
+                    Box(u,1.274f,3.568f,w-.073f,.123f,.018f,Cream);
                 }
             }
         }
@@ -119,10 +118,11 @@ namespace Orbis.Flat
             if(era==5)
             {
                 // Refrigerator, freezer seam, cabinet doors and preparation tiles.
-                Box(-4.19f,0,1.559f,1.011f,1.966f,.977f,0xc8d1d3);
+                int enamel=Suite switch {0=>0xc8d1d3,1=>body,2=>Steel,3=>0x566976,_=>Cream};
+                Box(-4.19f,0,1.559f,1.011f,1.966f,.977f,enamel);
                 for(int i=0;i<2;i++)
                 {
-                    Box(-3.676f,.042f+i*1.139f,1.559f,.057f,i==0?1.111f:.731f,.954f,Porcelain);
+                    Box(-3.676f,.042f+i*1.139f,1.559f,.057f,i==0?1.111f:.731f,.954f,Suite==0?Porcelain:enamel);
                     Box(-3.628f,.822f+i*.458f,1.21f,.053f,.226f,.065f,Steel);
                     Box(-1.846f+i*.546f,2.298f,3.483f,.531f,.506f,.498f,accent);
                     Box(-1.846f+i*.546f,2.366f,3.217f,.211f,.032f,.042f,Rail);
@@ -139,14 +139,17 @@ namespace Orbis.Flat
             if(era==1)
             {
                 // Upright warp-weighted loom with a partly woven cloth.
-                for(int s=-1;s<=1;s+=2)Post(3.45f+s*.961f,-.49f,1.959f,Oak,.119f);
-                for(int j=0;j<3;j++)Box(3.45f,.245f+.797f*j,-.49f,2.089f,.117f,.12f,Pine);
-                for(int j=0;j<12;j++)
+                int threads=entry>0?8:10+Suite;
+                float centre=entry>0?3.86f:3.45f,half=entry>0?.643f:.961f;
+                for(int s=-1;s<=1;s+=2)Post(centre+s*half,-.49f,1.959f,Oak,.119f);
+                for(int j=0;j<3;j++)Box(centre,.245f+.797f*j,-.49f,2*half+.124f,.117f,.12f,Pine);
+                float pitch=(2*half-.265f)/threads;
+                for(int j=0;j<threads;j++)
                 {
-                    float u=2.708f+j*.136f;
+                    float u=centre+(j+.5f-.5f*threads)*pitch;
                     Box(u,.338f,-.493f,.038f,1.548f,.049f,Canvas);
                     m.Drum(u,.158f,-.493f,.054f,.217f,.043f,Terra,5);
-                    Box(u,.397f,-.541f,.133f,.583f,.037f,j%3==0?Straw:textile);
+                    Box(u,.397f,-.541f,pitch*.989f,.583f,.037f,(j+Suite)%3==0?Straw:textile);
                 }
                 for(int j=-2;j<=2;j++)Bar(x-.417f,.812f,-2.43f+j*.068f,x+.257f,.812f,-2.46f+j*.068f,.049f,Straw);
                 Basket(4.162f,.006f,-1.316f,.377f);

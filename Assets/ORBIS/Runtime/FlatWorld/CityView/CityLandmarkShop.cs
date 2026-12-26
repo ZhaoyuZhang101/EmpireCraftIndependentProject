@@ -25,6 +25,8 @@ namespace Orbis.Flat
                 _=>brick[variant%6]
             };
             int trim=spec.Style==Style.East?Slate:Marble;
+            plaster=Tint(plaster,local.Paint.wall,121);
+            trim=Tint(trim,local.Paint.trim,100);
             Box(0,.091f,0,width+.484f,.057f,depth+.575f,Granite);
             Wing(0,ground,0,width,depth,1,shop,plaster,Glass,false,true,bevel);
             float entry=centre-opening*.191f;
@@ -77,6 +79,7 @@ namespace Orbis.Flat
             }
             float at=ground+shop;
             Wing(0,at,0,width,depth,2,domestic,plaster,glazing[variant%6],false,false,bevel);
+            if(!folded)StairHall(-side,-1,at,0,depth,2,domestic,trim);
             for(int floor=0;floor<=2;floor++)
             {
                 float y=at+floor*domestic-.183f;
@@ -86,7 +89,7 @@ namespace Orbis.Flat
                     Beam(new Vector3(side-bevel,y+.086f,front-.077f),
                         new Vector3(side+.077f,y+.086f,front+bevel),.212f,trim);
                 if(!medium || floor>=2)continue;
-                float reach=Mathf.Min(.429f*opening,2.127f);
+                float reach=Mathf.Min(.429f*opening,1.63f+.13f*local.Divisions);
                 Box(centre,y+.328f,front-.224f,reach*1.81f,.127f,.489f,Granite);
                 Box(centre,y+1.059f,front-.436f,reach*1.81f,.052f,.055f,Ink);
                 for(int j=-2;j<=2;j++)
@@ -94,7 +97,8 @@ namespace Orbis.Flat
                 if(near)Planter(centre+reach*.521f,y+.458f,front-.24f,.198f,.518f,variant+floor);
             }
             at+=2*domestic;
-            float topWidth=width-.893f+Rhythm*.237f,topDepth=depth-1.158f-Profile*.161f;
+            float topWidth=width-.893f+Rhythm*.237f+.34f*(local.Opening-1);
+            float topDepth=depth-.923f-Profile*.161f-.54f*local.Overhang;
             int upper=floors-3;
             Box(0,at-.092f,0,width+.137f,.13f,depth+.129f,Coping);
             Wing(0,at+.036f,.064f,topWidth,topDepth,upper,3.004f,SteelLight,Glass,true);

@@ -88,6 +88,36 @@ namespace Orbis.Flat
             await Frames(6);
             Shot("game-street");
             Report(demo.Streets.StreetArchitectureSample());
+            if(FilmOption("-venueDesigns",0)!=0)
+            {
+                await CheckVenueFurnishings();
+                return;
+            }
+            if(FilmOption("-tradeDesigns",0)!=0)
+            {
+                await CheckRegionalWorkplaces();
+                return;
+            }
+            if(FilmOption("-homesteads",0)!=0)
+            {
+                await CheckHomesteads();
+                return;
+            }
+            if(FilmOption("-regionalTowers",0)!=0)
+            {
+                await CheckRegionalTowers();
+                return;
+            }
+            if(FilmOption("-interiorDesigns",0)!=0)
+            {
+                await CheckRegionalRooms();
+                return;
+            }
+            if(FilmOption("-cultures",0)!=0)
+            {
+                await CheckRegionalDwellings();
+                return;
+            }
             int groups=0;
             void Series(string label,Func<int,Mesh> factory,bool owned,bool photograph=false)
             {
@@ -194,7 +224,7 @@ namespace Orbis.Flat
             Report($"{groups} sets × 20 meshes checked by vertex position");
         }
 
-        static void ArchitectureStudio(Mesh[] models,string label)
+        static void ArchitectureStudio(Mesh[] models,string label,bool rooms=false)
         {
             const int cols=5,rows=4,edge=420,width=cols*edge,height=rows*edge;
             var target=RenderTexture.GetTemporary(width,height,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
@@ -220,7 +250,8 @@ namespace Orbis.Flat
                 cmd.ClearRenderTarget(true,true,new Color(.873f,.856f,.795f,0));
                 static Vector4 At(Vector3 v,Vector3 p)=>new Vector4(v.x,v.y,v.z,-Vector3.Dot(v,p));
                 var properties=new MaterialPropertyBlock();
-                var forward=new Vector3(-.58f,-.632f,.822f).normalized;
+                var forward=rooms?new Vector3(-.318f,-1.67f,.82f).normalized:
+                    new Vector3(-.58f,-.632f,.822f).normalized;
                 var right=Vector3.Cross(Vector3.up,forward).normalized;
                 var up=Vector3.Cross(forward,right);
                 for(int i=0;i<models.Length;i++)

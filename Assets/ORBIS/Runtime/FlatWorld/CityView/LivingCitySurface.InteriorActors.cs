@@ -27,6 +27,7 @@ namespace Orbis.Flat
             internal readonly LabourCycle Job;
             internal readonly string Label;
             internal readonly bool Walking, Hidden, Following;
+            internal Chore Mirrored()=>new(-Target.x,Target.z,-Yaw,Job,Label,Target.y,Walking,Hidden,Following);
             internal Chore(float x,float z,float yaw,LabourCycle job,string action,float y=.012f,bool walking=false,bool hidden=false,bool following=false)
             {
                 Target=new Vector3(x,y,z); Yaw=yaw; Job=job; Label=action; Walking=walking; Hidden=hidden; Following=following;
@@ -188,8 +189,6 @@ namespace Orbis.Flat
             return who.Activity;
         }
 
-        partial void DrawUniform(int index,Matrix4x4 model,LabourCycle job);
-
         int DrawBudget => actors.Limit-WalkersDrawn-LabourersDrawn-PortersDrawn-DriversDrawn-TravellersDrawn;
 
         void DrawIndoorStaff()
@@ -210,6 +209,7 @@ namespace Orbis.Flat
                 var r=cast.Person;
                 if (r==null || r.AtWork!=null || r==Keeper || r.Drawn) continue;
                 var duty=interiorUse==CityInteriorUse.Residence ? HouseholdTask(i) : OccupationTask(i);
+                if(homePlan.Mirrors(duty.Target.z,routine==CityInteriorRoutine.Sleep))duty=duty.Mirrored();
                 if (duty.Hidden) {cast.Placed=cast.Present=false;continue;}
                 var previous=cast.At;
                 bool stepping=cast.Placed && !snap;
@@ -268,9 +268,13 @@ namespace Orbis.Flat
                 r.Drawn=true;
                 cast.Label=moving && !duty.Walking ? "走向工位" : duty.Label;
                 var model=Matrix4x4.TRS(at,facing,Vector3.one);
-                actors.Add(r,cast.Slot,model,clock,job,indoor:outside<=0,uniform:ShiftUniform(i));
+                var outfit=DressForShift(i,job,out CityInteriorPart accessory);
+                bool headwear=accessory!=CityInteriorPart.Count && accessory!=CityInteriorPart.Pack;
+                actors.Add(r,cast.Slot,model,clock,job,indoor:outside<=0,uniform:ShiftUniform(i),
+                    uniformCut:outfit,cap:headwear);
+                if(accessory!=CityInteriorPart.Count)
+                    Enqueue(InteriorProp(accessory),model*actors.UniformSocket(r,job,headwear));
                 if(i==0)InteriorPose=LabourPose.Stationary(job);else staffVisible++;
-                DrawUniform(i,model,job);
             }
             InteriorDoor=Mathf.MoveTowards(InteriorDoor,door,streetDelta*4f);
         }

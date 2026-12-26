@@ -52,8 +52,9 @@ namespace Orbis.Flat
             using var actors=new HanTownVillager.StreetArt("Huaxia");
             var prop=new Material(Resources.Load<Shader>("ORBIS/CityStreet"));
             var frame=new CityStreetFrame(nav,cam,site,ppm);
-            var rt=RenderTexture.GetTemporary(w,h,24,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB);
-            var image=new Texture2D(w,h,TextureFormat.RGB24,false);
+            var rt=RenderTexture.GetTemporary(w,h,24,RenderTextureFormat.ARGBHalf,RenderTextureReadWrite.Linear);
+            var image=new Texture2D(w,h,TextureFormat.RGBAHalf,false,true);
+            var video=new Texture2D(w,h,TextureFormat.RGB24,false);
             var projection=GL.GetGPUProjectionMatrix(Matrix4x4.Ortho(-w/(2*ppm),w/(2*ppm),-h/(2*ppm),h/(2*ppm),.1f,80),true);
             var eye=Quaternion.Euler(11,0,0);
             var view=Matrix4x4.Scale(new Vector3(1,1,-1))*Matrix4x4.TRS(Vector3.zero,eye,Vector3.one).inverse;
@@ -108,7 +109,12 @@ namespace Orbis.Flat
                     RenderTexture.active=rt;
                     image.ReadPixels(new Rect(0,0,w,h),0,0,false);
                     RenderTexture.active=old;
-                    File.WriteAllBytes(Path.Combine(Folder,$"work-{k:000}.jpg"),image.EncodeToJPG(98));
+                    // The two street passes write linear light, even in the legacy
+                    // gamma project. Encode once, matching the portrait stills.
+                    var pixels=image.GetPixels();
+                    for(int j=0;j<pixels.Length;j++)pixels[j]=pixels[j].gamma;
+                    video.SetPixels(pixels);video.Apply(false);
+                    File.WriteAllBytes(Path.Combine(Folder,$"work-{k:000}.jpg"),video.EncodeToJPG(98));
                     if(k%48==0)Report($"WORK frame={k} jobs=4 tools={tools} fps={rate}");
                 }
                 Report($"WORK frames={count} 4 residents: till, quarry, forge, dress stone");
@@ -119,6 +125,7 @@ namespace Orbis.Flat
                 RenderTexture.active=old;
                 foreach(var mesh in stands)if(mesh)UnityEngine.Object.Destroy(mesh);
                 UnityEngine.Object.Destroy(image);
+                UnityEngine.Object.Destroy(video);
                 UnityEngine.Object.Destroy(prop);
                 RenderTexture.ReleaseTemporary(rt);
             }

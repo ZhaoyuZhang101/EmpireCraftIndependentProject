@@ -167,6 +167,7 @@ namespace Orbis.Flat
                     for(int i=0;i<2;i++)
                     {
                         float x=i==0?-3.251f:2.766f;
+                        WardHeadwall(x);
                         Box(x,1.299f,3.673f,1.167f,.609f,.136f,InkBlue);
                         Box(x,1.413f,3.593f,1.022f,.386f,.035f,0x223c42);
                         Box(x-.32f,1.35f,3.591f,.141f,.039f,.037f,Teal);
@@ -232,6 +233,7 @@ namespace Orbis.Flat
             // The public benches face each other. Keep both the processional
             // aisle and the space behind the clerk's desk free for actors.
             Rug(0,-1.014f,2.1f,5.048f,textile);
+            CouncilWeave();
             int frame=modern?Rail:Walnut;
             Table(0,1.411f,3.316f,.857f,.916f,modern?Pine:Oak);
             Box(0,.217f,1.011f,3.012f,.584f,.094f,frame);
@@ -256,7 +258,7 @@ namespace Orbis.Flat
                 {
                     float z=.256f-j*1.24f;
                     Stool(s*2.875f,z);
-                    Box(s*3.11f,.423f,z,.098f,.544f,.514f,frame);
+                    ChairBack(s*3.11f,z,true);
                     Box(s*2.863f,.433f,z,.466f,.039f,.435f,textile);
                 }
                 if(sides==0)
@@ -352,6 +354,7 @@ namespace Orbis.Flat
                     Box(-3.668f,.023f,-1.457f,1.248f,1.081f,.993f,accent);
                     Box(-3.668f,1.088f,-1.462f,1.314f,.087f,1.063f,Steel);
                     Box(-3.668f,1.18f,-1.397f,.665f,.352f,.135f,InkBlue);
+                    TicketWindow();
                     for(int i=-1;i<=1;i+=2)
                     {
                         Post(i*2.91f,.591f,2.52f,InkBlue,.092f);

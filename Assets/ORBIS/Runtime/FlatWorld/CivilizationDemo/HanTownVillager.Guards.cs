@@ -54,10 +54,11 @@ namespace Orbis.Flat
                 public Mesh Mesh;
             }
 
-            public Mesh GuardModel(string family, TownGuardRole role) => BuildGuardModel(family, role, 0, null, default);
+            public Mesh GuardModel(string family, TownGuardRole role) => BuildGuardModel(family, role, 0, default);
 
-            private Mesh BuildGuardModel(string family, TownGuardRole role, int appearance, HairMesh hair, Bounds identityBounds)
+            private Mesh BuildGuardModel(string family, TownGuardRole role, int appearance, Bounds identityBounds)
             {
+                family=EquipmentFamily(family);
                 if (guardBytes == null) LoadGuardIndex();
                 if (!guardKits.TryGetValue((family, role), out var kit)) kit = guardKits[("Neutral", role)];
                 if (appearance == 0 && kit.Mesh) return kit.Mesh;
@@ -66,8 +67,8 @@ namespace Orbis.Flat
                 int v = data.ReadInt32(), i = data.ReadInt32();
                 Vector3 lower = Read3(data), upper = Read3(data);
                 if (appearance != 0) { lower = identityBounds.min; upper = identityBounds.max; }
-                var mesh = ReadMesh(data, v, i, lower, upper, family + " · " + role, data.ReadBytes(35),
-                    role == TownGuardRole.Cavalry, appearance, hair, role == TownGuardRole.Infantry);
+                var mesh = Uniform(family,appearance,data,v,i,lower,upper,
+                    role==TownGuardRole.Cavalry,role==TownGuardRole.Infantry,role.ToString());
                 if (appearance == 0) kit.Mesh = mesh;
                 return mesh;
             }

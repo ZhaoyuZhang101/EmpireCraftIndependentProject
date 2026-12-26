@@ -22,38 +22,59 @@ namespace Orbis.Flat
         {
             if(spec.Industrial || spec.Corner!=0 || floors<4 || width<17 || depth<8.5f ||
                 variant%4==3 && spec.Kind!=CityBuildingKind.Slab)return false;
-            int bays=width>35 && variant%2==0?3:2;
-            float alley=Mathf.Min(Mathf.Max(2.31f,width*.104f),4.57f);
-            float span=(width-(bays-1)*alley)/bays;
-            float step=span+alley;
+            // Linear terrace, broad court, unequal pair, split wings or a
+            // narrow central tower. Keep a buildable span on both sides.
+            int plan=WingPlan;
+            int bays=width>35 && variant%2==0 || width>=22 && plan==4?3:2;
+            float alley=Mathf.Clamp(width*(plan==1?.198f:plan==3?.142f:.104f),2.31f,5.6f);
+            float average=(width-(bays-1)*alley)/bays;
+            float bias=Mathf.Min(average-5.12f,average*.338f);
+            float cursor=-width*.5f;
+            int previousLevels=0;
             int garden=spec.Style switch {Style.East=>Spruce,Style.Earth=>0x879544,
                 Style.South=>0x698864,_=>Moss};
             int jamb=spec.Style switch {Style.East=>Slate,Style.South=>Copper,
                 Style.Earth=>Clay,_=>variant%2==1?brick[variant%6]:Granite};
             int skin=spec.Style switch {Style.East=>0xe8e4d7,Style.South=>0xe7cfa7,
                 Style.Earth=>0xcf9d69,_=>variant%2==0?0xc89068:0xd2d3cb};
-            bool sheltered=spec.Style==Style.South || spec.Style==Style.Earth;
+            jamb=Tint(jamb,local.Paint.trim,124);
+            skin=Tint(skin,local.Paint.wall,118);
+            bool sheltered=spec.Style==Style.South || spec.Style==Style.Earth || local.Overhang>.68f;
+            float pentWidth=.805f+.121f*(local.Opening-.74f),pentDepth=.818f-.179f*local.Overhang;
+            float setback=.36f*(1-pentDepth);
             Box(0,y-.081f,0,width+.18f,.137f,depth+.168f,trim,garden);
             y+=.06f;
             for(int i=0;i<bays;i++)
             {
                 int h=(i+variant)%bays;
-                int levels=floors-1-(h==0?0:Mathf.Min(floors-3,1+(h+variant)%3));
-                float x=(i-(bays-1)*.5f)*step;
-                float offset=h==0?0:depth*(variant%2==0?.078f:.118f);
+                int skip=plan==0?0:plan==4 && bays==3?i==1?0:2+i:
+                    h==0?0:plan==1?1:plan==2?floors/2:1+(h+variant)%3;
+                int levels=floors-1-Mathf.Min(floors-3,skip);
+                float weight=bays==3?(i==1?.72f:-.36f):i==0?1:-1;
+                float span=average+weight*bias*(plan==2?1f:plan==3?-.85f:plan==4?.71f:0f);
+                float x=cursor+.5f*span;
+                float walk=cursor-.5f*alley;
+                cursor+=span+alley;
+                float recess=plan==2?.295f:plan==3?.222f:variant%2==0?.078f:.118f;
+                float offset=h==0 || plan==0?0:depth*(recess+.056f*local.Overhang);
                 float z=offset*.5f;
                 float len=depth-offset;
                 float front=z-len*.5f;
                 int tone=h==0?body:skin;
                 int frame=h==0?jamb:trim;
                 float top=y+levels*rise;
-                bool terrace=levels>3 && (i+variant)%2==0;
+                bool terrace=levels>3 && (plan==3 || plan!=0 && (i+variant)%2==0);
                 int regular=levels-(terrace?1:0);
                 Wing(x,y,z,span,len,regular,rise,tone,glass);
+                if(i==0 || i==bays-1)
+                {
+                    int side=i==0?-1:1;
+                    StairHall(x+side*span*.5f,side,y,z,len,regular,rise,frame);
+                }
                 float railHeight=y+regular*rise;
                 if(terrace)
                 {
-                    Wing(x,railHeight,z+.071f*len,span*.835f,len*.722f,1,rise,
+                    Wing(x,railHeight,z+setback*len,span*pentWidth,len*pentDepth,1,rise,
                         Fade(tone,1.061f),glazing[(variant+2)%6]);
                     Box(x,railHeight-.04f,front,span,.262f,.125f,Coping);
                     if(medium)for(int k=-1;k<=1;k++)
@@ -62,14 +83,14 @@ namespace Orbis.Flat
                 float end=span*.5f-.28f;
                 Box(x-end, y,front-.07f,.328f,regular*rise,.213f,frame);
                 Box(x+end, y,front-.07f,.328f,regular*rise,.213f,frame);
-                int band=spec.Style==Style.East?4:3;
+                int band=local.Divisions>=5?4:3;
                 for(int k=0;k<regular;k++)
                 {
                     float at=y+k*rise;
-                    bool longRail=sheltered || (k+h)%band==0;
+                    bool longRail=sheltered || plan==0 || (k+h)%band==0;
                     if(!medium && !longRail)continue;
                     float size=longRail?span-.8f:Mathf.Min(3.51f,span*.55f);
-                    float cx=x+(longRail?0:(span-size-.9f)*(k%2==0?.49f:-.49f));
+                    float cx=x+(longRail?0:(span-size-.9f)*((plan==3?i:k)%2==0?.49f:-.49f));
                     if(medium)
                     {
                         Balcony(cx,at,front,size,-1,trim,k+h+variant);
@@ -84,27 +105,15 @@ namespace Orbis.Flat
                     else if((i+k)%5==0 && spec.Style==Style.East)
                         Box(cx,at+2.421f,front-.583f,size,.18f,1.072f,Slate,Steel);
                 }
-                float aw=span*(terrace?.835f:1),ad=len*(terrace?.722f:1);
-                float az=z+(terrace?.071f*len:0);
+                float aw=span*(terrace?pentWidth:1),ad=len*(terrace?pentDepth:1);
+                float az=z+(terrace?setback*len:0);
                 Box(x,top-.072f,az,aw+.294f,.246f,ad+.31f,
                     spec.Style==Style.East?Steel:trim,(variant+i)%3==0?garden:Coping);
-                Machinery(x,top+.174f,az+ad*.141f,aw*.398f,ad*.34f,.984f,Granite);
-                if(medium)
-                {
-                    if(spec.Style==Style.West && h==0)
-                    {
-                        Box(x,top+.178f,az-.227f*ad,aw*.722f,.154f,.92f,DeepGlass);
-                        if(near)for(int k=-2;k<=2;k++)
-                            Box(x+k*.151f*aw,top+.333f,az-.227f*ad,.076f,.093f,.93f,SteelLight);
-                    }
-                    else
-                        for(int k=-1;k<=1;k+=2)
-                            Planter(x+k*aw*.319f,top+.174f,az-.263f*ad,.44f,1.075f,k+3+h);
-                }
+                CommunalRoof(x,top+.174f,az,aw,ad,frame,(CrownPlan+i)%4);
+                int shared=Mathf.Max(1,Mathf.Min(Mathf.Min(previousLevels,levels),floors-3));
+                previousLevels=levels;
                 if(i==0)continue;
-                float walk=x-step*.5f;
                 // Glazed stairwell on the rear half, communal court in front.
-                int shared=Mathf.Max(1,Mathf.Min(levels,floors-3));
                 Wing(walk,y,.21f*depth,alley-.048f,depth*.495f,shared,rise,frame,DeepGlass,true);
                 Box(walk,y+.064f,-.21f*depth,alley-.15f,.103f,.411f*depth,Granite,0xdbc7a0);
                 Planter(walk,y+.169f,-.314f*depth,Mathf.Min(.81f,alley*.31f),2.422f,i+variant);

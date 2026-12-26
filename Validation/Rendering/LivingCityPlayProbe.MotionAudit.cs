@@ -120,19 +120,28 @@ namespace Orbis.Flat
             Check(engine,"no shared A* for the inspected room");
             int routes=0,points=0;
             for(int era=0;era<=5;era++)
+            for(int variant=0;variant<20;variant++)
             {
-                var art=new CityInteriorArt(CityInteriorUse.Residence,era,TownArchitecture.AcademyStyle.Huaxia,
-                    1357,1,1,false,era==0?16:0);
+                float entry=variant%5==4?(variant%10==9?-2.9f:2.9f):0;
+                int level=era>1 && variant%2==0 && entry==0?2:1;
+                string family=variant switch {0=>"Huaxia",6=>"Japan",12=>"Arab",18=>"Viking",9=>"Zulu",14=>"Roma",
+                    _=>TownArchitecture.SectionFamilies()[(variant+era*3)%TownArchitecture.SectionFamilies().Length]};
+                var art=new CityInteriorArt(CityInteriorUse.Residence,era,TownArchitecture.ResolveAcademyStyle(family),
+                    (uint)(1360+variant-(level-1)*7),level,era>1?2:1,false,era==0 && entry==0?16:0,entry,family:family);
+                Check(ResidentialStyle.Interior((uint)(1360+variant-(level-1)*7),level)==variant,"interior design drift");
+                Check(entry==0 || !art.Plan.FlipFront,"offset door reflection");
                 var scale=era==0?new Vector3(.68f,1,.84f):new Vector3(.88f+era*.06f,1,.94f);
                 var mesh=art.Furnish(scale.x,scale.z);
                 using var floor=art.Survey(engine,scale);
                 UnityEngine.Object.Destroy(mesh);
                 var start=era==0?new Vector3(-.1f,.012f,1.4f):new Vector3(-1.6f,.012f,2.2f);
                 var end=era==0?new Vector3(-2.7f,.012f,1.4f):new Vector3(1.3f,.012f,.8f);
+                start=art.Plan.Point(start);
+                end=art.Plan.Point(end);
                 foreach(bool back in new[]{false,true})
                 {
                     var route=floor.Start(back?end:start,back?start:end);
-                    Check(route!=null,"missing furniture obstacle E"+era);
+                    Check(route!=null,$"missing furniture obstacle E{era} {family} {variant}");
                     await Wait(()=>route.Steps!=null,"indoor A* E"+era,5);
                     Check(route.Steps.Length>=3,"no furniture detour E"+era);
                     var a=back?end:start;
@@ -142,7 +151,7 @@ namespace Orbis.Flat
                         {
                             var p=Vector3.Lerp(a,b,i/40f);
                             if(era==0)
-                                Check(new Vector2(p.x-HearthPlan.PotX,p.z-HearthPlan.PotZ).magnitude>.72f,
+                                Check(new Vector2(art.Plan.Point(p).x-HearthPlan.PotX,p.z-HearthPlan.PotZ).magnitude>.72f,
                                     "path through hearth");
                             else Check(Mathf.Abs(Mathf.Abs(p.x)-.762f)>.155f || p.z<1.104f,
                                 $"path through a divider E{era} {p}");

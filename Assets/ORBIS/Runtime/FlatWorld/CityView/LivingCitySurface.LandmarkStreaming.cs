@@ -138,9 +138,9 @@ namespace Orbis.Flat
         // only the two existing slots and at most one start and one upload.
         void PrepareSkylineEntrance()
         {
-            if(skylineRise<=0 || drewLots || districtOwner!=null || modelFrame==Time.frameCount)return;
+            if(skylineRise<=0 || drewLots || districtOwner!=null)return;
             skylineUploads=0;
-            if(frame.PixelsPerMetre<=2.65f ||
+            if(frame.PixelsPerMetre<2.15f ||
                 skylineBytes>=SkylineReturnBudget || skylineResidents.Count>=SkylineReturnCount)return;
             bool free=false;
             SkylineJob ready=null;
@@ -150,7 +150,9 @@ namespace Orbis.Flat
                 else if(job.Pending.IsCompleted && (ready==null || job.Seen<ready.Seen))ready=job;
             }
             if(free && !skylineEntranceDone)QueueSkylineEntrance();
-            if(ready==null)return;
+            // A house can use this frame's one upload while a tower is
+            // meshed on the worker. Wait only for a spare upload slot.
+            if(ready==null || modelFrame==Time.frameCount)return;
             var completed=ready.Pending;
             ready.Pending=null;
             if(!completed.IsCompletedSuccessfully)
@@ -178,7 +180,8 @@ namespace Orbis.Flat
                 if(!frame.Visible(pos+Vector3.up*(.5f*h),((float)b.Width+(float)b.Depth+h)*.6f))continue;
                 // Use the initial (no hysteresis) level, including level zero
                 // for the off-screen caster that protects the first fade.
-                int level=SkylineInView(frame,b,pos,h)?frame.PixelsPerMetre>SkylineNearEnter?2:1:0;
+                int level=frame.PixelsPerMetre>2.65f && SkylineInView(frame,b,pos,h)
+                    ? frame.PixelsPerMetre>SkylineNearEnter?2:1 : 0;
                 var spec=SkylineSpec(b,CityStreetHouses.Variant(b.Centre),level);
                 if(skylineModels.ContainsKey(spec.Key))continue;
                 RefineModel(spec);

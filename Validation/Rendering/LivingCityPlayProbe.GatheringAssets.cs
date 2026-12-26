@@ -64,7 +64,7 @@ namespace Orbis.Flat
                 data.BaseStream.Position+=clips*12+palette*16;
                 var at=(int)data.BaseStream.Position;
                 int size=n*56+indices*2;
-                if(at!=baseOffset || size!=baseBytes || n!=baseVertices || indices!=baseIndices ||
+                if(n<=0 || indices<=0 || low.y>=high.y || controls!=CivilianHandles ||
                     data.BaseStream.Length-at-size!=frames*controls*48)
                     throw new InvalidDataException("wrong body or action range");
                 for(int i=0;i<sockets.Length;i++)
@@ -79,10 +79,11 @@ namespace Orbis.Flat
                 Model("Huaxia",0,false,out _,out _,out _);
                 if(!loaded && original)throw new InvalidDataException("palette query created a body");
                 Model("Huaxia",0,true,out var mesh,out _,out _);
-                if(!mesh || mesh.vertexCount!=n || mesh.GetIndexCount(0)!=indices ||
-                    mesh.bounds.center!=(high+low)*.5f || mesh.bounds.size!=high-low+Vector3.one*.04f)
-                    throw new InvalidDataException("wrong base model after first use");
-                return $"base={n}/{indices} sockets={sockets.Length}";
+                var sewn=new ResidentPattern("Huaxia",0,true);
+                if(!mesh || mesh.vertexCount!=sewn.Points.Length || mesh.GetIndexCount(0)!=sewn.Faces.Length ||
+                    mesh.vertexCount==n || !Array.TrueForAll(sewn.Points,mesh.bounds.Contains))
+                    throw new InvalidDataException("wrong sewn model after first use");
+                return $"base={mesh.vertexCount}/{mesh.GetIndexCount(0)} sockets={sockets.Length}";
             }
 
             internal int VerifyStagedArt()
@@ -99,24 +100,33 @@ namespace Orbis.Flat
             internal string CheckWardrobeRanges()
             {
                 if(identityCache==null)LoadIdentities();
+                // No runtime path decompresses legacy heads or garments.
+                // Verify the archive directory independently, then compare
+                // the retained bounds against the same source bytes.
                 var all=IdentityFile().bytes;
-                int ranges=0,max=0;
-                void Compare(int offset,int length)
+                using var input=new BinaryReader(new MemoryStream(all,false));
+                input.ReadInt32();
+                int entries=input.ReadInt32(),bands=input.ReadInt32();
+                input.BaseStream.Position+=bands*19*4;
+                if(entries==0 || entries!=identityOutfits.Count || bands!=shapeHeights.Length)
+                    throw new InvalidDataException("wrong garment directory size");
+                for(int i=0;i<entries;i++)
                 {
-                    var slice=ReadIdentityRange(offset,length);
-                    if(!slice.AsSpan(0,length).SequenceEqual(all.AsSpan(offset,length)))
-                        throw new InvalidDataException($"changed resident payload at {offset}");
-                    ranges++;
-                    max=Math.Max(max,length);
+                    var item=identityOutfits[(input.ReadString(),input.ReadByte())];
+                    for(int k=0;k<2;k++)
+                    {
+                        int offset=input.ReadInt32(),length=input.ReadInt32();
+                        if(offset<0 || length<=0 || offset>all.Length-length)
+                            throw new InvalidDataException("invalid garment archive range");
+                    }
+                    foreach(var b in item.UniformBounds)
+                    {
+                        var lo=Read3(input);var hi=Read3(input);
+                        if(b.center!=(lo+hi)*.5f || b.size!=hi-lo)
+                            throw new InvalidDataException("wrong military attachment envelope");
+                    }
                 }
-                foreach(var outfit in identityOutfits.Values)
-                {
-                    Compare(outfit.ClothingOffset,outfit.ClothingSize);
-                    Compare(outfit.HairOffset,outfit.HairSize);
-                }
-                if(ranges==0 || identitySlice.Length>Math.Max(max,65536))
-                    throw new InvalidDataException("unbounded wardrobe scratch storage");
-                return $"identity ranges={ranges} longest={max} scratch={identitySlice.Length} file={all.Length} {CheckBaseModel()}";
+                return $"identity records={entries} bands={bands} file={all.Length} {CheckBaseModel()}";
             }
         }
 

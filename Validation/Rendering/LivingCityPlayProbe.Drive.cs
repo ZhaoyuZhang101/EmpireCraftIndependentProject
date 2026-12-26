@@ -713,6 +713,7 @@ namespace Orbis.Flat
                         if(Mode=="TraceDrive")CityMapLayer.MeasurePublications=true;
 #endif
                         double cold=await MeasureStep(s,ppt,2.35f,"cold-entry");
+                        if(Mode=="TraceDrive")Report(demo.Streets.CheckLotArrival());
 #if UNITY_EDITOR
                         if(Mode=="TraceDrive")
                         {

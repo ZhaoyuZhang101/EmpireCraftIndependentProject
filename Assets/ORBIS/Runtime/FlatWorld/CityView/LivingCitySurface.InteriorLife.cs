@@ -29,6 +29,11 @@ namespace Orbis.Flat
         }
         void Put(Piece piece,Vector3 at,Quaternion rotation,Vector3 scale)
         {
+            if(homePlan.Mirrors(at.z,piece==Piece.Quilt))
+            {
+                at.x=-at.x;
+                if(piece==Piece.Screen)rotation=Quaternion.Euler(0,180,0)*rotation;
+            }
             Enqueue(InteriorProp(piece),bay*Matrix4x4.TRS(at,rotation,scale));
             InteriorMovingParts++;
         }
@@ -53,50 +58,42 @@ namespace Orbis.Flat
             _=>0
         };
 
-        partial void DrawUniform(int index,Matrix4x4 model,LabourCycle job)
+        // Uniforms follow the sewn mesh all the way through sitting, bending
+        // and reaching. Only rigid headwear and cargo need a separate draw.
+        ResidentUniform DressForShift(int index,LabourCycle job,out Piece accessory)
         {
+            accessory=Piece.Count;
             var resident=staff[index].Person;
-            if (resident.AgeClass!=0 || resident.Record!=null) return;
-            bool delivery=(index==1 && interiorUse==CityInteriorUse.Parcel ||
-                index==4 && plan.Era>=5 && interiorUse is CityInteriorUse.Restaurant or CityInteriorUse.Coffee or CityInteriorUse.Bakery);
+            if(resident.AgeClass!=0 || resident.Record!=null || job==LabourCycle.Rest)return default;
+            bool delivery=index==1 && interiorUse==CityInteriorUse.Parcel ||
+                index==4 && interiorUse is CityInteriorUse.Restaurant or CityInteriorUse.Coffee or CityInteriorUse.Bakery;
             if(delivery && plan.Era>=5)
             {
-                Enqueue(InteriorProp(Piece.Pack),model*actors.UniformSocket(resident,job));
-                return;
+                accessory=Piece.Pack;
+                return ResidentUniform.Work;
             }
             bool orderly=index>=4 && interiorUse==CityInteriorUse.Hospital;
             bool assistant=index==2 && interiorUse==CityInteriorUse.Apothecary;
-            if (resident.Outside01>.04f || LabourPose.Seated(job) || job==LabourCycle.Rest || index>1 && !orderly && !assistant)return;
-            var chest=model*actors.UniformSocket(resident,job);
+            if(index>1 && !orderly && !assistant || resident.Outside01>.04f)return default;
             switch(interiorUse)
             {
                 case CityInteriorUse.Apothecary when index!=1:
                 case CityInteriorUse.FishShop:case CityInteriorUse.TeaHouse when TeaKitchen:
-                    Enqueue(InteriorProp(Piece.Apron),chest);
-                    break;
+                    return ResidentUniform.Apron;
                 case CityInteriorUse.Bakery:case CityInteriorUse.Coffee:case CityInteriorUse.Restaurant:
-                    Enqueue(InteriorProp(Piece.Apron),chest);
-                    if(index==0 && plan.Era>=3 && interiorUse!=CityInteriorUse.Coffee)
-                        Enqueue(InteriorProp(Piece.Chef),model*actors.UniformSocket(resident,job,true));
-                    break;
-                case CityInteriorUse.Athletics:
-                    Enqueue(InteriorProp(index==0?Piece.JerseyBlue:Piece.JerseyRed),chest);break;
-                case CityInteriorUse.Concert:
-                    Enqueue(InteriorProp(Piece.EveningSuit),chest);break;
-                case CityInteriorUse.Hospital:
-                    if(index==0 || orderly)
-                    {
-                        Enqueue(InteriorProp(Piece.Medic),chest);
-                        Enqueue(InteriorProp(Piece.ScrubCap),model*actors.UniformSocket(resident,job,true));
-                    }
-                    break;
+                    if(index==0 && plan.Era>=3 && interiorUse!=CityInteriorUse.Coffee)accessory=Piece.Chef;
+                    return ResidentUniform.Apron;
+                case CityInteriorUse.Athletics:return index==0?ResidentUniform.Home:ResidentUniform.Away;
+                case CityInteriorUse.Concert:return ResidentUniform.Formal;
+                case CityInteriorUse.Hospital when index==0 || orderly:
+                    accessory=Piece.ScrubCap;
+                    return ResidentUniform.Medic;
                 case CityInteriorUse.Factory:case CityInteriorUse.Construction:case CityInteriorUse.Parcel:
-                    Enqueue(InteriorProp(Piece.Overalls),chest);
-                    if(plan.Era>=4 && interiorUse!=CityInteriorUse.Parcel)
-                        Enqueue(InteriorProp(Piece.Cap),model*actors.UniformSocket(resident,job,true));
-                    break;
+                    if(plan.Era>=4 && interiorUse!=CityInteriorUse.Parcel)accessory=Piece.Cap;
+                    return ResidentUniform.Work;
                 case CityInteriorUse.StoneYard:case CityInteriorUse.Forge:case CityInteriorUse.Carpentry:
-                    Enqueue(InteriorProp(Piece.Overalls),chest);break;
+                    return ResidentUniform.Work;
+                default:return default;
             }
         }
 
@@ -108,7 +105,7 @@ namespace Orbis.Flat
             bool modern=roomEra>=5 || roomEra==4 && interiorUse is not (CityInteriorUse.Residence or CityInteriorUse.Civic);
             var bulb=standing ? Piece.Candle : modern ? Piece.Pendant:Piece.Amber;
             Put(bulb,local,Quaternion.identity,Vector3.one*(.48f+.52f*t));
-            AddLantern(bay.MultiplyPoint3x4(local+Vector3.up*.17f),radius*(.42f+t*.58f));
+            AddLantern(bay.MultiplyPoint3x4(homePlan.Point(local)+Vector3.up*.17f),radius*(.42f+t*.58f));
             InteriorLights++;
         }
         void Steam(float x,float y,float z,float size=1)
@@ -126,7 +123,7 @@ namespace Orbis.Flat
             float heat=1+.141f*Mathf.Sin(streetTime*12.13f)+.084f*Mathf.Sin(streetTime*19.04f);
             var local=new Vector3(x,y,z);
             Put(Piece.Flame,local,Quaternion.identity,new Vector3(scale,scale*heat,scale));
-            AddLantern(bay.MultiplyPoint3x4(local+Vector3.up*.34f),2.51f*scale*heat);
+            AddLantern(bay.MultiplyPoint3x4(homePlan.Point(local)+Vector3.up*.34f),2.51f*scale*heat);
             InteriorLights++;
         }
         void Spark(float x,float y,float z,float t)
@@ -211,7 +208,7 @@ namespace Orbis.Flat
                 if(roomEra>=5)
                 {
                     Put(Piece.Screen,4.166f,.81f,-1.36f);
-                    AddLantern(bay.MultiplyPoint3x4(new Vector3(3.944f,1.27f,-1.43f)),1.92f+.176f*Mathf.Sin(streetTime*7));
+                    AddLantern(bay.MultiplyPoint3x4(homePlan.Point(new Vector3(3.944f,1.27f,-1.43f))),1.92f+.176f*Mathf.Sin(streetTime*7));
                     InteriorLights++;
                 }
                 else if(roomEra==1)

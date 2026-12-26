@@ -14,6 +14,7 @@ namespace Orbis.Flat
         internal void SetEpochUniform(EeUnitSpec spec)
         {
             if (spec == null || (epochLease != null && epochLease.Key.Item2 == spec.Id)) return;
+            EndLabour();
             SetNightWatchTorch(false);
             ClearWallPose();
             var next = assets.AcquireEpoch(cultureFamily, spec, AppearanceIndex);
@@ -24,6 +25,7 @@ namespace Orbis.Flat
             dutyLease = null;
             GuardRole = spec.Line == EeUnitLine.CavalryArmor ? TownGuardRole.Cavalry
                 : spec.Line == EeUnitLine.RangedAntiArmor ? TownGuardRole.Archer : TownGuardRole.Infantry;
+            if(residentEra>=0)ApplyLifeLook();
             SetMotion(travelSpeed, requestedWork);
         }
 
@@ -57,6 +59,7 @@ namespace Orbis.Flat
 
             public EpochLease AcquireEpoch(string family, EeUnitSpec spec, int appearance)
             {
+                family=EquipmentFamily(family);
                 if (guardBytes == null) LoadGuardIndex();
                 if (epochWardrobe == null) OpenEpochWardrobe();
                 if (!epochRecords.TryGetValue((family, spec.Id), out var record))
@@ -71,19 +74,9 @@ namespace Orbis.Flat
                     using var data = new BinaryReader(new BufferedStream(new DeflateStream(packed, CompressionMode.Decompress), 32768));
                     int vertices = data.ReadInt32(), indices = data.ReadInt32();
                     Vector3 lower = Read3(data), upper = Read3(data);
-                    HairMesh hair = null;
-                    if (appearance != 0)
-                    {
-                        if (identityCache == null) LoadIdentities();
-                        var outfit = identityOutfits[(family, appearance)];
-                        using var style = IdentityData(outfit.HairOffset, outfit.HairSize);
-                        hair = new HairMesh(style);
-                        lower -= Vector3.one * .12f;
-                        upper += Vector3.one * .12f;
-                    }
-                    var mesh = ReadMesh(data, vertices, indices, lower, upper, $"{family} · {spec.Id} · {appearance}",
-                        data.ReadBytes(35), spec.Line == EeUnitLine.CavalryArmor, appearance, hair,
-                        spec.Line == EeUnitLine.MeleeInfantry);
+                    if (appearance!=0 && identityCache==null) LoadIdentities();
+                    var mesh=Uniform(family,appearance,data,vertices,indices,lower,upper,
+                        spec.Line==EeUnitLine.CavalryArmor,spec.Line==EeUnitLine.MeleeInfantry,spec.Id.ToString());
                     lease = new EpochLease { Key = key, Mesh = mesh };
                     epochMeshes.Add(key, lease);
                 }

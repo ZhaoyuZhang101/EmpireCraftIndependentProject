@@ -34,7 +34,16 @@ namespace Orbis.Flat
     {
         static async Task CheckResidentVariants()
         {
+            if(FilmOption("-turntable",0)!=0){await RecordResidentTurntable();return;}
+            if(FilmOption("-lookbook",0)!=0){await CheckLookbook();return;}
+            if(FilmOption("-fittings",0)!=0){await CheckResidentFittings();return;}
+            if(FilmOption("-portraits",0)!=0)
+            {
+                await CheckStreetPortraits();
+                return;
+            }
             if(FilmOption("-motionFilm",0)==1){await RecordWorkReel();return;}
+            CheckResidentSeams();
             const int n=HanTownVillager.TailoringCount;
             uint[] seeds=new uint[n];
             for(uint i=1;i<2048;i++)seeds[HanTownVillager.TailoringFor(i)]=i;
@@ -154,6 +163,33 @@ namespace Orbis.Flat
                             if(Math.Abs(c.r-back.r)+Math.Abs(c.g-back.g)+Math.Abs(c.b-back.b)>18)count++;
                         }
                         min=Math.Min(min,count);
+                    }
+                    if(sheet==5)
+                    {
+                        // Hair / skin samples on the dark-haired near-camera
+                        // sheet. Check both mirror parts and the low brush cut.
+                        int worst=0;
+                        for(int j=0;j<10;j++)
+                        {
+                            int cx=80+j*160,top=0,exposed=0;
+                            for(int y=height-1;y>=height-165 && top==0;y--)
+                            for(int x=cx-39;x<cx+39;x++)
+                            {
+                                var p=pixels[y*width+x];
+                                if(Math.Abs(p.r-back.r)+Math.Abs(p.g-back.g)+Math.Abs(p.b-back.b)>30)
+                                {top=y;break;}
+                            }
+                            Check(top>0,"empty portrait "+j);
+                            for(int y=top-11;y<=top-2;y++)
+                            for(int x=cx-39;x<cx+39;x++)
+                            {
+                                var p=pixels[y*width+x];
+                                if(p.r>100 && p.r>p.b*1.45f && p.r>p.g+15)exposed++;
+                            }
+                            worst=Math.Max(worst,exposed);
+                        }
+                        Report($"CROWN 10 dark-haired residents, peak skin pixels={worst}");
+                        Check(worst<8,"visible scalp on a modern resident");
                     }
                     string name=sheet==6?"residents-20-male":sheet==7?"residents-20-female":"residents-era"+era;
                     File.WriteAllBytes(Path.Combine(Folder,name+".png"),printable.EncodeToPNG());

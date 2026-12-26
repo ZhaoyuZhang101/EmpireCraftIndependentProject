@@ -82,7 +82,7 @@ Shader "ORBIS/Civilization/Han RT Studio"
         float remapPigment(float row, float4 look)
         {
             if (row == 2) return look.x;
-            if (row == 6) return look.z;
+            if (row == 6) return (uint)look.z & 255u;
             return row;
         }
 
@@ -125,7 +125,7 @@ Shader "ORBIS/Civilization/Han RT Studio"
         {
             clip(visiblePart(i.part.w, i.look.w));
             half3 n = normalize(i.worldNormal) * (front ? 1.0h : -1.0h);
-            float rawRow = front ? i.part.y : i.part.z;
+            float rawRow = front || i.part.w>=24 ? i.part.y : i.part.z;
             float row = remapPigment(rawRow, i.look);
             float3 p = i.fabric.xyz;
             if (i.part.w == 1 && frac(p.z / .05 + atan2(p.x, p.y) * (.9 / 6.2831853)) < .3) row = 9;
@@ -133,6 +133,7 @@ Shader "ORBIS/Civilization/Han RT Studio"
             if (i.part.w == 3) row = facePigment(p, i.look.x, i.look.y);
 
             float4 pigment = palette(row, 2);
+            if(i.part.w>=24) pigment.rgb=hanResidentColour(i.part,p,i.look,pigment.rgb,palette(i.look.x,2).rgb);
             half3 albedo = GammaToLinearSpace(GongbiPigment(pigment.rgb));
 
             // Optional faction/royal/school robe tint on garment tunic row (row 6) preserving shading luminance!

@@ -195,7 +195,7 @@ namespace Orbis.Flat
             roomRotation=Quaternion.LookRotation(Vector3.Dot(back,frame.Forward)<0 ? -back : back,Vector3.up);
             float width=(float)(across?b.Depth:b.Width),depth=(float)(across?b.Width:b.Depth);
             BeginInterior(b,style,width,depth);
-            roomMesh=TownArchitecture.RoyalCourtHallMesh(style,true);
+            roomMesh=TownArchitecture.CityRoyalHallMesh(style,family,interiorKey);
             var bounds=roomMesh.bounds;
             lotSize=new Vector3(width,bounds.size.y,depth);
             RoomScale=new Vector3(width/bounds.size.x,1,depth/bounds.size.z);

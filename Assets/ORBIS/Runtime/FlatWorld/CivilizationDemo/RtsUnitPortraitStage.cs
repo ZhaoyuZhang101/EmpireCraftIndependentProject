@@ -79,6 +79,9 @@ namespace Orbis.Flat
             {
                 float baseYaw = arm == RtsArmType.Cavalry ? -48f
                     : arm == RtsArmType.Artillery ? 32f
+                    // Swing the raised barrel clear of the face. This
+                    // changes the portrait only, never the hand socket.
+                    : loadedOrder is EeUnitId.MatchlockPike or EeUnitId.LineMusketeer ? 19f
                     : loadedOrder.HasValue ? -32f : -16f;
                 float sway = Mathf.Sin(animTime * (inCombat ? 2.1f : 0.95f)) * (inCombat ? 6.5f : 4.0f);
                 unitRig.Root.localRotation = Quaternion.Euler(0f, baseYaw + sway, 0f);
@@ -143,12 +146,18 @@ namespace Orbis.Flat
             if (spec != null)
             {
                 float top = unitRig.Actor.PoseMesh.bounds.max.y;
-                float bottom = arm == RtsArmType.Cavalry ? .02f : .42f;
-                var focus = StageOrigin + Vector3.up * ((top + bottom) * .5f);
+                // Epoch portraits show the entire outfit, including the
+                // footwear. Keep the floor level fixed for mounted units.
+                var focus = StageOrigin + Vector3.up * (top * .5f);
                 stageCam.orthographic = true;
-                stageCam.orthographicSize = (top - bottom) * .55f + .08f;
+                stageCam.orthographicSize = top * .548f + .025f;
                 stageCam.transform.position = focus + new Vector3(0f, .36f, -3.2f);
                 stageCam.transform.LookAt(focus, Vector3.up);
+                // The crest is at 2.36 m. In a taller portrait its gold
+                // rim used to appear suspended over a rider or a polearm.
+                float ceiling=top*.5f+stageCam.orthographicSize+.08f;
+                if(backdropGo && ceiling>2.36f)
+                    backdropGo.transform.localScale=new Vector3(1,ceiling/2.36f,1);
                 return;
             }
 

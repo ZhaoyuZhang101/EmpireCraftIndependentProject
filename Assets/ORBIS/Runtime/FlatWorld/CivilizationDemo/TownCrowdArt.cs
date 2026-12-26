@@ -100,6 +100,8 @@ namespace Orbis.Flat
                 return true;
             }
 
+            readonly TownArchitecture.CultureStyle streetRegion;
+
             internal StreetArt(string family, Outfits pending=null)
             {
                 assets ??= new SharedAssets();
@@ -109,6 +111,7 @@ namespace Orbis.Flat
                     assets.Model(family, 0, false, out _, out _, out string name);
                     string normalized = name == "Han RT" ? "Huaxia" : name;
                     wardrobeFamily=normalized;
+                    streetRegion=TownArchitecture.StyleOf(normalized);
                     Load(normalized,pending);
                     for (int style = 0; style < 6; style++)
                     {
@@ -121,23 +124,20 @@ namespace Orbis.Flat
                 catch { Dispose(); throw; }
             }
 
-            // Keep Resources and mesh uploads on the Unity thread. The job
-            // owns two compressed byte ranges and only returns managed arrays.
+            // Only the final fit against the shared socket curves and the
+            // GPU upload need to run on Unity's main thread.
             void Load(string family,Outfits pending)
             {
                 var pair=pending!=null && pending.Family==family
                     ? pending.Result()
                     : new Outfits(family,false).Result();
-                foreach(var item in pair)
+                assets.PrepareShapes();
+                for(int i=0;i<pair.Length;i++)
                 {
-                    var batch=batches[item.Look & 1];
-                    batch.Shape=item.Look;
-                    var mesh=batch.Mesh=new Mesh { name=family+" · street "+item.Look, vertices=item.Points, normals=item.Normals };
-                    mesh.SetUVs(0,item.Parts);mesh.SetUVs(1,item.Fabrics);
-                    mesh.SetTriangles(item.Faces,0,false);
-                    mesh.bounds=new Bounds((item.Lo+item.Hi)*.5f,item.Hi-item.Lo+Vector3.one*.04f);
-                    mesh.UploadMeshData(true);
-                    batch.Triangles=item.Faces.Length/3;
+                    var batch=batches[i];
+                    batch.Shape=i;
+                    batch.Mesh=assets.Sew(family,i,pair[i]);
+                    batch.Triangles=pair[i].Faces.Length/3;
                 }
             }
 
@@ -152,7 +152,8 @@ namespace Orbis.Flat
             internal bool Modern;
 
             internal void Add(TownCrowdResident person, int slot, Matrix4x4 matrix, float clock, LabourCycle job=LabourCycle.None,
-                bool indoor=false,int uniform=0,HanTownVillager fieldMember=null,float furrowMetres=-1f)
+                bool indoor=false,int uniform=0,HanTownVillager fieldMember=null,float furrowMetres=-1f,
+                ResidentUniform uniformCut=default,bool cap=false)
             {
                 int sex = person.Female ? 1 : 0;
                 var batch = DetailBatch(sex,person) ?? batches[sex];
@@ -186,8 +187,8 @@ namespace Orbis.Flat
                     // A person keeps skin and beard on migration. Their clothes
                     // follow local tailoring and, when appropriate, their office.
                     if (person.Skin>=0) look.x=person.Skin;
-                    if (!person.Female && person.AgeClass==0) look.y=person.Style%3;
                 }
+                look.y=FacialHair(person.Appearance,person.Female,person.AgeClass);
                 if (special && person.AgeClass==0)
                 {
                     hat=0;
@@ -214,20 +215,26 @@ namespace Orbis.Flat
                 // Outdoor work, transit, walking and callers crossing a doorway
                 // use the same latched city event and the same identity ticket.
                 int era=fieldMember?.fieldEra ?? (Modern && RainEra<4 ? 5 : RainEra);
+                if(person.AgeClass==0 && !special && fieldMember==null)
+                {
+                    if(!Modern)hat=OutdoorHat(streetRegion,person.Profession,person.Appearance,era,hat);
+                    look.y+=100*(int)uniformCut;
+                    if(cap)hat=0;
+                }
                 bool rain=!indoor && RainActive && person.Outside01>0 && GearQueue!=null &&
                     Shelter(person,matrix,job,batch,i,fit,era);
-                bool seated=LabourPose.Seated(job) || job==LabourCycle.Rest;
+                bool seated=LabourPose.Seated(job);
                 bool mantle=rain && (era<2 || !person.RainGearPref.Umbrella);
                 bool regalia=special && detailed && person.AgeClass==0 && GearQueue!=null &&
                     job is LabourCycle.None or LabourCycle.Converse;
                 // A carrier's empty hand, a seated diner and a worker gripping
                 // a tool must never inherit the previous delivery basket.
-                if(indoor || rain || seated || uniform!=0)hat=0;
+                if(indoor || rain || seated || job==LabourCycle.Rest || uniform!=0)hat=0;
                 if(person.HasBasket && job==LabourCycle.None && !indoor && (!rain || mantle))hat+=2;
-                bool headwear=(hat==1 || hat==3) && fit==0 && wardrobeFamily=="Huaxia" ||
+                bool headwear=(hat==1 || hat==3) ||
                     mantle || !Modern && (person.IsRoyal || person.IsOfficial)
-                    || indoor && uniform!=0 || job==LabourCycle.Rest;
-                bool outer=mantle || regalia || uniform!=0 || job==LabourCycle.Rest;
+                    || cap || job==LabourCycle.Rest;
+                bool outer=mantle || regalia || job==LabourCycle.Rest;
                 look.z=TailoringTicket(look.z,person,era,headwear,outer,seated);
                 look.w = PackLookW(hat, person.AgeClass, !indoor && person.Running);
                 batch.Looks[i] = look;

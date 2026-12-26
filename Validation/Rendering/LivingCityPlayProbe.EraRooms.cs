@@ -26,6 +26,7 @@ namespace Orbis.Flat
         internal string SectionInfo => $"{family} {OpenRoom.Kind} E{plan.Era} {roomMesh.name} {InteriorVertices} verts {RoomScale:F2} people={Indoors} sides={OutlineSides} door={doorX:F2} offset={floorOffset:F2}";
         internal int OutlineSides => roundBin?stiltBin?8:12:roomSides;
         internal int RoomAge => roomEra;
+        internal string RoomFamily => family;
         internal int AgeOf(CityBuilding b)=>BuildingEra(b);
         internal bool HasSeparateFacade(CityBuilding old,CityBuilding current)
         {
@@ -35,6 +36,17 @@ namespace Orbis.Flat
                 && details.HalfWidth>0 && details.HalfDepth>0;
         }
         internal bool RoomAligned=>Quaternion.Angle(Alignment(OpenRoom.Axis),roomRotation)<.05f;
+        internal string RoomMeasurement
+        {
+            get
+            {
+                var box=roomMesh.bounds;
+                var centre=floorOffset+Vector3.Scale(box.center,RoomScale);
+                var size=Vector3.Scale(box.size,RoomScale);
+                var angle=Quaternion.Angle(Alignment(OpenRoom.Axis),roomRotation);
+                return $"lot={lotSize:F3} occupied={size:F3} centre={centre:F3} angle={angle:F4}";
+            }
+        }
         internal bool PreservedBase=>foundation && (OpenRoom.Kind!=CityBuildingKind.TownCentre || forecourt);
         internal bool YardActive=>openYard.HasValue;
         internal bool SideEntry(CityBuilding b)=>StreetHouse(b) && CityStreetHouses.TryFittings(
@@ -42,8 +54,74 @@ namespace Orbis.Flat
         internal bool RoomFits()
         {
             if(roundBin || openYard.HasValue)return true;
+            if(roomSides>0 && roomDeck.Sides==0)
+            {
+                bool Fits(Mesh piece)
+                {
+                    if(!piece)return true;
+                    var b=piece.bounds;
+                    var min=floorOffset+Vector3.Scale(b.min,RoomScale);
+                    var max=floorOffset+Vector3.Scale(b.max,RoomScale);
+                    return Mathf.Max(-min.x,max.x)<=lotSize.x*.5f+.001f &&
+                        Mathf.Max(-min.z,max.z)<=lotSize.z*.5f+.001f;
+                }
+                return Fits(roomMesh) && Fits(lowerStorey) && upperWalls.All(Fits);
+            }
             Vector3 size=Vector3.Scale(roomMesh.bounds.size,RoomScale);
             return size.x<=lotSize.x+.15f && size.z<=lotSize.z+.15f;
+        }
+
+        // Two adjacent towns can share the broad wall region yet have
+        // different roofs and windows. Exercise the real HouseMesh lookup
+        // on disposable banks with a deliberately identical address.
+        internal string NeighbourFacades()
+        {
+            var kinds=TownArchitecture.SectionFamilies();
+            var home=plan.Layout.Lots.SelectMany(l=>l.Buildings)
+                .First(b=>b.Kind==CityBuildingKind.House && StreetHouse(b) && b.RuralEra<=0);
+            int v=CityStreetHouses.Variant(home.Centre);
+            int design=CityStreetHouses.Design(v,RoomKey(home));
+            var root=new LivingCitySurface(this){plan=this.plan};
+            var other=new LivingCitySurface(root){plan=this.plan};
+            int shared=0,isolated=0,crossed=0;
+            string first=null;
+            foreach(var f in kinds)
+            foreach(bool detail in new[]{false,true})
+            {
+                root.family=f;
+                root.region=CityStreetHouses.RegionOf(f);
+                root.activeArt=new ModelBank(f,plan.Era);
+                int slot=HouseSlot(home.Kind,design,detail,false);
+                var expected=CityStreetHouses.Build(f,plan.Era,home.Kind,design,detail);
+                root.houses[slot]=expected;
+                try
+                {
+                    foreach(var g in kinds)
+                    {
+                        other.region=CityStreetHouses.RegionOf(g);
+                        if(other.region!=root.region)continue;
+                        other.family=g;
+                        other.activeArt=new ModelBank(g,plan.Era);
+                        var candidate=other.HouseMesh(home,v,detail);
+                        try
+                        {
+                            if(!candidate || (candidate==expected)!=(f==g) ||
+                                other.HouseMesh(home,v,detail)!=candidate)
+                            {
+                                first??=f+" / "+g;
+                                crossed++;
+                            }
+                            else if(f==g)shared++;
+                            else isolated++;
+                        }
+                        finally { if(candidate && candidate!=expected)UnityEngine.Object.Destroy(candidate); }
+                    }
+                }
+                finally { UnityEngine.Object.Destroy(expected); }
+            }
+            if(crossed>0 || isolated==0 || shared!=2*kinds.Length)
+                throw new InvalidOperationException($"Wrong neighbouring facades={crossed} first={first} shared={shared} isolated={isolated}");
+            return $"NEIGHBOURS same style hits={shared} distinct styles in the same wall region={isolated} leaks={crossed}";
         }
     }
 
@@ -90,7 +168,8 @@ namespace Orbis.Flat
                     if(camp?family=="Ojibwe":CityModernModels.StyleOf(family)==CityModernModels.ModernStyle.South)
                         Check(shape.Sides==0,"rectangular lodge misclassified "+family);
                     else Check(shape.Sides>=9,"round cottage misclassified "+family);
-                    var kit=new CityInteriorArt(CityInteriorUse.Residence,0,TownArchitecture.AcademyStyle.Huaxia,11,1,1,polygon:shape.Sides);
+                    var kit=new CityInteriorArt(CityInteriorUse.Residence,0,TownArchitecture.ResolveAcademyStyle(family),
+                        11,1,1,polygon:shape.Sides,family:family);
                     var floor=kit.Furnish();
                     Check(floor.vertexCount>2000 && floor.bounds.size.x<10.5f && floor.bounds.size.z<8.5f,"hut footprint error");
                     UnityEngine.Object.Destroy(floor);
@@ -143,9 +222,9 @@ namespace Orbis.Flat
                 if(street.OpenRoom!=b) street.ToggleRoom(b);
                 await Wait(()=>street.OpenRoom==b && street.InteriorReveal>.999f,"opening "+name,10);
                 await Frames(6);
-                Report(name+" "+street.SectionInfo);
+                Report(name+" "+street.SectionInfo+" "+street.RoomMeasurement);
                 Check(street.InteriorVertices>(street.YardActive?100:1000) && street.InteriorSheltered!=street.YardActive,"room or rain cover "+name);
-                Check(street.RoomAligned && street.RoomFits(),"incorrect orientation or oversized room "+name);
+                Check(street.RoomAligned && street.RoomFits(),"incorrect orientation or oversized room "+name+" "+street.RoomMeasurement);
                 if(expected>=0)Check(street.RoomAge==expected,"wrong period "+name);
                 if(b.Kind is CityBuildingKind.Hall or CityBuildingKind.TownCentre)Check(street.PreservedBase,"lost stone base");
                 if(b.Kind==CityBuildingKind.Store)Check(street.OutlineSides==8,"lost octagonal store");
@@ -177,6 +256,66 @@ namespace Orbis.Flat
             }
             try
             {
+                if(FilmOption("-districtStyles",0)>0)
+                {
+                    CityMapLayer.PreviewEra=2;
+                    await CentreOn(site.Location,unit*6);
+                    await Wait(()=>demo.InStreets && demo.Streets.Site?.Key==site.Key &&
+                        demo.Streets.Plan?.Era==2 && demo.Streets.Paved && demo.Streets.StreetsOpaque,"neighbour style test",90);
+                    Report(demo.Streets.NeighbourFacades());
+                    return;
+                }
+                if(FilmOption("-walkStyles",0)>0)
+                {
+                    // Hold geography, residents and time of day fixed. Only alter the
+                    // QA city's manual architectural style and the roadmap preview.
+                    // Go through the normal catalogue and street renderer so a stale
+                    // street cache cannot hide behind a freshly built studio mesh.
+                    int key=site.Key;
+                    var local=EmpireCraft.Core.CityExtension.GetOrCreate(site.City);
+                    var original=local.map_style;
+                    bool manual=local.map_style_by_hand;
+                    int opened=0;
+                    try
+                    {
+                        local.map_style_by_hand=true;
+                        foreach(var style in TownArchitecture.SectionFamilies().Skip(FilmOption("-skipStyles",0))
+                            .Take(FilmOption("-styleCount",int.MaxValue)))
+                        {
+                            local.map_style=style;
+                            await Wait(()=>demo.FindSiteForCity(key)?.ArchitectureFamily==style,"catalogue "+style,15);
+                            site=demo.FindSiteForCity(key);
+                            for(int era=0;era<=5;era++)
+                            {
+                                CityMapLayer.PreviewEra=era;
+                                await CentreOn(site.Location,unit*6);
+                                await Wait(()=>demo.InStreets && demo.Streets.Site?.Key==key &&
+                                    demo.Streets.RoomFamily==style && demo.Streets.Plan?.Era==era &&
+                                    demo.Streets.Paved && demo.Streets.StreetsOpaque,$"{style} E{era} ready",100);
+                                street=demo.Streets;
+                                var house=street.Plan.Layout.Lots.SelectMany(l=>l.Buildings)
+                                    .Where(b=>b.Width>3.15 && b.Depth>3.15 && b.Construction==0 && b.Facility==null &&
+                                        b.Kind==(era==0?CityBuildingKind.Hut:CityBuildingKind.House) &&
+                                        street.RoomProgram(b)==CityInteriorUse.Residence &&
+                                        (era<4 || !street.Plan.City.IsHistoric(b.Centre)))
+                                    .OrderBy(b=>b.Centre.Length).FirstOrDefault();
+                                Check(house!=null,$"no residential lot {style} E{era}");
+                                string label=$"visit-{style}-E{era}";
+                                await Look(house,label,true,era);
+                                Check(street.RoomFamily==style,"architecture changed during visit "+label);
+                                opened++;
+                            }
+                        }
+                        Check(opened>0,"empty style range");
+                        Report($"WALK styles={opened/6} homes={opened} captures={opened*3}");
+                    }
+                    finally
+                    {
+                        local.map_style=original;
+                        local.map_style_by_hand=manual;
+                    }
+                    return;
+                }
                 for(int era=0;era<=5;era++)
                 {
                     CityMapLayer.PreviewEra=era;

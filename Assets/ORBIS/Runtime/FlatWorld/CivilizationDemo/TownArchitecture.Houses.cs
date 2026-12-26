@@ -231,10 +231,16 @@ namespace Orbis.Flat
             var s=StyleOf(family);
             if(variant==2 && ModernDwelling(s))return null;
             var a=new Form(false);
+            CottageYard(a,s,variant);
+            return a.FinishBuilding("City / cottage yard");
+        }
+
+        static void CottageYard(Form a,CultureStyle s,int variant)
+        {
+            if(variant==2 && ModernDwelling(s))return;
             if(variant!=0)AlternateHouse(a,s,variant,true);
             else if(s==CultureStyle.Huaxia)Cottage(a,true);
             else CottageApron(a,Palette(s));
-            return a.FinishBuilding("City / cottage yard");
         }
 
         static void CottageApron(Form a,Pigments p)

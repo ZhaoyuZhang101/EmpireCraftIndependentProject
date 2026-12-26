@@ -27,7 +27,10 @@ namespace Orbis.Flat
             if(span<.25f)return;
             var y=Vector3.up*bottom;
             Band(a+y,b+y,count*rise,paint);
-            int bays=Mathf.Clamp(Mathf.FloorToInt(span/((shop?3.38f:curtain?3.05f:2.76f)+Rhythm*.223f)),1,26);
+            bool regional=spec.Landmark==CityLandmarkKind.None && !shop;
+            float spacing=(shop?3.38f:curtain?3.05f:2.76f)+Rhythm*.223f;
+            if(regional)spacing*=.76f+.24f*local.Opening;
+            int bays=Mathf.Clamp(Mathf.FloorToInt(span/spacing),1,26);
             float unit=span/bays;
             // At the regional end of the blend one continuous band still
             // indicates every storey. Nearer panes get individual mullions.
@@ -36,6 +39,7 @@ namespace Orbis.Flat
             {
                 float sill=bottom+floor*rise+rise*(shop?.065f:curtain?.139f:.239f);
                 float window=rise*((shop?.748f:curtain?.785f:.558f)+Profile*.025f);
+                if(regional && !curtain)window*=local.Opening;
                 for(int bay=0;bay<bays;bay+=step)
                 {
                     float trim=medium?curtain?.045f:shop?.112f:.5f+.074f*(variant%3):.322f;
@@ -62,7 +66,7 @@ namespace Orbis.Flat
                             }
                         }
                         Beam(left-Vector3.up*.061f,right-Vector3.up*.061f,.148f,Coping);
-                        if(!shop && key%4==0)
+                        if(!shop && key%4==0 && (!regional || index is 0 or 2))
                         {
                             var box=right+outward*.189f-Vector3.up*.343f-tangent*.35f;
                             Block(box,tangent*.384f,Vector3.up*.31f,outward*.193f,0xc3c9c4,Cream);

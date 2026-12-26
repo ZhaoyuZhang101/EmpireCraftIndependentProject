@@ -20,6 +20,8 @@ namespace Orbis.Flat
             if (!spec.Industrial && spec.Style is Style.South or Style.Earth)body=Fade(body,.993f);
             if(spec.Style==Style.Earth && !high && variant%3==1)body=brick[(variant+1)%6];
             int glass=glazing[(variant+1)%6],trim=variant%2==0?Cream:SteelLight;
+            body=Tint(body,local.Paint.wall,spec.Industrial?59:119);
+            trim=Tint(trim,local.Paint.baseStone,91);
             bool curtain=high || !spec.Industrial && variant%6==4;
             float ground=.102f;
             Wing(0,ground,0,width,depth,1,baseHeight,arcade?Slate:Fade(body,.817f),glass,false,true,bevel);
@@ -52,6 +54,7 @@ namespace Orbis.Flat
             int penthouse=floors>=5 && variant%4==1 && !corner ? 1:0;
             int levels=Mathf.Max(0,floors-1-penthouse);
             Wing(0,y,0,width,depth,levels,rise,body,glass,curtain,false,bevel);
+            StairHall(-width*.5f,-1,y,0,depth,levels,rise,trim);
             float roof=y+rise*levels;
             if(corner)
             {
@@ -113,14 +116,15 @@ namespace Orbis.Flat
             }
             if(penthouse>0)
             {
-                width*=.712f;depth*=.734f;
+                width*=.712f+.18f*(local.Opening-1f);
+                depth*=.797f-.138f*local.Overhang;
                 Wing(0,roof,0,width,depth,1,rise,trim,Glass,true);
                 roof+=rise;
             }
             bool pitched=!slab && (spec.Style is Style.West or Style.East) && (variant%4<2 || spec.Industrial);
             if(pitched)
             {
-                float top=roof+Mathf.Min(2.688f,depth*.236f);
+                float top=roof+Mathf.Min(2.688f,depth*.236f)*local.Pitch;
                 float ridge=Mathf.Max(.387f,width*.5f-depth*.301f);
                 float cut=corner?bevel:0;
                 var a=new Vector3(-width*.5f-.159f,roof,-depth*.5f-.159f);
@@ -199,11 +203,39 @@ namespace Orbis.Flat
             int topCount=floors>=10 ? 1+variant%4:0;
             int bodyCount=Mathf.Max(0,floors-baseCount-topCount-1);
             Wing(0,y,0,width,depth,baseCount,rise,wall,glass);
+            StairHall(-width*.5f,-1,y,0,depth,baseCount,rise,wall);
             y+=rise*baseCount;
-            width*=.787f+(variant%4)*.027f;
-            depth*=.729f+(variant%3)*.062f;
+            int plan=WingPlan;
+            width*=(plan==4?.89f:plan==2?.756f:.787f)+(variant%4)*.023f+.22f*(local.Opening-1);
+            depth*=.788f+(variant%3)*.062f-.122f*local.Overhang;
+            if(bodyCount>=11 && width>=8 && depth>=7 && (plan==1 || plan==3 || plan==4))
+            {
+                // Step back along the long axis, the avenue or both. Split
+                // the shaft, so the planted terrace is a real exposed slab.
+                int lower=bodyCount*(plan==1?2:plan==3?3:4)/6;
+                Wing(0,y,0,width,depth,lower,rise,wall,glass,plan==3);
+                TowerEnvelope(width,depth,y,rise,lower,wall);
+                if(variant%4!=3 || spec.Industrial)
+                    StairHall(-width*.5f,-1,y,0,depth,lower,rise,wall);
+                bodyCount-=lower;
+                y+=lower*rise;
+                Box(0,y-.17f,0,width+.62f,.306f,depth+.59f,wall,SteelLight);
+                if(!spec.Industrial)
+                {
+                    if(plan!=3)
+                        for(int j=-1;j<=1;j+=2)
+                            Box(j*.455f*width,y+.126f,0,.094f*width,.642f,.894f*depth,Spruce,Moss);
+                    if(plan!=1)
+                        for(int j=-1;j<=1;j+=2)
+                            Box(0,y+.141f,j*.456f*depth,width*.781f,.631f,.091f*depth,Spruce,Lime);
+                }
+                width*=plan==3?.926f:plan==4?.702f:.751f;
+                depth*=plan==1?.926f:plan==4?.738f:.663f;
+            }
             Wing(0,y,0,width,depth,bodyCount,rise,variant%2==1?Steel:Slate,glass,true);
             TowerEnvelope(width,depth,y,rise,bodyCount,wall);
+            if(variant%4!=3 || spec.Industrial)
+                StairHall(-width*.5f,-1,y,0,depth,bodyCount,rise,wall);
             float crown=y+rise*bodyCount;
             for(int i=-1;i<=1;i+=2)
             for(int j=-1;j<=1;j+=2)
@@ -220,15 +252,28 @@ namespace Orbis.Flat
                 float band=y+rise*(bodyCount/2);
                 Box(0,band-.177f,0,width+.482f,.337f,depth+.463f,Coping);
             }
-            float x=width*.786f,z=depth*.77f;
+            float x=width*(.744f+.073f*local.Pitch),z=depth*(.818f-.112f*local.Overhang);
             Wing(0,crown,0,x,z,topCount,rise,Steel,DeepGlass,true);
             crown+=rise*topCount;
             Box(0,crown,0,x+.356f,.54f,z+.356f,wall);
-            Machinery(0,crown+.54f,0,x*.624f,z*.647f,2.614f,Granite);
-            if(variant%3==0)
+            if(!spec.Industrial && x>=5.2f && z>=4.7f)
+                CommunalRoof(0,crown+.54f,0,x,z,Steel,CrownPlan);
+            else Machinery(0,crown+.54f,0,x*.624f,z*.647f,2.614f,Granite);
+            if(CrownPlan==1)
             {
-                Drum(0,crown+3.322f,0,.368f,3.806f,.149f,SteelLight);
-                Drum(0,crown+7.127f,0,.154f,1.264f,.056f,Slate);
+                float at=-x*.425f;
+                Drum(at,crown+.507f,0,.314f,5.681f,.149f,SteelLight);
+                Drum(at,crown+6.187f,0,.154f,1.264f,.056f,Slate);
+            }
+            else if(CrownPlan==3 && x>5)
+            {
+                for(int sign=-1;sign<=1;sign+=2)
+                {
+                    float xx=x*.471f*sign;
+                    Box(xx,crown+.54f,0,.277f,3.683f,z,wall);
+                    Box(xx,crown+4.21f,0,.304f,.32f,z+.23f,SteelLight);
+                }
+                Box(0,crown+4.19f,z*.288f,x,.313f,.298f,Accent);
             }
         }
     }

@@ -7,7 +7,7 @@ namespace Orbis.Flat
     public static partial class TownArchitecture
     {
         // The numeric order is also the tile order in RegionalRoofs.png.
-        enum CultureStyle
+        internal enum CultureStyle
         {
             Huaxia, Japan, Manzhou, Xizang, Shanhai, China, Aosong, Youmu, WinterCamp,
             India, Arab, Kosher, Persepolis, Egypt, Swahili, Bantu, Zulu, Ojibwe, Aztec,
@@ -50,7 +50,7 @@ namespace Orbis.Flat
             Aliases(CultureStyle.Germanic, "日耳曼");
             Aliases(CultureStyle.Viking, "维京", "維京");
             Aliases(CultureStyle.Slavonic, "斯拉夫");
-            Aliases(CultureStyle.Frankish, "法兰克", "法蘭克");
+            Aliases(CultureStyle.Frankish, "法兰克", "法蘭克", "France");
             Aliases(CultureStyle.Western, "剑与魔法", "劍與魔法");
             Aliases(CultureStyle.Emperor, "帝皇");
             Aliases(CultureStyle.ElfFancy, "精灵幻想", "精靈幻想");
@@ -58,7 +58,7 @@ namespace Orbis.Flat
             return keys;
         }
 
-        static CultureStyle StyleOf(string family)
+        internal static CultureStyle StyleOf(string family)
         {
             if (string.IsNullOrWhiteSpace(family)) return CultureStyle.Neutral;
             family = family.Trim();
@@ -89,7 +89,7 @@ namespace Orbis.Flat
             }
         }
 
-        readonly struct Pigments
+        internal readonly struct Pigments
         {
             public readonly uint wall, beam, roof, trim, baseStone;
             public Pigments(uint wall, uint beam, uint roof, uint trim, uint baseStone)
@@ -98,10 +98,11 @@ namespace Orbis.Flat
             }
         }
 
-        static Pigments Palette(CultureStyle s)
+        internal static Pigments Palette(CultureStyle s)
         {
             switch (s)
             {
+                case CultureStyle.Huaxia:    return new Pigments(0xe1d6bc, 0x783d2d, 0x42535a, 0xa2382e, 0x9c9287);
                 case CultureStyle.Japan:     return new Pigments(0xe4d9bc, 0x4f3c32, 0x505b69, 0xa18769, 0x95918c);
                 case CultureStyle.Manzhou:   return new Pigments(0xa77d52, 0x674734, 0xab925b, 0x9e4531, 0x897969);
                 case CultureStyle.Xizang:    return new Pigments(0xe6dec8, 0x543c35, 0xb69c79, 0x953e32, 0x968777);

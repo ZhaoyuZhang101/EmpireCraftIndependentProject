@@ -25,7 +25,7 @@ namespace Orbis.Flat
             float h=minute*(Mathf.PI/360f),m=minute*(Mathf.PI/30f);
             owner.surface.SetVector(dialId,new Vector4(Mathf.Sin(h),Mathf.Cos(h),Mathf.Sin(m),Mathf.Cos(m)));
         }
-        CityModernModels.ModernStyle? skylineStyle;
+        (CityModernModels.ModernStyle band,TownArchitecture.CultureStyle culture)? skylineStyle;
 
         bool IsSkyline(CityBuilding b) => CityLandmarkSpec.Fits(b,plan.Era);
         float SkylineHeight(CityBuilding b) => IsSkyline(b) ?
@@ -156,19 +156,20 @@ namespace Orbis.Flat
 
         CityLandmarkSpec SkylineSpec(CityBuilding b,int variant,int level)
         {
-            skylineStyle??=CityModernModels.StyleOf(family);
+            skylineStyle??=(CityModernModels.StyleOf(family),TownArchitecture.StyleOf(family));
             int corner=CityLandmarkSpec.NeedsCorner(b)?FrontCorner(b):0;
             bool entry=MetroEntrance(b);
             int line=entry?metro?.For(b)?.Route.Number??0:0;
-            return BlockSpec(plan,b,variant,corner,level,skylineStyle.Value,entry,line);
+            var local=skylineStyle.Value;
+            return BlockSpec(plan,b,variant,corner,level,local.band,entry,line,local.culture);
         }
 
         static CityLandmarkSpec BlockSpec(CityViewResult sheet,CityBuilding b,int variant,int corner,int level,
-            CityModernModels.ModernStyle style,bool entry,int line)
+            CityModernModels.ModernStyle style,bool entry,int line,TownArchitecture.CultureStyle culture)
         {
             uint seed=CityLandmarkPlanner.DoorKey(sheet.City.Site.Seed,b.Centre);
             int look=CityLandmarkSpec.Design(variant,seed);
-            return new CityLandmarkSpec(b,look,corner,level,style,sheet.Era==4,entry,line);
+            return new CityLandmarkSpec(b,look,corner,level,style,sheet.Era==4,entry,line,culture);
         }
 
         void ReleaseSkyline()

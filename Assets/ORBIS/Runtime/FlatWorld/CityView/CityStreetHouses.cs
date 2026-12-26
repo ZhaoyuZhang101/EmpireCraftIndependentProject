@@ -8,7 +8,7 @@ namespace Orbis.Flat
 {
     // Street frontage faces -Z. All dimensions include the eaves and are in city metres.
     // The caller owns the returned mesh and decides how to instance it.
-    internal static class CityStreetHouses
+    internal static partial class CityStreetHouses
     {
         // Animated connections are authored with the wall itself. Roof extents
         // and an asymmetrical porch can move a bounds-based anchor by metres.
@@ -56,7 +56,7 @@ namespace Orbis.Flat
                 storage=MeshBuffers.Rent();
                 try
                 {
-                    house=new House(RegionOf(family),era,kind,variant,detailed,storage);
+                    house=new House(family,era,kind,variant,detailed,storage);
                     house.Prepare();
                 }
                 catch { Dispose(); throw; }
@@ -141,7 +141,7 @@ namespace Orbis.Flat
             internal Vector3 P(float u, float y, float relief = 0) => centre + across * u + Vector3.up * y + normal * relief;
         }
 
-        sealed class House
+        sealed partial class House
         {
             readonly Fittings brackets=new Fittings();
             readonly List<Vector3> vertices, normals;
@@ -159,9 +159,10 @@ namespace Orbis.Flat
             static readonly Color32 Shadow = C(0x392d2a), Linen = C(0xf2dfb3);
             static readonly Vector3 Up = Vector3.up;
 
-            internal House(Region region, int era, CityBuildingKind kind, int variant, bool detailed, MeshBuffers buffers)
+            internal House(string family, int era, CityBuildingKind kind, int variant, bool detailed, MeshBuffers buffers)
             {
-                this.region = region;
+                local=ResidentialStyle.For(family);
+                region=RegionOf(local.Family.ToString());
                 this.kind = kind;
                 this.era = era;
                 design=variant;
@@ -251,13 +252,30 @@ namespace Orbis.Flat
                     paint=v%2==0?0x47706b:east?0x8a5344:0x536579;
                 }
 
+                // Local materials persist as a district changes period.
+                // Only the dyed faces vary; window keys and entry geometry
+                // remain address-based and independent of camera distance.
                 float patina = .94f + ((v * 3 + era+profile) % 5) * .025f;
-                plaster = Tone(C(wall), patina);
-                roof = Tone(C(tile), 1.96f - patina);
-                wood = C(beam);
-                accent = C(paint);
-                stone = terrace || region == Region.Mediterranean ? C(0xba9d7b) : C(0x998775);
-                trim = C(terrace ? 0xf3dbab : 0xefd9b5);
+                var paintSet=local.Paint;
+                float origin=era==1?.29f:era>=4?.37f:.62f;
+                var render=Mix(wall,paintSet.wall,origin);
+                // Mix in the local limewash, ochre, or brick revealed by
+                // wear. A family keeps its material palette across a block.
+                if(design>=6)
+                    render=joinery switch
+                    {
+                        1=>Color32.Lerp(render,C(0xf3ead9),.32f),
+                        2=>Color32.Lerp(render,C((int)paintSet.baseStone),.22f),
+                        3=>Color32.Lerp(render,C(terrace?0xb2613f:timber?0xae684c:0x935a47),.25f),
+                        4=>Color32.Lerp(render,C((int)paintSet.trim),.145f),
+                        _=>render
+                    };
+                plaster=Tone(render,patina);
+                roof=Tone(Mix(tile,paintSet.roof,era==1?.12f:origin),1.96f-patina);
+                wood=Mix(beam,paintSet.beam,origin);
+                accent=Mix(paint,paintSet.trim,origin);
+                stone=Mix(terrace || region==Region.Mediterranean?0xba9d7b:0x998775,paintSet.baseStone,.62f);
+                trim=Mix(terrace?0xf3dbab:0xefd9b5,paintSet.wall,.21f);
                 vertices = buffers.Vertices;
                 normals = buffers.Normals;
                 colours = buffers.Colours;
@@ -269,6 +287,7 @@ namespace Orbis.Flat
             internal void Prepare()
             {
                 Facades();
+                LocalCornice();
                 int roofStart = vertices.Count;
                 if (terrace) RoofTerrace();
                 else PitchedRoof();
@@ -289,7 +308,7 @@ namespace Orbis.Flat
 
             internal Mesh Upload()
             {
-                var mesh = new Mesh { name = $"Street {region} {kind} E{era} V{design} {(detail ? "near" : "mid")}", hideFlags = HideFlags.DontSave };
+                var mesh = new Mesh { name = $"Street {local.Family} {kind} E{era} V{design} {(detail ? "near" : "mid")}", hideFlags = HideFlags.DontSave };
                 mesh.SetVertices(vertices);
                 mesh.SetNormals(normals);
                 mesh.SetColors(colours);
@@ -452,7 +471,10 @@ namespace Orbis.Flat
                                     baseY+=shift;
                                     height-=shift;
                                 }
+                                if(!display)width=Mathf.Min(width*local.Opening,pitch*.69f);
                                 Window(w, u, baseY, width, height, seed, front, display);
+                                if(front && !display && level==floors-1)
+                                    LocalWindow(w,u,baseY,width,height,pitch);
                                 if (era > 1 && detail && front && !display && bay == (doorBay == 0 ? 2 : 0) &&
                                     level == (floors > 1 ? 1 : 0) && (villa || v % 2 == 0))
                                     Flowers(w, u, baseY, width);
@@ -813,8 +835,8 @@ namespace Orbis.Flat
                 bool hip = thatch || (profile==0 ? (villa || east || mediterranean ? v != 0 && v != 3 : v == 4) :
                     profile is 2 or 4 || east && profile==3);
                 bool alongX = hip || east || (profile==0 ? v == 2 || v == 5 || (row && v == 1) : profile!=3);
-                float overX = row ? (east ? .4f : .245f) : east ? .585f : .36f;
-                float overZ = east ? .57f : .36f;
+                float overX = row ? Mathf.Min(.392f,local.Overhang) : local.Overhang;
+                float overZ = local.Overhang*(.92f+.037f*joinery);
                 float length = alongX ? hx + overX : hz + overZ;
                 float span = alongX ? hz + overZ : hx + overX;
                 float ridge = hip ? length * (thatch ? .31f : east ? (v == 1 || v == 5 ? .68f : .48f) : .54f) : length;
@@ -825,6 +847,7 @@ namespace Orbis.Flat
                     if(hip)ridge=length*(profile switch{1=>.266f,2=>.72f,3=>.55f,_=>.182f});
                     rise*=profile switch{1=>1.14f,2=>.854f,3=>1.06f,_=>1.235f};
                 }
+                rise*=Mathf.Lerp(1,local.Pitch,era==5?.68f:1);
                 Vector3 axis = alongX ? Vector3.right : Vector3.forward;
                 Vector3 cross = alongX ? Vector3.forward : Vector3.right;
                 Vector3 origin = new Vector3(0, eave + .135f, CentreZ);
@@ -975,6 +998,7 @@ namespace Orbis.Flat
                         Block(end + Up * .019f, .45f, .025f, .41f, Shadow, Shadow);
                     }
                 }
+                RegionalRidge(origin,axis,cross,rise,ridge,span,hip);
                 if (era>1 && timber && alongX && !villa && v != 4)
                     Dormer(origin, span, rise);
             }
@@ -1124,6 +1148,14 @@ namespace Orbis.Flat
                 }
                 if(kind==3)
                 {
+                    if(era==1)
+                    {
+                        // Sun-dry grain on a raised slatted rack.
+                        Block(o,1.746f,.395f,2.618f,wood,trim);
+                        for(int k=-1;k<=1;k++)
+                            Block(o+new Vector3(0,.396f,k*.832f),1.605f,.128f,.614f,stone,C(0xcf9a4e));
+                        return;
+                    }
                     // Four-sided windcatcher. The louvers are recessed into a
                     // separate collar to keep the skyline legible at street zoom.
                     var column=o+new Vector3(0,0,.48f);
@@ -1195,9 +1227,11 @@ namespace Orbis.Flat
                         Block(deck+new Vector3(j*hx*.264f,.01f,-hz-.167f),.132f,.14f,.163f,wood,wood);
                 }
                 Vector3 stair = deck + new Vector3(hx * (v % 2 == 0 ? .46f : -.46f), .192f, hz * (v==3?.29f:.41f));
-                float vault=1.86f+profile*.137f;
+                float vault=1.894f+profile*.137f+.52f*(local.Pitch-.66f);
                 Block(stair, 2.08f, vault, 2.15f, Tone(plaster, .96f), roof);
                 Block(stair + Up * vault, 2.3f, .18f, 2.37f, trim, Tone(roof, 1.18f));
+                int terraceUse=v==0?0:profile==0?v:1+(v-1+profile)%5;
+                TerraceCrown(stair+Up*(vault+.18f),terraceUse);
                 if(profile>0)
                 {
                     // A clerestory ventilates the stair room. Louvres stop
@@ -1208,12 +1242,6 @@ namespace Orbis.Flat
                         float pitch=1.78f/(joinery+1);
                         Panel(upper,(i-joinery*.5f)*pitch,1.842f,pitch*.801f,vault-1.888f,.031f,Shadow);
                     }
-                    if(profile>=2)
-                        for(int side=-1;side<=1;side+=2)
-                        {
-                            var rail=stair+new Vector3(side*.942f,vault+.18f,0);
-                            Block(rail,.183f,.193f,2.04f,accent,trim);
-                        }
                 }
                 var room = new Wall(new Vector3(stair.x, 0, stair.z - 1.075f), Vector3.back, 2.08f);
                 Panel(room, 0, stair.y, .89f, 1.61f, .032f, wood);
@@ -1241,7 +1269,7 @@ namespace Orbis.Flat
                 Vector3 shade = new Vector3(-stair.x, stair.y, CentreZ - .25f);
                 if(v!=0)
                 {
-                    RooftopUse(shade,profile==0?v:1+(v-1+profile)%5);
+                    RooftopUse(shade,terraceUse);
                     if(detail)
                     {
                         Panel(room,0,stair.y+1.6f,1.13f,.135f,.053f,accent);

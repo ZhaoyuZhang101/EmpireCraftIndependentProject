@@ -14,7 +14,7 @@ namespace Orbis.Flat
             int look=CityLandmarkSpec.Design(variant,key);
             int line=entrance?metro?.For(b)?.Route.Number??0:0;
             var spec=new CityLandmarkSpec(b,look,corner,major || entrance || b.Storeys>=22?1:0,
-                CityModernModels.StyleOf(family),city.Era==4,entrance,line);
+                CityModernModels.StyleOf(family),city.Era==4,entrance,line,TownArchitecture.StyleOf(family));
             if(!skylineKit.TryGetValue(spec.Key,out var model))
             {
                 model=new CityLandmarkGeometry(spec).Build();
@@ -59,7 +59,7 @@ namespace Orbis.Flat
             }
             switch(b.Kind)
             {
-                case CityBuildingKind.House:return GameMesh(TownBuildingKind.Cottage,variant%3);
+                case CityBuildingKind.House:return TownArchitecture.Homestead(family,ResidentialStyle.Interior(key,1),true);
                 case CityBuildingKind.Hall:return GameMesh(TownBuildingKind.Hall,0);
                 case CityBuildingKind.Palace:return TownArchitecture.PalaceResidence(family,true);
                 case CityBuildingKind.Market:return GameMesh(TownBuildingKind.Market,0);
@@ -70,7 +70,7 @@ namespace Orbis.Flat
                     int hut=CityModernModels.HutDesign(variant%3,key);
                     return TownArchitecture.CampWallStyle(family)?
                         TownArchitecture.CampLodge(family,hut,true):CityModernModels.Hut(family,hut);
-                case CityBuildingKind.Longhouse:return CityModernModels.Longhouse();
+                case CityBuildingKind.Longhouse:return CityModernModels.Longhouse(family,key,false);
                 case CityBuildingKind.Kiln:return CityModernModels.Kiln();
                 case CityBuildingKind.Pen:return CityModernModels.Pen();
                 case CityBuildingKind.Store:return CityModernModels.Store();
@@ -101,7 +101,8 @@ namespace Orbis.Flat
             bool large=CityLandmarkSpec.Fits(b,city.Era) || b.Kind is CityBuildingKind.Midrise or CityBuildingKind.Slab or CityBuildingKind.Highrise
                 or CityBuildingKind.Factory or CityBuildingKind.Warehouse || b.Landmark!=CityLandmarkKind.None ||
                 CityLandmarkPlanner.AdaptedShop(b);
-            float y=large || CityAmenities.Is(b.Kind)?1:house && b.ContractIndex<0?Mathf.Clamp(Mathf.Min(x,z),.90f,1.13f):Mathf.Min(x,z);
+            bool streetHouse=house && b.ContractIndex<0 && (city.Era>=1 || b.RuralEra>=1);
+            float y=large || CityAmenities.Is(b.Kind)?1:streetHouse?Mathf.Clamp(Mathf.Min(x,z),.90f,1.13f):Mathf.Min(x,z);
             var scale=new Vector3(x,y,z);
             var foot=P(b.Centre,.12f);
             var position=foot;

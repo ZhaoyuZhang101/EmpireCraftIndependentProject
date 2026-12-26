@@ -123,6 +123,8 @@ namespace Orbis.Flat
             Town = town ?? Town;
             frame = new CityStreetFrame(nav, camera, site, ppm);
             ProfileStreetPhase("paving");
+            bool firstBed=!attached && !drewLots && !streetBed;
+            double beganBed=firstBed ? Time.realtimeSinceStartupAsDouble : 0;
             using (timePaving.Auto())
             {
                 ProfileStreetPhase("detail");
@@ -135,13 +137,23 @@ namespace Orbis.Flat
                     (!baking.IsCompleted || plan.Era<4 && plan.City.Walls.Count>0))
                 {
                     ProfileStreetPhase("detail");
-                    PrepareEntrance(maps);
+                    // Consume a completed worker result before looking for
+                    // synchronous models. Both share a single upload slot.
                     PrepareSkylineEntrance();
+                    PrepareEntrance(maps);
                     ProfileStreetPhase("entrance");
                 }
             }
             ProfileStreetPhase("scene");
             if (!streetBed && !pavingFailed) { ProfileStreetPhase("end"); return; }
+            // Keep the map fully visible for this frame if installing the
+            // first road mesh was expensive. The mesh persists, so this can
+            // never hold a zoom on a stationary view or defer a live street.
+            if(firstBed && streetBed && Time.realtimeSinceStartupAsDouble-beganBed>.005)
+            {
+                ProfileStreetPhase("end");
+                return;
+            }
             float target = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(StartPpm, 2.15f, ppm));
             fade = Mathf.MoveTowards(fade, target, Mathf.Min(.16f, dt * 5));
             if (fade <= 0) { Hide(); ProfileStreetPhase("end"); return; }

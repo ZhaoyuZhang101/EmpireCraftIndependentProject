@@ -6,25 +6,36 @@ namespace Orbis.Flat
     {
         void ConcertHall()
         {
-            const int burgundy=0x8d3436,oak=0x754831;
+            int burgundy=Dye(textile,region.Paint.roof,.21f),oak=Dye(Oak,region.Paint.beam,.47f);
             const float dais=.308f;
             Box(0,0,2.088f,9.51f,dais,3.31f,oak);
             Box(0,dais,2.091f,9.47f,.031f,3.25f,Pine);
             Box(-.18f,0,.328f,1.73f,.154f,.26f,oak);
-            for(int j=0;j<25;j++)
+            // Tune the acoustic reflector spacing and profile to the hall.
+            int flutes=15+2*region.Divisions+2*Partition;
+            float spacing=9.114f/flutes;
+            for(int j=0;j<flutes;j++)
             {
-                float x=(j-12)*.365f;
-                float h=1.906f+.233f*Mathf.Cos(j*.498f);
-                Box(x,.348f,3.635f,.284f,h,.146f,(j&1)==0?Pine:Oak);
-                Box(x,h+.35f,3.616f,.323f,.051f,.197f,Bronze);
+                float x=(j-(flutes-1)*.5f)*spacing;
+                float u=Mathf.Abs(x)/4.56f;
+                float curve=Suite switch
+                {
+                    0=>1-u,1=>u,2=>1-Mathf.Abs(u-.573f)*1.69f,
+                    3=>.5f+.5f*Mathf.Cos(u*9.42478f),_=>1-Mathf.Floor(u*4)*.25f
+                };
+                float h=1.362f+.245f*region.Pitch+curve*.668f;
+                Box(x,.339f,3.635f,spacing*.797f,h,.146f,(j&1)==0?Pine:oak);
+                Box(x,h+.339f,3.616f,spacing*.889f,.051f,.197f,Bronze);
             }
             for(int side=-1;side<=1;side+=2)
             {
-                for(int j=0;j<4;j++)
+                int folds=3+Partition;
+                for(int j=0;j<folds;j++)
                 {
-                    float x=side*(4.55f-j*.201f);
-                    Box(x,.339f,1.313f+.092f*j,.212f,2.213f,.24f,(j&1)==0?burgundy:0x6a282a);
-                    Box(x,1.303f,1.31f+j*.092f,.218f,.089f,.273f,Bronze);
+                    float w=.735f*region.Opening/folds;
+                    float x=side*(4.659f-(j+.5f)*w);
+                    Box(x,.339f,1.313f+.073f*j,w*1.056f,2.213f,.24f,(j&1)==0?burgundy:oak);
+                    Box(x,1.303f,1.31f+j*.073f,w*1.084f,.089f,.273f,Bronze);
                 }
                 Box(side*4.327f,.34f,2.443f,.622f,1.309f,.49f,Coal);
                 for(int j=0;j<3;j++)
@@ -71,8 +82,9 @@ namespace Orbis.Flat
                 float x=j*1.028f,z=-.663f-i*1.15f;
                 Box(x,.006f,z,.122f,.398f,.123f,Rail);
                 Box(x,.398f,z,.752f,.119f,.526f,burgundy);
-                Box(x,.479f,z-.268f,.752f,.488f,.1f,burgundy);
-                Box(x,.941f,z-.267f,.755f,.049f,.126f,oak);
+                float back=.439f+.053f*Partition;
+                m.Box(x,.479f,z-.268f,.752f,back,.1f,burgundy,.764f-Suite*.034f,.104f);
+                Box(x,back+.479f,z-.267f,.789f-Suite*.034f,.063f,.126f,oak);
                 for(int side=-1;side<=1;side+=2)
                     Box(x+side*.354f,.446f,z,.056f,.207f,.492f,oak);
             }
@@ -80,7 +92,7 @@ namespace Orbis.Flat
 
         void PracticeCourt()
         {
-            Box(-.472f,.001f,0,7.446f,.009f,6.712f,0xc79354);
+            Box(-.472f,.001f,0,7.446f,.009f,6.712f,Dye(0xc79354,region.Paint.wall,.23f));
             for(int i=-4;i<=3;i++)
                 Box(-.478f+i*.923f,.009f,.113f,.026f,.005f,6.373f,Pine);
             for(int side=-1;side<=1;side+=2)
@@ -89,7 +101,7 @@ namespace Orbis.Flat
                 Box(-.477f,.013f,side*3.228f,7.37f,.009f,.064f,Cream);
                 Box(side*1.196f,.013f,1.511f,.048f,.009f,3.437f,Cream);
             }
-            Box(0,.015f,1.5f,2.332f,.003f,3.392f,0xad6840);
+            Box(0,.015f,1.5f,2.332f,.003f,3.392f,textile);
             Box(0,.017f,-.175f,2.36f,.012f,.062f,Cream);
             for(int j=0;j<16;j++)
             {
@@ -104,18 +116,40 @@ namespace Orbis.Flat
             Box(0,2.345f,2.79f,.681f,.423f,.046f,Terra);
             Box(0,2.396f,2.758f,.574f,.315f,.021f,Porcelain);
             Box(0,2.253f,2.733f,.173f,.073f,.225f,Terra);
-            for(int i=0;i<4;i++)
+            // Lockers, scoreboard and bench backs stay outside the lines.
+            int lockers=3+Partition;
+            float pitch=3.29f/lockers;
+            for(int i=0;i<lockers;i++)
             {
-                float x=-3.849f+i*.837f;
-                Box(x,.015f,3.652f,.801f,1.752f,.29f,(i&1)==0?Teal:InkBlue);
-                Box(x,1.102f,3.488f,.422f,.195f,.061f,Porcelain);
-                Box(x+.226f,.771f,3.471f,.043f,.183f,.051f,Bronze);
+                float x=-4.254f+(i+.5f)*pitch;
+                float height=1.345f+.317f*region.Pitch+.111f*(Suite%3);
+                Box(x,.015f,3.652f,pitch-.026f,height,.29f,(i&1)==0?accent:InkBlue);
+                Box(x,1.102f,3.488f,pitch*.52f,.195f,.061f,Porcelain);
+                Box(x+pitch*.286f,.771f,3.471f,.043f,.183f,.051f,Bronze);
+                for(int j=0;j<2+Suite;j++)
+                    Box(x,.218f+j*.068f,3.497f,pitch*.671f,.023f,.024f,Rail);
+            }
+            for(int s=-1;s<=1;s+=2)Post(2.592f+s*.88f,3.551f,2.183f,Steel,.09f);
+            Box(2.592f,1.554f,3.445f,2.176f,.726f,.174f,InkBlue);
+            for(int s=-1;s<=1;s+=2)
+            {
+                float x=2.592f+s*.511f;
+                Box(x,2.107f,3.345f,.864f,.081f,.026f,s<0?textile:Canvas);
+                // The board is idle between games, with two unlit digit frames.
+                for(int i=-1;i<=1;i+=2)
+                {
+                    Box(x+i*.163f,1.644f,3.346f,.214f,.389f,.032f,Steel);
+                    Box(x+i*.163f,1.687f,3.325f,.131f,.305f,.016f,InkBlue);
+                }
             }
             for(int i=0;i<3;i++)
             {
                 float z=-1.414f+i*1.439f;
                 Box(3.937f,.009f,z,.46f,.456f,1.39f,InkBlue);
                 Box(3.937f,.444f,z,.483f,.081f,1.409f,Pine);
+                float top=.907f+.131f*region.Opening+.069f*Suite;
+                for(int s=-1;s<=1;s+=2)Box(4.144f,.512f,z+s*.591f,.061f,top-.512f,.066f,Rail);
+                Box(4.14f,top-.259f,z,.078f,.275f,1.393f,accent);
             }
             Box(-3.633f,.014f,-2.572f,.847f,.183f,.724f,Rail);
             for(int i=-1;i<=1;i++)
@@ -132,7 +166,7 @@ namespace Orbis.Flat
                 int tone=j%4==2?0x65a1b0:0x79aeba;
                 Box(x,.057f,3.593f,.681f,2.436f,.083f,tone);
                 Box(x,.081f,3.514f,.043f,2.411f,.071f,Rail);
-                float height=.291f+.124f*((j*19+1)%5);
+                float height=.231f+.111f*((j*19+1+Suite)%5)+.155f*region.Pitch;
                 Box(x+.156f,.075f,3.524f,.261f,height,.026f,InkBlue);
                 Box(x-.147f,.071f,3.522f,.297f,height*.45f,.025f,Steel);
             }
@@ -151,7 +185,9 @@ namespace Orbis.Flat
             for(int j=0;j<21;j++)
             {
                 float x=-3.221f+(j%7)*.354f,z=-1.872f+(j/7)*.445f;
-                Box(x,.878f,z,.197f,.061f+.019f*((j*13)%11),.123f,j%3==0?Steel:Porcelain);
+                float rise=.065f+.023f*((j*13+homeDesign)%11);
+                Box(x,.878f,z,.134f+.06f*region.Opening,rise,.123f,j%3==0?Steel:Porcelain);
+                if((j+Suite)%5==0)Box(x,.878f+rise,z,.129f,.116f,.097f,accent);
             }
             Books(3.296f,.009f,-.449f,2.161f,3);
             Plant(4.378f,0,2.514f,.286f);

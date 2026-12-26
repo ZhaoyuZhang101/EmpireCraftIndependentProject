@@ -141,13 +141,17 @@ namespace Orbis.Flat
 
         public static Mesh Hut(string family, int variant)
         {
-            var style = StyleOf(family);
+            var local=ResidentialStyle.For(family);
+            var style = StyleOf(local.Family.ToString());
             int design=Mathf.Abs(variant)%23,pattern=design-3;
             variant=design%3;
-            return Tribal(100 + (int)style * 32 + design, $"City hut {style} {design}", b =>
+            return Tribal(100 + (int)local.Family * 32 + design, $"City hut {local.Family} {design}", b =>
             {
                 float k = 1f + variant * .08f; Color32 thatch = variant == 1 ? ThatchDark : Thatch;
                 var section=HutSection(style,variant);
+                float height=Mathf.Lerp(1,local.Pitch,.48f);
+                float collar=.165f+local.Overhang*.38f;
+                thatch=Color32.Lerp(thatch,C((int)local.Paint.roof),.21f);
                 switch (style)
                 {
                     case ModernStyle.East:
@@ -155,7 +159,7 @@ namespace Orbis.Flat
                         // without moving the building centre or stretching its lot.
                         const float recess=PorchStep-DoorPanel;
                         b.Prism(0, 0, 0, section.Width*.5f, .8f, section.Sides, Mud, Mud);
-                        ReedRoof(b,.7f,3.7f*k,4.1f*k,10,thatch,variant,pattern);
+                        ReedRoof(b,.7f,(3.5f+collar*.53f)*k,4.1f*k*height,10,thatch,variant,pattern);
                         b.RoofLine=1.5f;
                         b.Box(0, 0, -3.2f*k+recess*.5f, 1.5f, 1.5f, 1.6f*k-recess, Mud, thatch);
                         b.RoofLine=float.PositiveInfinity;
@@ -165,7 +169,12 @@ namespace Orbis.Flat
                     case ModernStyle.South:
                         b.RoofLine=2.5f;
                         b.Box(0, 0, 0, section.Width, 2.5f, section.Depth, Mud, Dim(Mud, 1.06f));
-                        b.Box(0, 2.5f, 0, 5.9f * k, .35f, 5.1f * k, Dim(Mud, .9f), Dim(Mud, 1.06f));
+                        b.Box(0,2.5f,0,(5.7f+collar)*k,.35f,(4.9f+collar)*k,Dim(Mud,.9f),Dim(Mud,1.06f));
+                        // Clay firebreak and a run of paired reed drains.
+                        b.Box(0,2.85f,2.31f*k,5.54f*k,.23f*height,.186f,Clay,Dim(Mud,1.1f));
+                        for(int i=0;i<local.Divisions;i++)
+                            b.Box((i/(local.Divisions-1f)-.5f)*4.88f*k,2.862f,2.308f*k,
+                                .122f,.31f*height,.374f,Timber,Timber);
                         b.Panel(0, 0, -2.4f * k, .9f, 1.7f, true, Soot);
                         EntryFrame(b,-2.4f*k,.9f,1.7f);
                         for(int s=-1;s<=1;s+=2)
@@ -197,7 +206,7 @@ namespace Orbis.Flat
                         }
                         break;
                     case ModernStyle.Earth:
-                        ReedRoof(b,.4f,3.3f*k,4.2f*k-.4f,9,thatch,variant,pattern);
+                        ReedRoof(b,.4f,(3.18f+collar*.39f)*k,4.2f*k*height-.4f,9,thatch,variant,pattern);
                         // The low eave reaches the plinth, leaving only a
                         // shallow sill in front of the covered entry.
                         const float inset=ShortStep-DoorPanel;
@@ -210,7 +219,7 @@ namespace Orbis.Flat
                         break;
                     default:
                         b.Prism(0, 0, 0, section.Width*.5f, 1.6f, section.Sides, Wattle, Wattle);
-                        ReedRoof(b,1.5f,3.8f*k,3.4f*k,10,thatch,variant,pattern);
+                        ReedRoof(b,1.5f,(3.53f+collar*.63f)*k,3.4f*k*height,10,thatch,variant,pattern);
                         EntryFrame(b,-3.0f*k,.9f,1.36f);
                         b.Panel(0, 0, -3.0f * k, .9f, 1.36f, true, Soot);
                         break;
@@ -218,43 +227,7 @@ namespace Orbis.Flat
             });
         }
 
-        // The great house: a long thatched hall with carved posts at the gables, door in the long side (-Z).
-        public static Mesh Longhouse(bool finest=true) => !finest ? LonghouseShell() : Tribal(1, "City great house", b =>
-        {
-            b.Box(0, 0, 0, 16f, 1.9f, 8f, Wattle, Wattle);
-            b.Gable(0, 1.9f, 0, 16f, 8f, 5.2f, true, Thatch, Wattle, 1.1f);
-            b.Panel(0, 0, -4f, 2f, 1.8f, true, Soot);
-            EntryFrame(b,-4.09f,2f,1.74f);
-            for(int side=-1;side<=1;side+=2)
-            {
-                Vector3 Roof(float x,float t)=>new Vector3(x,1.9f+5.2f*t,side*5.1f*(1-t));
-                var normal=new Vector3(0,1,side);
-                for(int j=0;j<6;j++)
-                {
-                    float t=j/6f;
-                    var a=Roof(-9.1f,t);var c=Roof(9.1f,t);
-                    var up=Vector3.up*.041f;
-                    b.Face(a+up,c+up,Roof(9.1f,t+.146f)+up,Roof(-9.1f,t+.146f)+up,normal,
-                        Dim(Thatch,(j&1)==0?.87f:1.02f),true);
-                    b.Face(a+up,c+up,c-up,a-up,normal,Dim(ThatchDark,.76f));
-                }
-                for(int i=-4;i<=4;i++)
-                {
-                    float x=i*2.065f;
-                    var up=Vector3.up*.075f;
-                    b.Face(Roof(x-.053f,0)+up,Roof(x+.053f,0)+up,
-                        Roof(x+.053f,1)+up,Roof(x-.053f,1)+up,normal,Timber);
-                    if(i!=0 && Mathf.Abs(i)<4)
-                        b.Box(x,0,side*4.05f,.182f,2.63f,.18f,Timber,Wattle);
-                }
-            }
-            foreach (int sx in new[] { -1, 1 })
-            {
-                b.Box(sx * 8.4f, 0, 0, .6f, 8.2f, .6f, Timber, Ochre);
-                b.Box(sx * 8.4f, 7.6f, 0, .35f, .5f, 2.4f, Ochre, Ochre);                 // crossed finial
-            }
-            b.Box(0, 7.0f, 0, 17.6f, .3f, .3f, Timber, Timber);                             // ridge pole
-        });
+        public static Mesh Longhouse(bool finest=true)=>Longhouse("Neutral",0,finest);
 
         // A pottery kiln: a clay dome with a fire mouth, wood stacked beside it.
         public static Mesh Kiln(bool finest=true) => !finest ? KilnShell() : Tribal(2, "City kiln", b =>

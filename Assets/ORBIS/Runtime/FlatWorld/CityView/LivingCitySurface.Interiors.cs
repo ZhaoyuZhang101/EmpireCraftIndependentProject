@@ -165,8 +165,9 @@ namespace Orbis.Flat
                 aisles=null;
                 for(int i=0;i<staffCount;i++)staff[i].Trip=null;
             }
-            // The palace is a shared TownArchitecture asset.
-            if (interiorUse!=CityInteriorUse.Palace) DropInteriorMesh(ref roomMesh);
+            // Every inspected room, including the address-specific audience
+            // hall, belongs to this bay. Portrait backdrops are separate.
+            DropInteriorMesh(ref roomMesh);
             DropInteriorMesh(ref lowerStorey);
             DropInteriorMesh(ref inspectionLanding);
             DropInteriorMesh(ref foundation);
@@ -184,9 +185,12 @@ namespace Orbis.Flat
             BuildInteriorBay(b);
         }
 
+        ResidentialPlan homePlan;
+
         void BuildInteriorBay(CityBuilding b)
         {
             ClearInteriorBay();
+            homePlan=default;
             interiorKey=RoomKey(b);
             roomEra=BuildingEra(b);
             roomSides=0;doorX=0;roomDeck=default;openYard=null;
@@ -205,18 +209,44 @@ namespace Orbis.Flat
             millSeconds=0;
             waterMill=interiorUse==CityInteriorUse.Mill && plan.City.Field.WaterDistanceAt(b.Centre)<128f;
             var art=new CityInteriorArt(interiorUse,roomEra,interiorStyle,interiorKey,roomLevel,FloorCount(b),waterMill,
-                roomSides,doorX,b.Kind==CityBuildingKind.Longhouse,roomDeck);
+                roomSides,doorX,b.Kind==CityBuildingKind.Longhouse,roomDeck,family);
+            homePlan=art.Plan;
             roomMesh=art.Furnish(RoomScale.x,RoomScale.z);
+            int sections=art.ServiceSide!=0 || roomSides!=0?4:3;
+            for(int i=0;i<sections;i++)upperWalls[i]=art.UpperWall(i);
+            if (FloorCount(b)>1)lowerStorey=art.Understorey();
+            if(roomSides>0 && roomDeck.Sides==0)FitRoundEnvelope();
             // Trains, moving trolleys, stretcher teams etc. already have
             // scheduled paths. Only route changes between fixed stations.
             if(navigation!=null && interiorUse is CityInteriorUse.Residence or CityInteriorUse.Forge or
                 CityInteriorUse.Carpentry or CityInteriorUse.Mill or CityInteriorUse.StoneYard or CityInteriorUse.Weave)
                 aisles=art.Survey(navigation.Engine,RoomScale);
-            int sections=art.ServiceSide!=0 || roomSides!=0?4:3;
-            for(int i=0;i<sections;i++)upperWalls[i]=art.UpperWall(i);
-            if (FloorCount(b)>1)lowerStorey=art.Understorey();
             if (!surveyed && (lotSize.x>RoomScale.x*10+.25f || lotSize.z>RoomScale.z*8+.25f))
                 inspectionLanding=art.Landing(lotSize.x,lotSize.z,RoomScale.x*10,RoomScale.z*8);
+        }
+
+        // On a thatched pavilion the eave can end at the wall centreline.
+        // Posts, jambs and rails still have thickness. Bound all four arcs
+        // in the exterior's local frame, including the off-centre floor of
+        // odd polygons. Retain the aspect ratio and the authored anchor.
+        void FitRoundEnvelope()
+        {
+            var box=roomMesh.bounds;
+            foreach(var wall in upperWalls)if(wall)box.Encapsulate(wall.bounds);
+            if(lowerStorey)box.Encapsulate(lowerStorey.bounds);
+            var lo=Vector3.Scale(box.min,RoomScale);
+            var hi=Vector3.Scale(box.max,RoomScale);
+            var half=lotSize*.5f;
+            float fit=1;
+            void Limit(float distance,float space)
+            {
+                if(distance>space && space>.001f)fit=Mathf.Min(fit,space/distance);
+            }
+            Limit(hi.x,half.x-floorOffset.x);
+            Limit(-lo.x,half.x+floorOffset.x);
+            Limit(hi.z,half.z-floorOffset.z);
+            Limit(-lo.z,half.z+floorOffset.z);
+            if(fit<1)RoomScale=new Vector3(RoomScale.x*fit,RoomScale.y,RoomScale.z*fit);
         }
 
         void DrawSinkingRoof(CityBuilding b,Vector3 pos)

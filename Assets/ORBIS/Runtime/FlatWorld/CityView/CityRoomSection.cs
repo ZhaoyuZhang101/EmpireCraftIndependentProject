@@ -149,22 +149,23 @@ namespace Orbis.Flat
             }
             else if(b.Kind==CityBuildingKind.Longhouse)shape=new(0,0,0,16,8);
             else if(b.Kind==CityBuildingKind.Hut && !TownArchitecture.CampWallStyle(family))
-                shape=CityModernModels.HutSection(CityModernModels.StyleOf(family),v%3);
+                shape=CityModernModels.HutSection(CityModernModels.StyleOf(TownArchitecture.StyleOf(family).ToString()),v%3);
             else if(civic || cottage || b.Kind==CityBuildingKind.Hut)
             {
+                int court=cottage?ResidentialStyle.Interior(RoomKey(b),1):v%3;
                 if(b.Facility!=null)
                 {
                     forecourt=CityModernModels.FacilityYard(b.Kind,family);
                     forecourtFit=Matrix4x4.TRS(origin,Quaternion.identity,scale);
-                    var kind=civic?TownBuildingKind.Hall:TownBuildingKind.Cottage;
-                    var inset=TownArchitecture.StreetMesh(family,kind,0,false).bounds;
+                    var inset=civic?TownArchitecture.StreetMesh(family,TownBuildingKind.Hall,0,false).bounds:
+                        TownArchitecture.Homestead(family,court,false).bounds;
                     var size=CityFacility.Size(b.Kind);
                     float w=civic?24:((float)size.Item1-1)*.86f,d=civic?15:((float)size.Item2-1)*.88f;
                     float k=Mathf.Min(w/inset.size.x,d/inset.size.z);
                     origin+=Vector3.Scale(scale,new Vector3(-inset.center.x*k,.4f-inset.min.y*k,(civic?4:.25f)-inset.center.z*k));
                     scale*=k;
                 }
-                shape=civic?TownArchitecture.CouncilSection(family):TownArchitecture.CottageSection(family,b.Facility==null?v%3:0);
+                shape=civic?TownArchitecture.CouncilSection(family):TownArchitecture.CottageSection(family,court%3);
                 if(civic)
                 {
                     foundation=TownArchitecture.CouncilBase(family);
@@ -173,7 +174,7 @@ namespace Orbis.Flat
                 }
                 else
                 {
-                    foundation=TownArchitecture.CottageYard(family,b.Facility==null?v%3:0);
+                    foundation=cottage?TownArchitecture.HomesteadYard(family,court):TownArchitecture.CottageYard(family,court);
                     foundationFit=Matrix4x4.TRS(origin,Quaternion.identity,scale);
                 }
             }

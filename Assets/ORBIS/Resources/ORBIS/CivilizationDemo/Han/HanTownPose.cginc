@@ -22,8 +22,8 @@ struct HanVertex
 {
     float4 vertex : POSITION;
     float3 normal : NORMAL;
-    float4 part : TEXCOORD0;       // transform, outer pigment, lining pigment, pattern
-    float4 fabric : TEXCOORD1;     // undeformed pattern coordinates, cuff height
+    float4 part : TEXCOORD0;       // transform, outer pigment, lining or regional profile, pattern
+    float4 fabric : TEXCOORD1;     // pattern coordinates, cuff/axle or second skin influence
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
@@ -79,26 +79,15 @@ float4 currentPose()
     float previous = sampledFrame(UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanPreviousClip), elapsed);
     return float4(previous, current, blend * blend * (3 - 2 * blend), 0);
 }
-void applyPose(inout HanVertex v, float4 pose)
+// Sample one of the two influences. Both must pass through precisely
+// the same watch, weather, impact, gait and cross-fade paths. In particular
+// an umbrella replaces the right arm relative to the moving chest.
+void residentRows(float handle,float4 pose,float4 impact,float bindHeight,bool holdingTorch,
+    bool wheel,float2 axle,out float4 x,out float4 y,out float4 z)
 {
-    float4 x, y, z;
-    float4 impact = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanImpact);
-    float handle = v.part.x;
-    fitHanGarment(v,handle,hanTicket(UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanLook).z));
-    float bindHeight = v.vertex.y;
-    // Fit the right arm in bind space, then follow the ordinary chest
-    // transform. The other arm, stride and pose cross-fade are untouched.
-    UNITY_BRANCH if (pose.w == -1 && handle>=28 && handle<=32)
-    {
-        float4x4 raised = handle<30 ? _HanRainUpper : (handle<32 ? _HanRainFore : _HanRainHand);
-        v.vertex=mul(raised,v.vertex);
-        v.normal=mul((float3x3)raised,v.normal);
-        handle=18;
-    }
-    bool holdingTorch = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanNightWatch) > .5;
-    // Staff equipment has its own handle. The watch swaps it for the torch in the raised fist.
-    if (holdingTorch && handle == 302) v.part.w = -1;
-    float3 channels = impactChannels(handle, impact);
+    bool shelter=pose.w==-1 && handle>=28 && handle<=32;
+    float rig=shelter?18:handle;
+    float3 channels = impactChannels(rig, impact);
     UNITY_BRANCH if (holdingTorch && handle >= 28 && handle <= 32)
     {
         float4x4 arm = handle < 30 ? _HanWatchUpper : (handle < 32 ? _HanWatchFore : _HanWatchHand);
@@ -109,7 +98,7 @@ void applyPose(inout HanVertex v, float4 pose)
     {
         float4 previousX, previousY, previousZ;
         sampleImpact(channels, pose.x, previousX, previousY, previousZ);
-        if (v.part.w == 5)
+        if (wheel)
         {
             // Opposing wheel angles cannot be blended as affine rows:
             // the rim would collapse to its axle as a walking guard stops.
@@ -118,7 +107,7 @@ void applyPose(inout HanVertex v, float4 pose)
             float s, c;
             sincos(angle, s, c);
             float2 turn = float2(c * a.x - s * a.y, s * a.x + c * a.y);
-            float2 axle = v.fabric.xy;
+
             y = float4(0, turn.x, -turn.y, axle.x - dot(float2(turn.x,-turn.y),axle));
             z = float4(0, turn.y, turn.x, axle.y - dot(turn.yx,axle));
         }
@@ -143,6 +132,49 @@ void applyPose(inout HanVertex v, float4 pose)
         x = lerp(x, lerp(x0, x1, frac(phase)), stride);
         y = lerp(y, lerp(y0, y1, frac(phase)), stride);
         z = lerp(z, lerp(z0, z1, frac(phase)), stride);
+    }
+    UNITY_BRANCH if(shelter)
+    {
+        float4x4 raised=handle<30?_HanRainUpper:(handle<32?_HanRainFore:_HanRainHand);
+        x=mul(x,raised); y=mul(y,raised); z=mul(z,raised);
+    }
+}
+void applyPose(inout HanVertex v, float4 pose)
+{
+    float4 x,y,z;
+    float4 impact=UNITY_ACCESS_INSTANCED_PROP(HanPeople,_HanImpact);
+    float4 look=UNITY_ACCESS_INSTANCED_PROP(HanPeople,_HanLook);
+    float handle=v.part.x;
+    bool holdingTorch=UNITY_ACCESS_INSTANCED_PROP(HanPeople,_HanNightWatch)>.5;
+    // Older military fittings store axle/cuff data in this channel.
+    fitHanGarment(v,look);
+    handle=v.part.x;
+    uint skin=v.part.w>=24?(uint)v.fabric.w:0u;
+    float bindHeight=v.vertex.y;
+    if(holdingTorch && handle==302)v.part.w=-1;
+    residentRows(handle,pose,impact,bindHeight,holdingTorch,v.part.w==5,v.fabric.xy,x,y,z);
+    UNITY_BRANCH if(skin!=0u)
+    {
+        float4 otherX,otherY,otherZ;
+        residentRows((float)(skin>>8),pose,impact,bindHeight,holdingTorch,false,0,otherX,otherY,otherZ);
+        float weight=(float)(skin&255u)*(1.0/255.0);
+        // The skirt crosses the gap between the two moving thighs.
+        // Use the outward envelope of the two existing bone samples along
+        // the front/back fold; damp their opposed lift across the hem.
+        // Exclude seated wraps, short coat tails, and the pelvis seam.
+        float lift=weight,reach=weight;
+        if(v.part.w==34 && handle==0 && (skin>>8)==9u)
+        {
+            float front=v.fabric.z;
+            float fall=1-smoothstep(.57,.727,bindHeight);
+            float dz=dot(otherZ-z,v.vertex);
+            float support=smoothstep(-.062,.062,dz*front);
+            float panel=smoothstep(.09,.84,abs(front));
+            float taut=smoothstep(.026,.167,abs(dz));
+            reach=lerp(weight,support,fall*panel*taut*.82);
+            lift=lerp(weight,.5,fall*taut*(.47+.36*panel));
+        }
+        x=lerp(x,otherX,weight); y=lerp(y,otherY,lift); z=lerp(z,otherZ,reach);
     }
     gHanBindHeight = bindHeight;
     v.vertex = float4(dot(x, v.vertex), dot(y, v.vertex), dot(z, v.vertex), 1);
@@ -200,6 +232,6 @@ float visiblePart(float pattern, float hat)
     hat = fmod(max(0, hat), 10); // strip the packed body code
     // The street LOD's delivery basket shares the hand rig and its own visibility bit.
     if (pattern == 19) return hat - 1.5;
-    return pattern == 4 ? (hat >= 2 ? hat - 2 : hat) - .5 : 1;
+    return (pattern == 4 || pattern == 32) ? (hat >= 2 ? hat - 2 : hat) - .5 : 1;
 }
 #endif

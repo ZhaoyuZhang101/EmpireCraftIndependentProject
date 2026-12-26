@@ -9,13 +9,26 @@ namespace Orbis.Flat
         // the street. Bags, workpieces and shipments are populated by the ledger.
         void Rack(float x,float z,float width,int levels)
         {
-            int frame=modern?InkBlue:Walnut;
+            int frame=modern?InkBlue:trim;
             for (int s=-1;s<=1;s+=2)for(int j=-1;j<=1;j+=2)
                 Post(x+s*(width*.5f-.052f),z+j*.388f,.16f+levels*.553f,frame,.09f);
             for(int i=0;i<=levels;i++)
-                Box(x,.102f+i*.553f,z,width,.062f,.844f,modern?Steel:Pine);
+            {
+                float at=.102f+i*.553f;
+                Box(x,at,z,width,.062f,.844f,modern?Steel:Pine);
+                if(Suite==1 || Suite==4)
+                    Box(x,at+.015f,z-.423f,width-.11f,.038f,.022f,accent);
+                if(Suite==2 || Suite==3)
+                {
+                    int slots=region.Divisions;
+                    for(int j=0;j<slots;j++)
+                        Box(x+width*((j+.5f)/slots-.5f),at+.007f,z-.425f,.098f,.047f,.016f,
+                            j==i?accent:Canvas);
+                }
+            }
             for(int s=-1;s<=1;s+=2)
                 Bar(x+s*(width*.5f-.065f),.163f,z+.421f,x,.092f+levels*.546f,z+.421f,.063f,frame);
+            CaseHead(x,.164f+levels*.553f,z+.342f,width,.127f);
         }
 
         void LedgerTable(float x,float z)
@@ -221,8 +234,7 @@ namespace Orbis.Flat
                     Box(-2.261f,.02f,2.75f,2.454f,.691f,1.589f,0x86564a);
                     for(int n=-1;n<=1;n+=2)Box(-2.261f+n*1.043f,.693f,2.75f,.328f,1.112f,1.565f,0x67483f);
                     Box(-2.261f,.693f,3.318f,1.789f,1.035f,.354f,Coal);
-                    m.Box(-2.261f,1.72f,2.745f,2.425f,.857f,1.586f,0x6f4d43,.836f,.668f);
-                    Box(-2.261f,2.566f,2.745f,.837f,.545f,.672f,0x795446);
+                    ForgeCowl();
                     m.Drum(.121f,.024f,1.018f,.393f,.68f,.354f,Oak);
                     Box(.121f,.687f,1.018f,.591f,.114f,.385f,Coal);
                     Box(.121f,.792f,1.018f,.382f,.16f,.252f,Rail);
@@ -233,6 +245,7 @@ namespace Orbis.Flat
                     for(int s=-1;s<=1;s+=2)
                         Post(3.169f+s*.814f,3.295f,.907f,Oak,.116f);
                     for(int i=0;i<4;i++)Box(3.169f,.031f+i*.194f,3.29f,1.679f,.041f,.568f,Oak);
+                    SmithingTools();
                     break;
 
                 case CityInteriorUse.Weave:

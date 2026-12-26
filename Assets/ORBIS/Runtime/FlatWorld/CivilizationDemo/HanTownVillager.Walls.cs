@@ -128,6 +128,7 @@ namespace Orbis.Flat
 
             public Bounds[] AcquireWallPoses(string family, int look)
             {
+                family=EquipmentFamily(family);
                 if (wallBounds == null) LoadWallPoses();
                 var bounds = wallBounds.TryGetValue((family, look), out var fitted) ? fitted : wallBounds[("Neutral", look)];
                 wallUsers++;

@@ -443,7 +443,9 @@ namespace Orbis.Flat
                     if (b.Facility != null)
                     {
                         var mesh = CityModernModels.Facility(b.Kind, b.Facility?.Tier ?? 1,
-                            b.Facility?.Construction ?? b.Construction, family);
+                            b.Facility?.Construction ?? b.Construction, family,
+                            design:b.Kind==CityBuildingKind.House?
+                                ResidentialStyle.Interior(CityLandmarkPlanner.DoorKey(city.Site.Seed,b.Centre),1):0);
                         var size = CityFacility.Size(b.Kind);
                         var scale = new Vector3((float)(b.Width / size.width),1,(float)(b.Depth / size.depth));
                         facilityDraws.Add((mesh, new[] { Matrix4x4.TRS(StageOrigin + pos, rot, scale) }));
@@ -711,7 +713,7 @@ namespace Orbis.Flat
                 for(int i=0;i<3;i++)
                     yield return camp ? (CityBuildingKind.Hut,GameMeshOf(TownBuildingKind.Cottage,family,i),ModelScale)
                                       : (CityBuildingKind.Hut,CityModernModels.Hut(family,i),1f);
-                yield return (CityBuildingKind.Longhouse,CityModernModels.Longhouse(),1f);
+                yield return (CityBuildingKind.Longhouse,CityModernModels.Longhouse(family,0,false),1f);
                 yield return (CityBuildingKind.Kiln,CityModernModels.Kiln(),1f);
                 yield return (CityBuildingKind.Pen,CityModernModels.Pen(),1f);
                 yield return (CityBuildingKind.Store,CityModernModels.Store(),1f);

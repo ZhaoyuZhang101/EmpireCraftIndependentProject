@@ -83,17 +83,27 @@ namespace Orbis.Flat
                 if(local.Centre.magnitude>maps.StreetRadius(adjacent.Key)*1.3f+local.Radius+24) continue;
                 LivingCitySurface n=null;
                 foreach(var candidate in adjoining) if(candidate.site.Key==adjacent.Key){n=candidate;break;}
+                // A hand-picked style can change without a new road survey.
+                // Dispose the old district's meshes before its next submission.
+                string architecture=adjacent.ArchitectureFamily??adjacent.Family??"";
+                if(n!=null && (n.family!=architecture || n.site.City!=adjacent.City))
+                {
+                    n.ResetPlan();
+                    adjoining.Remove(n);
+                    n=null;
+                }
                 if(n==null)
                 {
                     if(adjoining.Count>=4) continue;
                     using var index=districtIndex.Auto();
                     n=new LivingCitySurface(this)
                     {
-                        site=adjacent, family=adjacent.ArchitectureFamily??adjacent.Family??"", plan=p
+                        site=adjacent, family=architecture, plan=p
                     };
                     n.IndexLots();
                     adjoining.Add(n);
                 }
+                else n.site=adjacent;
                 bool widening=stretch>1 && local.PixelsPerMetre<n.frame.PixelsPerMetre &&
                     local.Radius>n.frame.Radius && local.Viewport==n.frame.Viewport;
                 // Even a nadir view at the requested zoom must outgrow the

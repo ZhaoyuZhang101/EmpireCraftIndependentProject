@@ -5,11 +5,11 @@ namespace Orbis.Flat
     internal enum CityInteriorPart : byte
     {
         DoorLeaf,Candle,Pendant,Amber,Flame,Steam,Sparks,Drop,Quilt,Screen,
-        Rug,Crate,Bag,Packet,Cloth,Bread,Meal,Tureen,Paper,Metal,Parcel,Dough,Grain,Apron,Chef,Medic,Overalls,
+        Rug,Crate,Bag,Packet,Cloth,Bread,Meal,Tureen,Paper,Metal,Parcel,Dough,Grain,Chef,
         Cap,Pack,FlashRed,FlashBlue,WindWheel,WaterWheel,Millstone,Bellows,Shuttle,Pot,
         Robot,Joint,WeldTip,WeldGlow,Belt,Scale,ScaleBowl,Escalator,Scanner,QueueCart,
         Forklift,Fork,Truck,Ambulance,Stretcher,Carriage,SlidingDoor,Ferry,Wake,CourtBall,Brick,Sling,Hoist,
-        Binocular,StageLamp,DarkLamp,PianoKey,JerseyBlue,JerseyRed,EveningSuit,
+        Binocular,StageLamp,DarkLamp,PianoKey,
         Apples,Greens,Lemons,CartonBlue,CartonRed,CartonGreen,Roll,FlourSack,CoffeeBag,Takeaway,MedicDoor,ScrubCap,Booster,Chalk,Ink,ScreenRow,CarVestibule,CarCab,FishBasket,Hawser,
         Timber,Panel,WoodCurl,CarvedDoor,Ingot,Spindle,MeatBasket,ProduceBasket,
         QuarryBlock,Ashlar,StoneChip,GrainSieve,SiftedGrain,
@@ -161,31 +161,14 @@ namespace Orbis.Flat
                             part==CityInteriorPart.Grain?Straw:Flour);
                     }
                     break;
-                case CityInteriorPart.Apron:
-                    B(.025f,.882f,.158f,.331f,.451f,.04f,Cream);
-                    B(.026f,.671f,.171f,.399f,.256f,.05f,Canvas);
-                    B(.025f,.956f,.168f,.387f,.064f,.058f,Teal);
-                    break;
                 case CityInteriorPart.Chef:
                     p.Drum(.024f,1.628f,.014f,.161f,.137f,.158f,Cream,12);
                     p.Drum(.024f,1.753f,.014f,.205f,.131f,.193f,Porcelain,12);break;
-                case CityInteriorPart.Medic:
-                    B(.025f,.801f,.144f,.376f,.503f,.071f,Porcelain);
-                    B(.025f,.724f,.167f,.401f,.101f,.054f,Teal);
-                    B(.104f,1.123f,.189f,.039f,.111f,.02f,Teal);
-                    B(.104f,1.16f,.19f,.108f,.039f,.021f,Teal);
-                    B(.018f,.807f,-.151f,.332f,.485f,.059f,Porcelain);
-                    B(.018f,1.021f,-.191f,.167f,.056f,.037f,Teal);
-                    B(.018f,.971f,-.192f,.055f,.155f,.038f,Teal);break;
                 case CityInteriorPart.ScrubCap:
                     p.Drum(.021f,1.603f,.011f,.164f,.088f,.168f,0x3b8b8b,12);
                     p.Drum(.021f,1.687f,.011f,.169f,.059f,.112f,0x57a6a1,12);
                     B(.021f,1.746f,.012f,.147f,.012f,.047f,Porcelain);
                     B(.021f,1.746f,.012f,.047f,.012f,.147f,Porcelain);break;
-                case CityInteriorPart.Overalls:
-                    B(.024f,.871f,.15f,.34f,.441f,.054f,InkBlue);
-                    B(.026f,.971f,.17f,.39f,.072f,.056f,0xe0aa3c);
-                    B(.115f,1.107f,.189f,.11f,.068f,.027f,Steel);break;
                 case CityInteriorPart.Cap:
                     p.Drum(.024f,1.631f,.026f,.168f,.116f,.107f,0xe6b238,10);
                     p.Drum(.024f,1.619f,.058f,.188f,.047f,.193f,0xf5bd3d,10);break;
@@ -212,23 +195,6 @@ namespace Orbis.Flat
                     B(0,-.057f,.149f,.159f,.132f,.032f,part==CityInteriorPart.StageLamp?Bulb:Steel);
                     for(int s=-1;s<=1;s+=2)
                         Rod(.122f*s,.037f,.137f,.175f*s,.041f,.251f,.038f,InkBlue);
-                    break;
-                case CityInteriorPart.JerseyBlue:case CityInteriorPart.JerseyRed:
-                    int team=part==CityInteriorPart.JerseyBlue ? 0x2366a1:0xc9442d;
-                    for(int s=-1;s<=1;s+=2)
-                    {
-                        B(.022f,.881f,.156f*s,.378f,.438f,.062f,team);
-                        B(.022f,.884f,.157f*s,.389f,.032f,.074f,Cream);
-                        B(.017f,1.173f,.182f*s,.128f,.033f,.021f,Cream);
-                        Rod(.071f,1.179f,.181f*s,-.02f,.981f,.181f*s,.027f,Cream);
-                        if(part==CityInteriorPart.JerseyRed)B(-.064f,.987f,.182f*s,.032f,.215f,.025f,Cream);
-                    }
-                    break;
-                case CityInteriorPart.EveningSuit:
-                    B(.021f,.876f,.157f,.371f,.451f,.064f,Coal);
-                    B(.021f,1.107f,.19f,.125f,.21f,.032f,Porcelain);
-                    B(.021f,1.241f,.199f,.151f,.043f,.044f,Coal);
-                    B(.023f,.827f,-.155f,.373f,.488f,.049f,Coal);
                     break;
                 case CityInteriorPart.FlashRed:
                 case CityInteriorPart.FlashBlue:

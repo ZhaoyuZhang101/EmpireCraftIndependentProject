@@ -153,18 +153,6 @@ namespace Orbis.Flat
             }
         }
 
-        static Mesh LonghouseShell()=>Tribal(-1,"City great house / district",b=>
-        {
-            b.Box(0,0,0,16,1.9f,8,Wattle,Wattle);
-            b.Gable(0,1.9f,0,16,8,5.2f,true,Thatch,Wattle,1.1f);
-            b.Panel(0,0,-4,2,1.8f,true,Soot);
-            for(int side=-1;side<=1;side+=2)
-            {
-                b.Box(side*8.4f,0,0,.6f,8.2f,.6f,Timber,Ochre);
-                b.Box(side*8.4f,7.6f,0,.35f,.5f,2.4f,Ochre,Ochre);
-            }
-            b.Box(0,7,0,17.6f,.3f,.3f,Timber,Timber);
-        });
         static Mesh KilnShell()=>Tribal(-2,"City kiln / district",b=>
         {
             b.Prism(0,0,0,1.7f,1.1f,6,Clay,Clay);

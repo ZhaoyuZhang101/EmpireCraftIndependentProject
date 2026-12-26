@@ -9,7 +9,7 @@ namespace Orbis.Flat
     {
         internal static float SeatingShift(float entry)=>entry>0?-1.16f:0;
         internal const float BedX=2.02f,BedZ=1.05f,PotX=-1.41f,PotZ=1.42f,
-            MealX=-2.075f,MealZ=-1.393f,SeatZ=-2.205f,MatTop=.276f;
+            MealX=-2.075f,MealZ=-1.393f,SeatZ=-2.205f,MatTop=.276f,RackZ=2.828f;
     }
 
     internal sealed partial class CityInteriorArt
@@ -57,29 +57,33 @@ namespace Orbis.Flat
                 Box(bx+j*.484f,.192f,bz-.13f,.969f,.084f,1.93f,j<0?0xd7b278:0xb77c51);
                 Bar(bx+j*.446f-.359f,.29f,bz+.954f,bx+j*.446f+.359f,.29f,bz+.954f,.19f,Canvas);
             }
+            HearthTextiles();
             // Work ledge with a carved basin, grain and hanging bundles.
             Table(-3.574f,.24f,1.059f,1.875f,.768f,Oak);
             m.Drum(-3.52f,.77f,.618f,.3f,.206f,.415f,Terra,9);
             m.Drum(-3.52f,.976f,.618f,.332f,.009f,.334f,Glass,9);
             Basket(-3.594f,.769f,-.299f,.265f);
-            Table(-1.461f,2.911f,1.963f,.554f,.786f,Pine);
-            for(int side=-1;side<=1;side+=2)Post(-1.461f+side*.92f,2.913f,1.79f,Oak,.087f);
-            Box(-1.461f,1.707f,2.912f,2.095f,.099f,.117f,Walnut);
+            // Inside the apothem of the shortest wall, including the
+            // corner opposite the door when the furniture is mirrored.
+            const float rack=HearthPlan.RackZ;
+            Table(-1.461f,rack,1.837f,.422f,.786f,Pine);
+            for(int side=-1;side<=1;side+=2)Post(-1.461f+side*.867f,rack,1.79f,Oak,.087f);
+            Box(-1.461f,1.707f,rack,1.936f,.099f,.117f,Walnut);
             for(int i=0;i<6;i++)
             {
                 float u=-2.17f+i*.28f;
-                Box(u,1.345f,2.91f,.029f,.37f,.027f,Canvas);
-                m.Drum(u,1.068f,2.91f,.129f,.344f,.064f,i%3==0?Terra:i%3==1?Leaf:Straw,6);
+                Box(u,1.345f,rack,.029f,.37f,.027f,Canvas);
+                m.Drum(u,1.068f,rack,.129f,.344f,.064f,i%3==0?Terra:i%3==1?Leaf:Straw,6);
             }
             const float tx=HearthPlan.MealX,tz=HearthPlan.MealZ;
-            Table(tx,tz,1.827f,.75f,.77f,Oak);
+            DiningTable(tx,tz,true);
             for(int s=-1;s<=1;s+=2)
             {
-                Stool(tx+s*.492f,HearthPlan.SeatZ);
+                DiningSeat(tx+s*.492f,HearthPlan.SeatZ);
                 Bowl(tx+s*.493f,.77f,tz,s<0?Straw:Apple);
             }
             float shift=HearthPlan.SeatingShift(entry);
-            Rug(1.928f+shift,-1.793f,2.04f,1.636f,textile);
+            HomeMat(1.928f+shift,-1.793f,2.04f,1.636f,textile,true);
             Stool(1.445f+shift,-2.137f);Stool(2.495f+shift,-2.137f);
             m.Drum(1.954f+shift,.051f,-1.27f,.371f,.407f,.312f,Walnut,9);
             Bowl(1.954f+shift,.459f,-1.27f,Apple);
@@ -118,7 +122,7 @@ namespace Orbis.Flat
                     return new(1.435f+i*1.1f,-.671f,0,LabourCycle.Sort,"收拾铺席");
                 case CityInteriorRoutine.Cook:
                     return i==0?new(HearthPlan.PotX,HearthPlan.PotZ-.743f/RoomScale.z,0,LabourCycle.PotStir,"火塘 · 搅拌陶釜"):
-                        new(-1.921f,2.911f-.618f/RoomScale.z,0,LabourCycle.Knead,"和面备粮");
+                        new(-1.921f,HearthPlan.RackZ-.618f/RoomScale.z,0,LabourCycle.Knead,"和面备粮");
                 case CityInteriorRoutine.Wash:case CityInteriorRoutine.Work:
                     return i==0?new(-2.811f,.622f,-90,LabourCycle.Wash,"陶盆 · 打水洗涤"):
                         new(-2.769f,-.266f,-90,LabourCycle.Sort,"挑拣谷物");
@@ -146,7 +150,7 @@ namespace Orbis.Flat
             if(cook)
             {
                 Steam(x,.942f,z,.78f);
-                Put(Piece.Dough,-1.918f,.81f,2.842f,.68f);
+                Put(Piece.Dough,-1.918f,.81f,HearthPlan.RackZ-.014f,.68f);
             }
             if(routine is CityInteriorRoutine.Breakfast or CityInteriorRoutine.Dinner)
             {

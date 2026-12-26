@@ -27,6 +27,7 @@ namespace Orbis.Flat
         [ThreadStatic] static Draft scratch;
         readonly Draft art;
         readonly CityLandmarkSpec spec;
+        readonly ResidentialStyle local;
         readonly float w,d,flipX,flipZ;
         readonly int variant,floors;
         // Five section profiles × four facade rhythms for the new families.
@@ -63,6 +64,7 @@ namespace Orbis.Flat
         CityLandmarkGeometry(CityLandmarkSpec s,Draft draft)
         {
             spec=s;
+            local=ResidentialStyle.For(s.Family);
             art=draft;
             w=s.Width; d=s.Depth; floors=s.Floors; variant=s.Variant;
             medium=s.Level>0;

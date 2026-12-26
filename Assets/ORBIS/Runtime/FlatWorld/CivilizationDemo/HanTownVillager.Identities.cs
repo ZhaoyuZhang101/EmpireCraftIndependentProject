@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -22,7 +21,6 @@ namespace Orbis.Flat
             // unused meshes warm; active civilian and uniform meshes always remain live.
             const int SpareIdentityMeshes = 24;
             TextAsset identityFile;
-            byte[] identitySlice;
             private float[] shapeHeights;
             private Vector3[][] bodyShapes;
             private Dictionary<(string, int), IdentityOutfit> identityOutfits;
@@ -31,21 +29,7 @@ namespace Orbis.Flat
 
             private sealed class IdentityOutfit
             {
-                public int ClothingOffset, ClothingSize, HairOffset, HairSize;
                 public readonly Bounds[] UniformBounds = new Bounds[4];
-            }
-
-            private sealed class HairMesh
-            {
-                public readonly Vertex[] Points;
-                public readonly ushort[] Faces;
-                public HairMesh(BinaryReader data)
-                {
-                    Points = new Vertex[data.ReadInt32()];
-                    Faces = new ushort[data.ReadInt32()];
-                    for (int i = 0; i < Points.Length; i++) Points[i] = new Vertex(data);
-                    for (int i = 0; i < Faces.Length; i++) Faces[i] = data.ReadUInt16();
-                }
             }
 
             // A distant crowd needs the six tailoring curves to align hands
@@ -126,8 +110,8 @@ namespace Orbis.Flat
                 {
                     string family = reader.ReadString();
                     int look = reader.ReadByte();
-                    var outfit = new IdentityOutfit { ClothingOffset = reader.ReadInt32(), ClothingSize = reader.ReadInt32(),
-                        HairOffset = reader.ReadInt32(), HairSize = reader.ReadInt32() };
+                    reader.BaseStream.Position+=16; // Legacy mesh offsets. Only the uniform bounds are needed.
+                    var outfit = new IdentityOutfit();
                     for (int arm = 0; arm < outfit.UniformBounds.Length; arm++)
                     {
                         var lower = Read3(reader);
@@ -148,21 +132,9 @@ namespace Orbis.Flat
                 var key = (family, look, role);
                 if (!identityCache.TryGetValue(key, out var lease))
                 {
-                    var outfit = identityOutfits[(family, look)];
-                    Mesh mesh;
-                    if (role == TownGuardRole.Civilian)
-                    {
-                        using var data = IdentityData(outfit.ClothingOffset, outfit.ClothingSize);
-                        int v = data.ReadInt32(), i = data.ReadInt32();
-                        var lower = Read3(data);
-                        var upper = Read3(data);
-                        mesh = ReadMesh(data, v, i, lower, upper, family + " · resident " + look, data.ReadBytes(35), false, look,tailored:true);
-                    }
-                    else
-                    {
-                        using var data = IdentityData(outfit.HairOffset, outfit.HairSize);
-                        mesh = BuildGuardModel(family, role, look, new HairMesh(data), outfit.UniformBounds[(int)role-1]);
-                    }
+                    Mesh mesh=role==TownGuardRole.Civilian
+                        ? Sew(family,look,new ResidentPattern(family,look,true))
+                        : BuildGuardModel(family,role,look,identityOutfits[(EquipmentFamily(family),look)].UniformBounds[(int)role-1]);
                     lease = new IdentityLease { Key = key, Mesh = mesh };
                     lease.IdleNode = new LinkedListNode<IdentityLease>(lease);
                     identityCache.Add(key, lease);
@@ -170,25 +142,6 @@ namespace Orbis.Flat
                 else if (lease.Users == 0) unusedIdentities.Remove(lease.IdleNode);
                 lease.Users++;
                 return lease;
-            }
-
-            // As with geometryBatch, readers run serially during main
-            // thread mesh creation. Reuse the largest single packed range.
-            byte[] ReadIdentityRange(int offset,int length)
-            {
-                var source=IdentityFile().GetData<byte>();
-                if(offset<0 || length<=0 || offset>source.Length-length)
-                    throw new InvalidDataException("Truncated resident wardrobe.");
-                if(identitySlice==null || identitySlice.Length<length)
-                    identitySlice=new byte[Math.Max(65536,length)];
-                Unity.Collections.NativeArray<byte>.Copy(source,offset,identitySlice,0,length);
-                return identitySlice;
-            }
-
-            private BinaryReader IdentityData(int offset, int length)
-            {
-                var stream = new MemoryStream(ReadIdentityRange(offset,length),0,length,false);
-                return new BinaryReader(new BufferedStream(new DeflateStream(stream, CompressionMode.Decompress), 32768));
             }
 
             public void ReturnIdentity(IdentityLease lease)

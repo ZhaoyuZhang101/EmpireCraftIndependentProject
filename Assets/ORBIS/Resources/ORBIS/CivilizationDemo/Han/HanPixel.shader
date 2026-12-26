@@ -76,13 +76,22 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             float modelUnit = length(mul((float3x3)unity_ObjectToWorld, float3(0,1,0)));
             return modelUnit * abs(UNITY_MATRIX_P._m11) * _ScreenParams.y * .5 / perspective;
         }
-        void snapToCharacterGrid(inout float4 clipPos, float block)
+        float2 inkDirection(float2 normal,float2 radial,float part)
         {
-            if (block <= 1) return;
-            float4 origin = UnityObjectToClipPos(float3(0, 0, 0));
-            float2 delta = (clipPos.xy / clipPos.w - origin.xy / max(origin.w, .0001)) * .5 * _ScreenParams.xy;
-            float2 snapped = floor(delta / block + .5) * block;
-            clipPos.xy += (snapped - delta) * (1.65 / _ScreenParams.xy) * clipPos.w;
+            // Continuous, area-weighted normals on the new pattern already
+            // form a closed outline. An outward bias from the body's centre
+            // points up at the hair: a downward-facing plait then loses
+            // every second outline sample. Keep that bias on the faceted kit.
+            float2 ring=normal+radial*(part>=24?.16:1.5);
+            return lerp(normal,ring*rsqrt(max(dot(ring,ring),.0001)),_GongbiInkLine);
+        }
+        float inkWidth(float block,float ppm,float part)
+        {
+            float strokeSize=lerp(min(block*.46,2.0)*smoothstep(7,27,ppm),
+                clamp(block,1.5,4.0)*smoothstep(2.5,6,ppm),_GongbiInkLine);
+            // Subpixel black outlines on isolated locks break into dots.
+            if(part>=24 && strokeSize>0)strokeSize=max(strokeSize,1.16*smoothstep(28,61,ppm));
+            return strokeSize;
         }
         HanVaryings hanVertex(HanVertex v, bool outline)
         {
@@ -114,15 +123,9 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             // Same mesh, atlas, garment palette and pose as the original town residents.
             // The close neighbourhood has its own depth buffer in surveyed metres.
             float pixelsPerMetre = _StreetPpm;
-            float block = clamp(floor(pixelsPerMetre / 54 + .5), 1, 8);
+            float block = clamp(floor(pixelsPerMetre / 140 + .5), 1, 4);
             o.pixelAndEye = float4(block,_StreetEye);
             o.pos = mul(_CityClip,float4(worldPosition,1));
-            if (block>1)
-            {
-                float4 origin = mul(_CityClip,float4(unity_ObjectToWorld._m03_m13_m23,1));
-                float2 delta = (o.pos.xy-origin.xy)*.5*_ScreenParams.xy;
-                o.pos.xy += (floor(delta/block+.5)*block-delta)*(1.65/_ScreenParams.xy);
-            }
             if (outline)
             {
                 float2 normal = mul((float3x3)_CityClip,worldNormal).xy*_ScreenParams.xy;
@@ -130,10 +133,8 @@ Shader "ORBIS/Civilization/Han RT Pixel"
                 float4 middle = mul(_CityClip,mul(unity_ObjectToWorld,float4(0,.9,0,1)));
                 float2 radial = (o.pos.xy-middle.xy)*_ScreenParams.xy;
                 radial *= rsqrt(max(dot(radial,radial),.0001));
-                float2 ring = normal + radial*1.5;
-                float2 dir=lerp(normal,ring*rsqrt(max(dot(ring,ring),.0001)),_GongbiInkLine);
-                float width=lerp(min(block*.46,2.0)*smoothstep(7,27,pixelsPerMetre),
-                                     clamp(block,1.5,4.0)*smoothstep(2.5,6,pixelsPerMetre),_GongbiInkLine);
+                float2 dir=inkDirection(normal,radial,v.part.w);
+                float width=inkWidth(block,pixelsPerMetre,v.part.w);
                 o.pos.xy+=dir*width*(2/_ScreenParams.xy);
             }
             o.worldPosition=worldPosition;
@@ -143,26 +144,18 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             #else
             float3 view = UnityWorldToViewPos(worldPosition);
             float pixelsPerMetre = screenPixelsPerMetre(-view.z);
-            float block = clamp(floor(pixelsPerMetre / 54 + .5), 1, 8);
+            float block = clamp(floor(pixelsPerMetre / 140 + .5), 1, 4);
             o.pixelAndEye = float4(block, lerp(UnityWorldSpaceViewDir(worldPosition), UNITY_MATRIX_V[2].xyz, unity_OrthoParams.w));
             o.pos = UnityObjectToClipPos(v.vertex);
-            snapToCharacterGrid(o.pos, block);
             if (outline)
             {
                 float3 n = mul((float3x3)UNITY_MATRIX_V, worldNormal);
                 float2 direction = n.xy * rsqrt(max(dot(n.xy, n.xy), .0001));
-                float width = min(block * .46, 2.0) * smoothstep(7, 27, pixelsPerMetre);
-                // 工笔 铁线描: one character pixel wide (at least a screen pixel) from the distance a figure has a
-                // readable shape, so the line reads as part of the pixel figure rather than as speckle.
-                float inked = clamp(block, 1.5, 4.0) * smoothstep(2.5, 6, pixelsPerMetre);
-                width = lerp(width, inked, _GongbiInkLine);
-                // The figures are faceted (hard normals), so a shell pushed only along normals covers one side of
-                // the silhouette. Adding the screen direction away from the figure's middle closes the ring.
+                float width=inkWidth(block,pixelsPerMetre,v.part.w);
                 float4 middle = UnityObjectToClipPos(float3(0, .9, 0));
                 float2 radial = (o.pos.xy / o.pos.w - middle.xy / max(middle.w, .0001)) * _ScreenParams.xy;
                 radial *= rsqrt(max(dot(radial, radial), .0001));
-                float2 ring = direction + radial * 1.5;
-                direction = lerp(direction, ring * rsqrt(max(dot(ring, ring), .0001)), _GongbiInkLine);
+                direction=inkDirection(direction,radial,v.part.w);
                 o.pos.xy += direction * width * (2.0 / _ScreenParams.xy) * o.pos.w;
                 // Push the ink shell behind nearby overlapping garments.
                 float modelUnit = length(mul((float3x3)unity_ObjectToWorld, float3(0,1,0)));
@@ -223,40 +216,21 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             light.warmth = i.localKeyAndWarmth.w;
             return light;
         }
-        // Contemporary wardrobe (outfit encoded in the tens of _HanLook.y): authored sRGB tops / trousers / shoes,
-        // split along the bind-pose body height (soles 0, hips ~.93 m, neck 1.42 m).
-        half3 modernGarment(float outfit, float height, float2 weave)
-        {
-            half3 top, bottom, shoes;
-            if (outfit < 1.5)      { top = half3(.93,.93,.90); bottom = half3(.17,.21,.34); shoes = half3(.10,.09,.09); } // white shirt + navy slacks
-            else if (outfit < 2.5) { top = half3(.80,.21,.19); bottom = half3(.27,.40,.60); shoes = half3(.92,.92,.90); } // red hoodie + jeans
-            else if (outfit < 3.5) { top = half3(.15,.15,.17); bottom = half3(.46,.47,.49); shoes = half3(.30,.20,.13); } // black jacket + grey chinos
-            else if (outfit < 4.5) { top = half3(.92,.74,.26); bottom = half3(.68,.60,.44); shoes = half3(.93,.93,.92); } // mustard tee + khaki
-            else if (outfit < 5.5) { top = half3(.58,.75,.90); bottom = half3(.22,.22,.25); shoes = half3(.10,.09,.09); } // sky-blue shirt + charcoal
-            else if (outfit < 6.5) { top = half3(.29,.48,.33); bottom = half3(.19,.27,.43); shoes = half3(.55,.55,.56); } // green bomber + dark denim
-            else if (outfit < 7.5) { top = half3(.93,.63,.69); bottom = half3(.89,.85,.75); shoes = half3(.85,.80,.74); } // pink blouse + cream trousers
-            else                   { top = half3(.97,.55,.16); bottom = half3(.20,.24,.36); shoes = half3(.22,.18,.14); } // hi-vis workwear
-            half3 c = height < .11 ? shoes : height < .93 ? bottom : top;
-            // Subtle denim / cotton weave & a belt line at the waist
-            c *= .94 + .06 * frac(sin(dot(floor(weave * 40), float2(12.9898, 78.233))) * 43758.5453);
-            if (abs(height - .93) < .022) c = half3(.12,.10,.09);
-            return c;
-        }
         bool modernCloth(HanVaryings i, float sourceRow, float pigmentAlpha)
         {
-            return i.look.y >= 10 && i.part.w != 3 && sourceRow != 2 && sourceRow != 5 && pigmentAlpha <= .5;
+            return fmod(i.look.y,100) >= 10 && i.part.w != 3 && i.part.w!=19 &&
+                i.part.w!=32 && sourceRow != 2 && sourceRow != 5 && pigmentAlpha <= .5;
         }
         #ifdef UNITY_PASS_FORWARDBASE
         float4 fragBody(HanVaryings i, bool front : SV_IsFrontFace) : SV_Target
         {
             clip(visiblePart(i.part.w, i.look.w));
-            float block = i.pixelAndEye.x;
-            float2 delta = (floor(i.pos.xy / block) + .5) * block - i.pos.xy;
-            // Resample the posed normal and its up projection at the same character pixel.
-            float4 n = i.worldNormalAndUp + ddx(i.worldNormalAndUp) * delta.x + ddy(i.worldNormalAndUp) * delta.y;
-            n *= (front ? 1 : -1) * rsqrt(max(dot(n.xyz, n.xyz), 1e-8));
-            float3 p = i.fabric.xyz + ddx(i.fabric.xyz) * delta.x + ddy(i.fabric.xyz) * delta.y;
-            float sourceRow = front ? i.part.y : i.part.z;
+            // Keep the ink edge and painted palette. Do not extrapolate
+            // normals or pigment coordinates across an eye, seam or limb.
+            float4 n=i.worldNormalAndUp;
+            n*=(front?1:-1)*rsqrt(max(dot(n.xyz,n.xyz),1e-8));
+            float3 p=i.fabric.xyz;
+            float sourceRow=front || i.part.w>=24 ? i.part.y : i.part.z;
             float row = remapPigment(sourceRow, i.look);
             if (i.part.w == 1 && frac(p.z / .05 + atan2(p.x, p.y) * (.9 / 6.2831853)) < .3) row = 9;
             if (i.part.w == 2 && p.z > i.fabric.w) row = 7;
@@ -275,10 +249,10 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             // Column 2 is the authored base pigment. The other columns already
             // contain painted lighting and would count the sun and shadows twice.
             float4 pigment = palette(row, 2);
-            half3 rawRgb = modernCloth(i, sourceRow, pigment.a)
-                ? modernGarment(floor(i.look.y / 10), i.bindHeight, p.xy)
+            half3 rawRgb = i.part.w<24 && modernCloth(i, sourceRow, pigment.a)
+                ? modernGarment(floor(fmod(i.look.y,100)/10),p.y)
                 : pigment.rgb;
-            rawRgb=hanDyedTrim(i.part,i.fabric,i.bindHeight,i.look.z,rawRgb);
+            if(i.part.w>=24)rawRgb=hanResidentColour(i.part,p,i.look,rawRgb,palette(i.look.x,2).rgb);
             half3 albedo = GammaToLinearSpace(GongbiPigment(rawRgb));
             half3 colour = albedo * (indirect + direct * shadow + watch);
             if (pigment.a > .5 && lightCosine > 0)
@@ -300,7 +274,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             float4 inkPigment = palette(remapPigment(inkSource, i.look), 1);
             float3 rgb = inkPigment.rgb * .81;
             if (modernCloth(i, inkSource, inkPigment.a))
-                rgb = modernGarment(floor(i.look.y / 10), i.bindHeight, i.fabric.xy) * .42;
+                rgb = modernGarment(floor(fmod(i.look.y,100)/10), i.part.w==25?1.1:i.bindHeight) * .42;
             rgb = lerp(rgb, GongbiInkColour, .85 * _GongbiInkLine);
             half3 indirect, direct;
             FlatModelDiffuseParts(pixelLight(i), 0, 0, indirect, direct);

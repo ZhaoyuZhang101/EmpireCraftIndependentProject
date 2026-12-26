@@ -66,12 +66,22 @@ namespace Orbis.Flat
 
         IEnumerable<CityBuilding> EntranceBlocks()
         {
+            // The first view is often ready in only a few frames. Scan
+            // out from the camera instead of using those frames on the
+            // empty corners of the expanded search rectangle.
             var at=frame.Centre;
             float r=frame.Radius+160;
-            for(int iz=Block(at.z-r);iz<=Block(at.z+r);iz++)
-            for(int ix=Block(at.x-r);ix<=Block(at.x+r);ix++)
+            int cx=Block(at.x),cz=Block(at.z);
+            int minX=Block(at.x-r),maxX=Block(at.x+r),minZ=Block(at.z-r),maxZ=Block(at.z+r);
+            int last=Math.Max(Math.Max(cx-minX,maxX-cx),Math.Max(cz-minZ,maxZ-cz));
+            for(int d=0;d<=last;d++)
+            for(int iz=Math.Max(minZ,cz-d);iz<=Math.Min(maxZ,cz+d);iz++)
+            for(int ix=Math.Max(minX,cx-d);ix<=Math.Min(maxX,cx+d);ix++)
+            {
+                if(Math.Abs(iz-cz)!=d && Math.Abs(ix-cx)!=d)continue;
                 if(blocks.TryGetValue(new Vector2Int(ix,iz),out var lots))
                     foreach(var b in lots)yield return b;
+            }
         }
 
         void PrepareEntrance(CityMapLayer maps)
@@ -81,7 +91,7 @@ namespace Orbis.Flat
             using var cost=prepareEntrance.Auto();
             if(plan.City.Walls.Count!=0 && maps.SiegeOf(site.Key)==null && PrepareEntranceWall())return;
             entranceLots??=EntranceBlocks().GetEnumerator();
-            for(int i=0;i<48;i++)
+            for(int i=0;i<96;i++)
             {
                 if(!entranceLots.MoveNext()){FinishEntrance();entranceDone=true;return;}
                 var b=entranceLots.Current;
@@ -94,7 +104,7 @@ namespace Orbis.Flat
                     HouseMesh(b,v,false);
                     if(modelFrame==Time.frameCount)return;
                 }
-                else if(entranceTypes.Add((b.Kind,v)))
+                else if(entranceTypes.Add((b.Kind,CityAmenities.Is(b.Kind)?CityAmenities.Variant(b):v)))
                 {
                     BuiltModel();
                     Model(b,v,false);
@@ -313,10 +323,11 @@ namespace Orbis.Flat
                     Math.Max(plan.Era,b.RuralEra),family,detail);
             if (StreetHouse(b)) return HouseMesh(b,v,detail);
             if (IsSkyline(b)) return CitySkylineModel(b,v);
-            if (b.Facility != null) return CityModernModels.Facility(b.Kind,b.Facility.Tier,b.Facility.Construction,family,detail);
+            if (b.Facility != null) return CityModernModels.Facility(b.Kind,b.Facility.Tier,b.Facility.Construction,
+                family,detail,b.Kind==CityBuildingKind.House?ResidentialStyle.Interior(RoomKey(b),1):0);
             switch (b.Kind)
             {
-                case CityBuildingKind.House: return Shared(TownBuildingKind.Cottage,detail, v%3);
+                case CityBuildingKind.House: return TownArchitecture.Homestead(family,ResidentialStyle.Interior(RoomKey(b),1),!detail);
                 case CityBuildingKind.Hall: return Shared(TownBuildingKind.Hall,detail);
                 case CityBuildingKind.Palace: return TownArchitecture.PalaceResidence(family,!detail);
                 case CityBuildingKind.Market: return Shared(TownBuildingKind.Market,detail,plan.Era>=5?v:0);
@@ -327,7 +338,7 @@ namespace Orbis.Flat
                     int hut=CityModernModels.HutDesign(v%3,RoomKey(b));
                     return TownArchitecture.CampWallStyle(family)
                         ? TownArchitecture.CampLodge(family,hut,!detail) : CityModernModels.Hut(family,hut);
-                case CityBuildingKind.Longhouse: return CityModernModels.Longhouse(detail);
+                case CityBuildingKind.Longhouse: return CityModernModels.Longhouse(family,RoomKey(b),detail);
                 case CityBuildingKind.Kiln: return CityModernModels.Kiln(detail);
                 case CityBuildingKind.Store: return CityModernModels.Store(detail);
                 case CityBuildingKind.Hearth: return CityModernModels.Hearth(detail);
@@ -373,9 +384,9 @@ namespace Orbis.Flat
                 }
                 return villageHouses[slot];
             }
-            // Borrow only identical geometry. Re-evaluate on lookup because a
-            // neighbouring plan can outlive a change of the active city.
-            var cache = districtOwner != null && districtOwner.region == region && districtOwner.plan.Era == plan.Era
+            // The regional wall style covers many distinct roofs, doors
+            // and window grammars. Share only the exact architectural bank.
+            var cache = districtOwner?.activeArt?.Matches(family,plan.Era)==true
                 ? districtOwner.houses : houses;
             int key=HouseSlot(kind,variant,detail,protectedBlock);
             if (!cache[key])

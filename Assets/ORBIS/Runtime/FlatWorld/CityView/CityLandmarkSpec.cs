@@ -10,6 +10,7 @@ namespace Orbis.Flat
         internal readonly CityBuildingKind Kind;
         internal readonly CityLandmarkKind Landmark;
         internal readonly CityModernModels.ModernStyle Style;
+        internal readonly TownArchitecture.CultureStyle Family;
         internal readonly int Width,Depth,Floors,Variant,Corner,Level;
         internal readonly bool Industrial,Metro;
         internal readonly byte Line;
@@ -20,12 +21,16 @@ namespace Orbis.Flat
             => plan+6*(int)((address>>13)%(plan<2?6u:5u));
 
         internal CityLandmarkSpec(CityBuilding b,int variant,int corner,int detail,
-            CityModernModels.ModernStyle style,bool industrial,bool metro=false,int line=0)
+            CityModernModels.ModernStyle style,bool industrial,bool metro=false,int line=0,
+            TownArchitecture.CultureStyle family=TownArchitecture.CultureStyle.Neutral)
         {
             Kind=RedevelopedHome(b)?(b.Storeys>=22?CityBuildingKind.Highrise:
                 b.Storeys>=10?CityBuildingKind.Slab:CityBuildingKind.Midrise):b.Kind;
             Landmark=b.Landmark;
             Style=style;
+            // Only ordinary homes and mixed-use shop houses use the
+            // regional envelope. Public venues still share their meshes.
+            Family=Landmark==CityLandmarkKind.None ? family : TownArchitecture.CultureStyle.Neutral;
             Variant=Mathf.Clamp(variant,0,DesignCount-1);
             Corner=Mathf.Clamp(corner,0,4);
             Level=Mathf.Clamp(detail,0,2);
@@ -36,10 +41,11 @@ namespace Orbis.Flat
             Width=Mathf.Clamp(Mathf.RoundToInt((float)b.Width),6,420);
             Depth=Mathf.Clamp(Mathf.RoundToInt((float)b.Depth),6,420);
             // 9 + 9 + 8 + 5 design + 3 corner + 2 LOD + 7 building kind.
-            // The high 21 bits still identify the venue, culture and metro.
+            // High 21 bits: 4 venue, 5 residential style, 2 climate band,
+            // 1 industrial, 1 metro and 8 line. Lower() changes only LOD.
             Key=(ulong)(uint)Width | (ulong)(uint)Depth<<9 | (ulong)(uint)Floors<<18 |
                 (ulong)(uint)Variant<<26 | (ulong)(uint)Corner<<31 | (ulong)(uint)Level<<34 |
-                (ulong)Kind<<36 | (ulong)Landmark<<43 | (ulong)Style<<51 | (industrial?1ul<<54:0) |
+                (ulong)Kind<<36 | (ulong)Landmark<<43 | (ulong)Family<<47 | (ulong)Style<<52 | (industrial?1ul<<54:0) |
                 (Metro?1ul<<55:0) | (ulong)Line<<56;
         }
 
