@@ -465,62 +465,71 @@ half3 hanUniform(uint garment,float kind,float3 p,half3 baseColour,uint era)
     float h=lap?1.016-p.y*.336:p.y;
     bool sleeve=kind==25;
     bool front=p.z>.012;
+    // Keep the surface colour defined on both sides of every seam. FXC
+    // cannot prove that the nested early exits cover the whole apron.
+    half3 finish=baseColour;
     if(garment==1u || garment==3u)
     {
         bool work=garment==3u;
         half3 cloth=work?(era>=4u?half3(.182,.281,.378):half3(.386,.245,.163)):
             half3(.91,.844,.714);
         half3 tie=work?(era>=4u?half3(.942,.573,.126):half3(.226,.144,.107)):half3(.154,.401,.396);
-        if(sleeve)return baseColour;
-        if(!lap && h<.965)return baseColour;
-        if(abs(h-.996)<.022)return tie;
-        if(!front || h>1.295)
+        if(!sleeve && (lap || h>=.965))
         {
-            float centre=h>1.295?.052:.042+max(0,1.34-h)*.23;
-            return h>1 && abs(ax-centre)<.012?cloth:baseColour;
+            if(abs(h-.996)<.022)finish=tie;
+            else if(!front || h>1.295)
+            {
+                float centre=h>1.295?.052:.042+max(0,1.34-h)*.23;
+                if(h>1 && abs(ax-centre)<.012)finish=cloth;
+            }
+            else
+            {
+                float edge=h>1.016?.127-(h-1.016)*.183:.17;
+                if(ax<=edge)
+                {
+                    if(ax>edge-.006 || abs(h-1.291)<.007)finish=tie;
+                    else if(h>1.107 && h<1.174 && ax<.062 && work)
+                        finish=h>1.162?tie:cloth*.86;
+                    else if(h>.813 && h<.962 && ax<.113)
+                        finish=h>.953 || ax<.004?tie:cloth*.929;
+                    else finish=lap && p.y>.948?tie:cloth;
+                }
+            }
         }
-        float edge=h>1.016?.127-(h-1.016)*.183:.17;
-        if(ax>edge)return baseColour;
-        if(ax>edge-.006 || abs(h-1.291)<.007)return tie;
-        if(h>1.107 && h<1.174 && ax<.062 && work)
-            return h>1.162?tie:cloth*.86;
-        if(h>.813 && h<.962 && ax<.113)return h>.953 || ax<.004?tie:cloth*.929;
-        return lap && p.y>.948?tie:cloth;
     }
-    if(garment==2u)
+    else if(garment==2u && (lap || sleeve || h>=.986))
     {
-        if(!lap && h<.986 && !sleeve)return baseColour;
         half3 teal=half3(.175,.469,.46);
         half3 linen=half3(.907,.923,.894);
-        if(sleeve)return linen;
-        if(lap)return p.y>.913?teal:linen;
         float placket=ax-.062+.46*(1.401-h);
-        if(front && placket<.013)return placket<0?teal:linen*.87;
-        if(front && (abs(x-.079)<.01 && abs(h-1.208)<.041 ||
-            abs(x-.079)<.038 && abs(h-1.208)<.01))return teal;
-        if(front && ax<.006 && h<1.237)return frac(h*17)<.16?teal:linen*.8;
-        return linen;
+        if(sleeve)finish=linen;
+        else if(lap)finish=p.y>.913?teal:linen;
+        else if(front && placket<.013)finish=placket<0?teal:linen*.87;
+        else if(front && (abs(x-.079)<.01 && abs(h-1.208)<.041 ||
+            abs(x-.079)<.038 && abs(h-1.208)<.01))finish=teal;
+        else if(front && ax<.006 && h<1.237)finish=frac(h*17)<.16?teal:linen*.8;
+        else finish=linen;
     }
-    if(garment==4u || garment==5u)
+    else if(garment==4u || garment==5u)
     {
         half3 team=garment==4u?half3(.131,.369,.631):half3(.764,.226,.178);
-        if(!sleeve && h<.962)return half3(.124,.16,.21);
-        if(abs(h-1.394)<.026 || abs(h-1.083)<.009 || abs(h-1.115)<.008 ||
-            !sleeve && h>1.132 && h<1.274 && abs(x+.026)<.013)return half3(.96,.93,.83);
-        return team;
+        if(!sleeve && h<.962)finish=half3(.124,.16,.21);
+        else if(abs(h-1.394)<.026 || abs(h-1.083)<.009 || abs(h-1.115)<.008 ||
+            (!sleeve && h>1.132 && h<1.274 && abs(x+.026)<.013))finish=half3(.96,.93,.83);
+        else finish=team;
     }
-    if(garment==6u)
+    else if(garment==6u)
     {
         half3 black=half3(.131,.153,.184);
         if(!sleeve && front && h>1.163 && ax<.393*(h-1.16))
         {
-            if(abs(h-1.34)<.011+ax*.228 && ax<.036)return black;
-            return half3(.963,.941,.883);
+            bool knot=abs(h-1.34)<.011+ax*.228 && ax<.036;
+            finish=knot?black:half3(.963,.941,.883);
         }
-        return !sleeve && front && ax<.009 && frac(h*14)<.18 && h>.993?
+        else finish=!sleeve && front && ax<.009 && frac(h*14)<.18 && h>.993?
             half3(.673,.538,.329):black;
     }
-    return baseColour;
+    return finish;
 }
 
 half3 hanResidentColour(float4 part,float3 p,float4 look,half3 rgb,half3 skin)

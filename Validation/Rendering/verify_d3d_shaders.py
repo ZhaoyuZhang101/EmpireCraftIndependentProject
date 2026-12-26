@@ -96,6 +96,7 @@ SHADERS = [
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownVolleyGlint.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/RegionalRoof.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/Han/HanPixel.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/Han/HanStudio.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/Han/TownCrowdPicking.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/Han/CombatImpact.shader",
 ]
@@ -204,8 +205,13 @@ def main():
                         entry.encode(), profile, 0x1000, 0,
                         ctypes.byref(shader), ctypes.byref(errors),
                     )
-                    if result < 0:
-                        diagnostics = blob_bytes(errors).decode("utf-8", errors="replace")
+                    # FXC may emit bytecode with an uninitialised clothing
+                    # colour. Treat that diagnostic as a failed fitting.
+                    diagnostics = blob_bytes(errors).decode("utf-8", errors="replace")
+                    if result < 0 or re.search(
+                        r"warning X4000:.*\((?:hanUniform|hanResidentColour|fitHanGarment|hanPortrait)\)",
+                        diagnostics,
+                    ):
                         (OUTPUT / "failed.hlsl").write_bytes(data)
                         raise RuntimeError(f"{relative} pass {index}, {stage}, gamma={gamma}, pose={pose}, instanced={instanced}, local={local}, soft={soft}\n{diagnostics}")
                     passed += 1
