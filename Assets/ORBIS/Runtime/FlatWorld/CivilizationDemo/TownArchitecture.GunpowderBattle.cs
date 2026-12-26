@@ -338,17 +338,5 @@ namespace Orbis.Flat
             a.Tri(cb, cl, cr, Vector3.up, core);
             return a.Finish("Ricochet gouge");
         }
-
-        /// <summary>Compact stylized fallen soldier + dropped musket left behind as casualties mount.</summary>
-        internal static Mesh FallenCasualtyMesh()
-        {
-            var a = new Form(false);
-            a.Box(0f, 0.03f, 0.04f, 0.24f, 0.09f, 0.40f, 0x5c544au);
-            a.Box(-0.06f, 0.02f, -0.28f, 0.09f, 0.08f, 0.30f, 0x3a3632u);
-            a.Box(0.06f, 0.02f, -0.26f, 0.09f, 0.08f, 0.30f, 0x3a3632u);
-            a.Round(0f, 0.035f, 0.32f, 0.09f, 0.09f, 0.09f, 0.8f, 0xc29e7eu, 6);
-            a.Beam(P(0.20f, 0.035f, -0.24f), P(0.30f, 0.035f, 0.52f), 0.032f, 0.032f, 0x5c3c24u);
-            return a.Finish("Fallen casualty");
-        }
     }
 }

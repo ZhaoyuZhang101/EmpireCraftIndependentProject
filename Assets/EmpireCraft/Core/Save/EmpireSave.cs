@@ -10,7 +10,7 @@ namespace EmpireCraft.Core
     // a bed fingerprint. Derived indices (tile owners, living list) are rebuilt.
     public static partial class EmpireSave
     {
-        public const int Version=20;
+        public const int Version=21;
         const uint Magic=0x44574345; // "ECWD"
         const int MaxEntities=4_000_000,MaxString=256;
 
@@ -27,7 +27,7 @@ namespace EmpireCraft.Core
         }
 
         // `version` below the current one writes that older layout (used to check old sections still load). Left out, it is
-        // version 20 with named freight captains, version 19 with a later alliance accession,
+        // version 21 with active campaigns or withdrawals, version 20 with named freight captains, version 19 with a later alliance accession,
         // version 18 with household journeys and identity, version 17 with personal histories,
         // version 16 with custom per-culture province names, version 15 with founded pioneer cities, version 14 with pioneer parties, version 12 with road parties, version 11 with personal vitals, version 10 with AW3 fusion data, version 9 with chronicle history, version 8 when there
         // is ported state or an entity governor to carry, otherwise version 7.
@@ -38,6 +38,7 @@ namespace EmpireCraft.Core
             using var stream=new MemoryStream();using var b=new BinaryWriter(stream,Encoding.UTF8);
             int vitalCount=0;
             if(version<0||version>=11)foreach(var p in w.People)if(p.Health!=100||p.Nutrition!=100)vitalCount++;
+            if(version<0 && w.FieldBattles.HasCampaign)version=21;
             if(version<0 && w.Lives.CaptainCount>0)version=20;
             if(version<0 && w.Alliances.Exists(alliance=>alliance.LastJoinedMonth!=alliance.FoundedMonth)) version=19;
             if(version<0 && (w.Lives.Count>0 || w.Lives.LastMonth>=0)) version=18;
@@ -157,6 +158,8 @@ namespace EmpireCraft.Core
             if(version>=17) WriteLives(b,w,version);
             // Version 19: when each alliance last took somebody in.
             if(version>=19) foreach(var a in w.Alliances)b.Write(a.LastJoinedMonth);
+            // Keep the exact-length captain table last, including on v21.
+            if(version>=21) w.FieldBattles.WriteCampaign(b);
             if(version>=20) WriteCaptains(b,w);
             b.Flush();return stream.ToArray();
         }
@@ -345,6 +348,7 @@ namespace EmpireCraft.Core
             bool previewCrew=version==19 && tail!=4L*w.Alliances.Count &&
                 w.OverlandDispatches.Count>0 && tail>=16 && (tail-4)%12==0;
             if(version>=19 && !previewCrew) foreach(var a in w.Alliances){a.LastJoinedMonth=b.ReadInt32();Check(a.LastJoinedMonth>=a.FoundedMonth&&a.LastJoinedMonth<=w.Month,"Invalid alliance record");}
+            if(version>=21) w.FieldBattles.ReadCampaign(b,w);
             if(version>=20 || previewCrew) ReadCaptains(b,w);
             w.Diplomacy.Rebuild();
             Check(stream.Position==stream.Length,"Trailing bytes in EmpireCraft section");

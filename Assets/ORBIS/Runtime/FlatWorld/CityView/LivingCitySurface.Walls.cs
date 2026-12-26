@@ -76,7 +76,7 @@ namespace Orbis.Flat
         static int Tier(CityStreetWallPlan ring,TownSettlement town) => ring.Timber ? 1 :
             ring.Wall.Era>=3 || ring.Wall.PioneerRing<0 && (town?.CompletedFortificationTier??0)>=3 ? 3 : 2;
         bool Fallen(CityStreetWallPlan ring) => ring.Rank>=0 && ring.Rank<taken;
-        CitySiegeMarks Damage(CityStreetWallPlan ring) => DamageFor(ring);
+        CitySiegeMarks Damage(CityStreetWallPlan ring) => VisibleDamage(ring);
         // A lamp or bench must clear even a lowered portcullis and a raised
         // bridge. Its survey does not change when the street closes at dusk.
         const int AllGateFaces=(1<<TownFortifications.Sides)-1;
@@ -102,6 +102,7 @@ namespace Orbis.Flat
             foreach (var r in rings) if (r.Rank>=0) count++;
             taken=marks==null ? 0 : Math.Min(marks.FallenWalls,
                 marks.Remaining>0 || marks.FallenWalls==0 ? Math.Max(0,count-1) : count);
+            ReadBattery();
             // Only stage 3 changes the graph. Chipped blocks, smoke and
             // masonry work must not evict the citizens building that wall.
             bool changed=wallsLost!=taken;
@@ -209,6 +210,7 @@ namespace Orbis.Flat
             ProfileStreetPhase("detail");
             using(timeWallScene.Auto())
             {
+                DrawBombardment();
                 DrawAssault();
                 DrawMunicipalLights();
                 DrawCountryPost();
@@ -256,6 +258,7 @@ namespace Orbis.Flat
             ReleaseLighting();
             listening=heardStroke=false;
             ClearAssault();
+            DisposeBattery();
             ClearGarrison();
             reservationsAtGates.Clear();
             patrolMask=0;

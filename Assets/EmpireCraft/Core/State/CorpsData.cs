@@ -10,6 +10,10 @@ namespace EmpireCraft.Core
 public sealed class CorpsData
 {
     public long id = -1L;
+    // A contact is the sole owner of march, morale and losses until it releases the unit.
+    [System.NonSerialized] internal Ck3BattleSimulation localBattle;
+    [System.NonSerialized] internal CampaignRetreat withdrawal;
+    internal bool InContact => localBattle != null || withdrawal != null;
     // Indexed by stable EeUnitLine. 0 is not surveyed, -1 is absent, positive values encode EeUnitId + 1.
     public int[] ee_equipment;
     // 本国第几军(番号)

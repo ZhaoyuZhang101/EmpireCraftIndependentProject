@@ -6,17 +6,26 @@ namespace Orbis.Flat
     {
         WorldData observed;
         TownSite lastSite;
-        bool wasBattle, pendingThunder;
+        TownBattlefieldView observedBattle;
+        bool pendingThunder;
+        float rankAmbience, bombardment;
+
+        internal void BattleIntensity(float closeQuarters,float guns)
+        {
+            if(!Audible) return;
+            rankAmbience=Mathf.Max(rankAmbience,Mathf.Clamp01(closeQuarters));
+            bombardment=Mathf.Max(bombardment,Mathf.Clamp01(guns));
+        }
         Vector3 strike;
         float intensity, thunderAt, nextSurvey, river, ocean, shower, rapids, quietUntil;
         readonly Vector3[] seen=new Vector3[4];
 
         // Called before any scene actions. A cut to a different town must not replay the
         // previous town's sound tails, even when both occupy the same map tile.
-        internal void BeginWorld(WorldData world,bool run,bool battle)
+        internal void BeginWorld(WorldData world,bool run,TownBattlefieldView battle)
         {
             bool replace=!ReferenceEquals(observed,world);
-            if(replace || activeWorld && !run || wasBattle!=battle)
+            if(replace || activeWorld && !run || !ReferenceEquals(observedBattle,battle))
             {
                 StopActions(true);
                 lastSite=null;
@@ -32,12 +41,18 @@ namespace Orbis.Flat
                     envelope[i]=0;
                 }
             }
-            wasBattle=battle;
+            observedBattle=battle;
             activeWorld=run && initialized && isActiveAndEnabled;
         }
 
         void StopActions(bool weather)
         {
+            rankAmbience=bombardment=0;
+            for(int i=(int)WorldCue.BattleRanks;i<Beds;i++)
+            {
+                if(sources[i])sources[i].Stop();
+                envelope[i]=targets[i]=0;
+            }
             quietUntil=0;
             for(int i=0;i<Voices-1;i++)
                 if(sources[Beds+i] && (weather || Bus(playing[i])==SoundBus.City))
@@ -61,6 +76,15 @@ namespace Orbis.Flat
             if(!initialized)return;
             if(street==null && lastSite!=null)EnterStreet(null);
             System.Array.Clear(targets,0,Beds);
+            // Duck only the nearby scenery while an audible formation is
+            // engaged. Respect the City slider, including when it is muted.
+            // Mix() handles the attack and release, so switching focus
+            // never restarts a nature loop or changes the saved bus levels.
+            float combatFocus=observedBattle!=null && CityGain>0 ?
+                Mathf.SmoothStep(0,1,Mathf.Max(rankAmbience*1.92f,bombardment*.91f)) : 0;
+            targets[(int)WorldCue.BattleRanks]=rankAmbience*.47f;
+            targets[(int)WorldCue.DistantGuns]=bombardment*.34f;
+            rankAmbience=bombardment=0;
             if(!activeWorld || Muted || levels[0]==0)
             {
                 pendingThunder=false;
@@ -116,6 +140,20 @@ namespace Orbis.Flat
                 float crowd=Mathf.Clamp01((street.WalkersDrawn+street.MarketCartsDrawn*3)*.055f);
                 targets[(int)WorldCue.Market]=urban*crowd*dry*(.055f+day*.235f);
                 targets[(int)WorldCue.Street]=urban*street.MotorTraffic*.33f;
+            }
+            if(combatFocus>0)
+            {
+                targets[(int)WorldCue.Wind]*=1-.63f*combatFocus;
+                targets[(int)WorldCue.Canopy]*=1-.89f*combatFocus;
+                targets[(int)WorldCue.Night]*=1-.82f*combatFocus;
+                targets[(int)WorldCue.Market]*=1-.68f*combatFocus;
+                targets[(int)WorldCue.Street]*=1-.45f*combatFocus;
+                // Keep weather and water hazards audible throughout a fight.
+                if(!map.LocalWater.HasActiveHazard)
+                {
+                    targets[(int)WorldCue.Shore]*=1-.26f*combatFocus;
+                    targets[(int)WorldCue.River]*=1-.38f*combatFocus;
+                }
             }
             // Scatter nearby birds and hush the square briefly after audible gunfire
             // or a breach. The normal envelopes bring them back between encounters.

@@ -4,6 +4,9 @@ namespace EmpireCraft.Core
 {
     public sealed partial class RtsFieldBattleSim
     {
+        public bool OverWater(float x) => Theater == EeBattleTheater.Naval ||
+            Theater == EeBattleTheater.Littoral && (SeaOnWestSide ? x < ShorelineX : x > ShorelineX);
+
         public float ClampDomainX(RtsUnit u, float x)
         {
             float cx = ClampArenaX(x);
@@ -19,19 +22,6 @@ namespace EmpireCraft.Core
         void TickEeMultiDomainUnit(RtsUnit u, RtsTacticalOrder order, float dt)
         {
             var spec = u.EeSpec;
-
-            if (u.HasManualMoveOrder)
-            {
-                float mdx = u.TargetX - u.X, mdz = u.TargetZ - u.Z;
-                float mdist = (float)Math.Sqrt(mdx * mdx + mdz * mdz);
-                if (mdist > 0.65f)
-                {
-                    u.Action = RtsUnitAction.Marching;
-                    StepMoveSteered(u, u.TargetX, u.TargetZ, u.Speed * 1.12f, dt, 0.45f);
-                    return;
-                }
-                u.HasManualMoveOrder = false;
-            }
 
             RtsUnit enemy = null;
             if (u.ManualTargetUnitId >= 0)
@@ -76,6 +66,12 @@ namespace EmpireCraft.Core
             }
 
             // 2. Siege & Artillery Battery FSM
+            if (spec.Id==EeUnitId.BatteringRam)
+            {
+                // A ram has to reach the target. It cannot fire a projectile or shoot at aircraft.
+                EngageMeleeOrAdvance(u,enemy,order,dt);
+                return;
+            }
             if (spec.Line == EeUnitLine.SiegeArtillery && Batteries.TryGetValue(u.UnitId, out var bat))
             {
                 bool engaged = HasEnemyWithin(u, 2.35f);
@@ -98,32 +94,14 @@ namespace EmpireCraft.Core
             // 3. Naval Warships (Escort / Capital / Submarine / Carrier)
             if (u.Domain == EeDomain.Sea)
             {
-                float desiredRange = u.Range * 0.78f;
-                if (dist > u.Range * 0.96f)
+                bool anchored = order == RtsTacticalOrder.Hold && !Autonomous(u) && u.ManualTargetUnitId < 0;
+                if (!anchored)
+                    SailBattleLine(u, enemy, dist, dt);
+                float seaRange=Distance(u,enemy);
+                if (seaRange > u.Range*1.02f)
                 {
-                    u.Action = RtsUnitAction.Marching;
-                    StepMoveSteered(u, ClampDomainX(u, enemy.X), enemy.Z, u.Speed, dt, desiredRange);
-                    dx = enemy.X - u.X; dz = enemy.Z - u.Z;
-                    dist = (float)Math.Sqrt(dx * dx + dz * dz);
-                    if (dist > u.Range * 1.15f) return;
-                }
-                else if (dist < 4.5f && spec.Line == EeUnitLine.NavalCapital)
-                {
-                    float backX = ClampDomainX(u, u.X - (dx / Math.Max(0.1f, dist)) * 3.0f);
-                    StepMoveSteered(u, backX, u.Z, u.Speed * 0.7f, dt, 0.25f);
-                }
-
-                float nx = dx, nz = dz;
-                Normalize(ref nx, ref nz);
-                if (spec.Line is EeUnitLine.NavalCapital or EeUnitLine.NavalEscort)
-                {
-                    u.FacingX = -nz * 0.65f + nx * 0.75f;
-                    u.FacingZ = nx * 0.65f + nz * 0.75f;
-                    Normalize(ref u.FacingX, ref u.FacingZ);
-                }
-                else
-                {
-                    u.FacingX = nx; u.FacingZ = nz;
+                    u.Action=anchored ? RtsUnitAction.Idle : RtsUnitAction.Marching;
+                    return;
                 }
 
                 u.ReloadTimer += dt * (u.IsDisrupted ? 0.78f : 1f);
@@ -142,6 +120,12 @@ namespace EmpireCraft.Core
             {
                 bool isTankOrCav = spec.Line == EeUnitLine.CavalryArmor;
                 var closeThreat = !isTankOrCav ? NearestSurfaceEnemy(u, 4.4f) : null;
+                if (closeThreat!=null && Distance(u,closeThreat)<=2f)
+                {
+                    // Trapped archers and riflemen defend themselves instead of walking in place.
+                    EngageMeleeOrAdvance(u,closeThreat,order,dt);
+                    return;
+                }
                 if (closeThreat != null && Distance(u, closeThreat) > 2.0f && order != RtsTacticalOrder.Hold && order != RtsTacticalOrder.Charge)
                 {
                     float tdx = closeThreat.X - u.X, tdz = closeThreat.Z - u.Z;
@@ -200,6 +184,12 @@ namespace EmpireCraft.Core
             }
             if (u.Formation == RtsFormation.Square) u.Formation = RtsFormation.Line;
 
+            if (order==RtsTacticalOrder.Hold && dist>1.90f)
+            {
+                u.Action=RtsUnitAction.Bracing;
+                u.FacingX=dx; u.FacingZ=dz; Normalize(ref u.FacingX,ref u.FacingZ);
+                return;
+            }
             if (dist > 1.90f)
             {
                 bool charging = order == RtsTacticalOrder.Charge || dist < 4.8f || u.IsAmphibiousMarine;
@@ -220,16 +210,59 @@ namespace EmpireCraft.Core
                     u.ChargeMomentum = 0f;
 
                     bool wasRouting = enemy.Action == RtsUnitAction.Routing;
-                    float dmg = enemy.ApplyDamage(u.Attack * chargeBonus * counterMul, flank, spec.EpochTier >= 5,
+                    Strike(u,enemy,u.Attack * chargeBonus * counterMul, flank, spec.EpochTier >= 5,
                         cohesionShock: rear ? 14f : (flank ? 9f : 4f),
                         extraMoraleShock: rear ? 6f : (flank ? 3f : 0f),
                         rearAttack: rear, shockDirX: u.FacingX, shockDirZ: u.FacingZ);
                     TotalMeleeHits++;
                     if (flank || rear) TotalFlankHits++;
                     if (!wasRouting && enemy.Action == RtsUnitAction.Routing) OnRegimentBroken(enemy);
-                    if (dmg > 4f) u.Kills += Math.Max(1, (int)(dmg / 9f));
+
                 }
             }
+        }
+
+        // Preserve steerage while firing. Escorts close, gunships cross the
+        // enemy bearing and carriers stand off. A recent hit prompts a short
+        // evasive turn. The firing solution is independent of the hull heading.
+        void SailBattleLine(RtsUnit u, RtsUnit enemy, float distance, float dt)
+        {
+            bool escort=u.EeSpec.Line==EeUnitLine.NavalEscort;
+            bool carrier=u.EeSpec.Id==EeUnitId.AircraftCarrier;
+            float desired=u.Range*(escort ? .64f : carrier ? .90f : .76f);
+            float nx=enemy.X-u.X, nz=enemy.Z-u.Z;
+            Normalize(ref nx,ref nz);
+            float close=Math.Clamp((distance-desired)/Math.Max(2,desired*.32f),-1f,1f);
+            // Sail in column with a shared tack. The long axis is north-south
+            // at deployment. Turn back before reaching the chart boundary.
+            if (u.Z>ArenaHalfZ-5f)u.FlankWaySign=-1;
+            if (u.Z<5f-ArenaHalfZ)u.FlankWaySign=1;
+            float traverse=u.FlankWaySign*(u.Side==0?1:-1)*(1f-.84f*Math.Abs(close));
+            if (Elapsed-u.LastStruckAt<1.1f) traverse*=1.65f;
+            float vx=nx*close-nz*traverse, vz=nz*close+nx*traverse;
+            foreach (var ally in Units)
+            {
+                if (ally==u || ally.Side!=u.Side || ally.Domain!=EeDomain.Sea || !ally.IsAlive)continue;
+                float ax=u.X-ally.X, az=u.Z-ally.Z;
+                float d2=ax*ax+az*az;
+                if (d2>54f)continue;
+                float repel=1.35f*(1f/(float)Math.Sqrt(Math.Max(.01f,d2))-1f/7.35f);
+                vx+=ax*repel; vz+=az*repel;
+            }
+            if (Theater==EeBattleTheater.Littoral && Math.Abs(u.X-ShorelineX)<4.5f)
+                vx=SeaOnWestSide ? Math.Min(-.2f,vx) : Math.Max(.2f,vx);
+            Normalize(ref vx,ref vz);
+            float turn=(float)Math.Atan2(u.FacingX*vz-u.FacingZ*vx,u.FacingX*vx+u.FacingZ*vz);
+            float cap=dt*(escort?1.65f:1.1f);
+            float angle=Math.Clamp(turn,-cap,cap);
+            float c=(float)Math.Cos(angle),s=(float)Math.Sin(angle);
+            float hx=u.FacingX*c-u.FacingZ*s,hz=u.FacingZ*c+u.FacingX*s;
+            Normalize(ref hx,ref hz);
+            float throttle=(.24f+.74f*Math.Abs(close))*Math.Max(.24f,hx*vx+hz*vz);
+            float step=u.Speed*dt*throttle*(u.IsDisrupted?.63f:1f);
+            u.FacingX=hx; u.FacingZ=hz;
+            u.X=ClampDomainX(u,u.X+hx*step);
+            u.Z=ClampArenaZ(u.Z+hz*step);
         }
 
         void FireEeProjectile(RtsUnit shooter, RtsUnit target)
@@ -272,7 +305,7 @@ namespace EmpireCraft.Core
             };
             bool ap = kind is not (RtsProjectileKind.Arrow or RtsProjectileKind.BulletVolley) || spec.EpochTier >= 7;
 
-            Projectiles.Add(new RtsProjectile
+            Launch(new RtsProjectile
             {
                 Id = nextProjId++,
                 SourceUnitId = shooter.UnitId,
@@ -325,6 +358,7 @@ namespace EmpireCraft.Core
                 if (order == RtsTacticalOrder.FocusArtillery && (eSpec.Line == EeUnitLine.SiegeArtillery || eSpec.Line == EeUnitLine.NavalCapital))
                     score *= 0.42f;
                 if (e.IsWavering || e.IsDisrupted) score *= 0.76f;
+                score*=Priority(u,e,dist);
                 if (score < bestScore) { bestScore = score; best = e; }
             }
             return best;

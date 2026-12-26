@@ -128,8 +128,8 @@ namespace Orbis.Flat
 
                         trackedBattleKey = enc.Key;
                         // Advance ~9 battle days purely in NON-OBSERVED numerical mode (Maneuver -> EarlyBattle!)
-                        for (int k = 0; k < 18; k++)
-                            armyMap.TickBackgroundCk3Battles(core, 0.45f, advancing: true);
+                        core.FieldBattles.AdvanceTo(core,core.FieldBattles.CurrentDay+9);
+                        armyMap.RefreshCampaignMap(core);
 
                         // Open the Battle Panel on the map!
                         armyMap.SelectedCorpsId = -1;
@@ -186,7 +186,7 @@ namespace Orbis.Flat
                         var sim = battle?.Encounter?.Ck3Sim;
 
                         // Verify background numerical ticking is strictly paused while observed in RTS!
-                        armyMap?.TickBackgroundCk3Battles(core, 4.0f, advancing: true);
+                        core.FieldBattles.AdvanceTo(core,core.FieldBattles.CurrentDay+4);
                         bool ck3Paused = sim != null && sim.ObservedInRts && sim.BattleDay == preRtsDay;
 
                         Check(battle != null && ck3Paused && hud != null && !hud.IsCk3BattlePanelVisible,
@@ -248,10 +248,11 @@ namespace Orbis.Flat
                             if (sim.Phase == Ck3BattlePhase.Pursuit) sawPursuit = true;
                             TownArmyMapLayer.SyncCk3ToEncounterAndCorps(enc);
                         }
-                        armyMap.EnsureDefeatedRoutStarted(core, enc);
+                        core.FieldBattles.Resolve(enc.Contact,core);
                         var loserCorps = sim?.WinnerSide == 0 ? enc.DefenderCorps : enc.AttackerCorps;
                         // Advance rout animation ~45% so we capture the live dramatic fleeing column + white rout flag + retreat arrow!
-                        armyMap.TickBackgroundCk3Battles(core, 2.2f, advancing: true);
+                        core.FieldBattles.AdvanceTo(core,core.FieldBattles.CurrentDay+2.2);
+                        armyMap.RefreshCampaignMap(core);
 
                         TownArmyMapLayer.MapRoutState rout = null;
                         bool hasRout = loserCorps != null && armyMap.TryGetRoutState(loserCorps.id, out rout) && !rout.Completed && rout.Progress > 0.15f;
@@ -272,7 +273,8 @@ namespace Orbis.Flat
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "03_return_to_map_ck3_aftermath.png"));
 
                         // Stage 4: Complete the defeated army's retreat away from the battlefield (entering friendly city if nearby!)
-                        armyMap.TickBackgroundCk3Battles(core, 8.0f, advancing: true);
+                        core.FieldBattles.AdvanceTo(core,core.FieldBattles.CurrentDay+8.0);
+                        armyMap.RefreshCampaignMap(core);
                         stage = 4; waitFrames = 5;
                         break;
                     }
@@ -299,6 +301,7 @@ namespace Orbis.Flat
                         atkFieldCorps.task = defFieldCorps.task = "attack";
                         rematchAtk = Mathf.RoundToInt(enc.AttackerCorps.strength);
                         rematchDef = Mathf.RoundToInt(enc.DefenderCorps.strength);
+                        core.FieldBattles.Survey(core);
                         stage = 5; waitFrames = 20;
                         break;
                     }
@@ -380,6 +383,7 @@ namespace Orbis.Flat
             };
             atkCorpsList.Add(atkFieldCorps);
             defCorpsList.Add(defFieldCorps);
+            core.FieldBattles.Survey(core);
 
             nav.Focus(battleLoc, app.CalendarDay);
 

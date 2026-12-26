@@ -10,6 +10,14 @@ namespace Orbis.Flat
         TownCivilizationDemo townDemo;
         bool townRequested;
 
+        // The field console takes the same screen space as the surface tools.
+        // Keep the time controls, map and battle exit accessible while commanding.
+        internal void ShowFieldDesk(bool field)
+        {
+            if (hudDesk == null) return;
+            if (field && hudPopPanel != null) ShowHudCategory(-1);
+            hudDesk.EnableInClassList("ec-hidden", field);
+        }
         internal bool TryGetGatheringPointer(out Vector2 point)
         {
             point = ScreenPoint(editPointer);
@@ -36,6 +44,7 @@ namespace Orbis.Flat
                     navigation.Recenter(townDemo.DemonstrationSite.Location, CalendarDay);
             }
             if (townRequested) OpenTownDemo();
+            TickExerciseRequest(natural);
             townDemo.Tick(dt, animate, natural, !screenshotMode, sun);
             TickAcademyInterior(dt);
             TickCityInteriors(dt);
@@ -54,6 +63,7 @@ namespace Orbis.Flat
 
         void DisposeTownLayer()
         {
+            pendingExercise=null;
             DisposeAcademyInterior();
             DisposeCityInteriors();
             DisposeCityPanorama();

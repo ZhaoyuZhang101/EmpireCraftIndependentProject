@@ -14,6 +14,7 @@ namespace Orbis.Flat
         internal const int Capacity = 8;
         static readonly int frameRect = Shader.PropertyToID("_FrameRect");
         readonly Transform owner;
+        readonly bool field;
         readonly Voice[] voices = new Voice[Capacity];
         Bank data;
         int next;
@@ -33,9 +34,9 @@ namespace Orbis.Flat
             internal bool Mirrored, Active;
         }
 
-        internal TownHanImpactView(Transform owner) { this.owner = owner; }
+        internal TownHanImpactView(Transform owner,bool field=false) { this.owner = owner; this.field=field; }
 
-        internal bool Play(TownHanImpactKind kind, Transform feet, Vector3 attackDirection, Camera camera, int pairSlot = -1)
+        internal bool Play(TownHanImpactKind kind, Transform feet, Vector3 attackDirection, Camera camera, int pairSlot = -1, bool sound = true)
         {
             if ((uint)kind > (int)TownHanImpactKind.Slam || !owner || !feet || !camera || !feet.gameObject.activeInHierarchy)
                 return false;
@@ -63,7 +64,7 @@ namespace Orbis.Flat
             var clip = data.Clips[data.Sounds[(int)kind]];
             voice.Audio.clip = clip;
             voice.Audio.volume = Gain(feet,camera);
-            if (voice.Audio.volume > 0) voice.Audio.Play();
+            if (sound && voice.Audio.volume > 0) voice.Audio.Play();
             Plays++;
             return true;
         }
@@ -140,10 +141,16 @@ namespace Orbis.Flat
             v.Root.position = feet.position;
             var air = v.Air.transform; var floor = v.Floor.transform;
             var observer = camera.transform;
-            air.SetPositionAndRotation(feet.position+up*(data.Chest*scale)-observer.forward*(.16f*scale),observer.rotation);
+            // A regimental clash can produce several hits in one frame.
+            // Keep the Han accent on the weapon side of the chest, leaving
+            // the actual head, shield and reacting pose readable.
+            Vector3 contact=feet.position+up*(data.Chest*scale);
+            if(field)contact+=feet.forward*(.31f*scale);
+            air.SetPositionAndRotation(contact-observer.forward*(.16f*scale),observer.rotation);
             floor.SetPositionAndRotation(feet.position+up*(.025f*scale),Quaternion.LookRotation(-up,Vector3.Cross(direction,up)));
             int kind=(int)v.Kind, frame=Mathf.Min(data.Frames[kind]-1,(int)(v.Age*data.Fps));
             float localMetre=scale/Mathf.Max(1e-8f,v.Root.lossyScale.y);
+            if(field)localMetre*=v.Kind is TownHanImpactKind.Slam or TownHanImpactKind.GuardBreak?.63f:.46f;
             air.localScale=Vector3.one*(data.AirExtent*localMetre);
             floor.localScale=Vector3.one*(data.FloorExtent[kind]*localMetre);
             bool mirrored = Vector3.Dot(direction,observer.right) < 0;

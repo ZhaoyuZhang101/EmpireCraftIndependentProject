@@ -4,7 +4,15 @@ sampler2D _HanAtlas;
 float4 _HanAtlas_TexelSize;
 float4x4 _HanWatchUpper, _HanWatchFore, _HanWatchHand;
 float4x4 _HanRainUpper, _HanRainFore, _HanRainHand;
+#ifdef HAN_FIELD_DRILL
+    float _HanBattleClock;
+    float4x4 _HanLeftShoulder, _HanLeftElbow, _HanRightShoulder, _HanRightElbow;
+    float4x4 _HanBowLimb, _HanWeaponSocket;
+#endif
 UNITY_INSTANCING_BUFFER_START(HanPeople)
+    #ifdef HAN_FIELD_DRILL
+    UNITY_DEFINE_INSTANCED_PROP(float4, _HanGunGrip)
+    #endif
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanPose)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanImpact)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanClip)
@@ -13,6 +21,9 @@ UNITY_INSTANCING_BUFFER_START(HanPeople)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanFooting)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanMapNorth)
     UNITY_DEFINE_INSTANCED_PROP(float, _HanNightWatch)
+    #ifdef HAN_FIELD_COLOURS
+    UNITY_DEFINE_INSTANCED_PROP(float4, _HanLivery)
+    #endif
 UNITY_INSTANCING_BUFFER_END(HanPeople)
 
 // Bind-pose height (metres above the soles) of the vertex most recently posed by applyPose.
@@ -72,7 +83,13 @@ float4 currentPose()
 {
     float4 pose = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanPose);
     if (pose.w <= 0) return pose; // Fixed keys. -1 raises an umbrella, <= -2 adds a field stride.
-    float elapsed = max(0, _Time.y - pose.x);
+    float clock=_Time.y;
+    #ifdef HAN_FIELD_DRILL
+        // Packed playback 2 is local to the single observed battlefield.
+        // Infantry and their ground shadows stop on exactly the same key.
+        if(pose.w==2) clock=_HanBattleClock;
+    #endif
+    float elapsed = max(0, clock - pose.x);
     float current = sampledFrame(UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanClip), elapsed);
     float blend = saturate(pose.z + elapsed * pose.y);
     if (blend >= 1) return float4(current, current, 1, 0);
@@ -85,6 +102,22 @@ float4 currentPose()
 void residentRows(float handle,float4 pose,float4 impact,float bindHeight,bool holdingTorch,
     bool wheel,float2 axle,out float4 x,out float4 y,out float4 z)
 {
+    x=0;y=0;z=0;
+    #ifdef HAN_FIELD_DRILL
+        UNITY_BRANCH if (handle>=301 && UNITY_ACCESS_INSTANCED_PROP(HanPeople,_HanGunGrip).x>1.5)
+        {
+            float4x4 prop=handle==301?_HanBowLimb:_HanWeaponSocket;
+            x=prop[0];y=prop[1];z=prop[2];
+            return;
+        }
+        UNITY_BRANCH if (handle>=23 && handle<=32 && UNITY_ACCESS_INSTANCED_PROP(HanPeople,_HanGunGrip).x>.5)
+        {
+            float4x4 joint=handle<25?_HanLeftShoulder:(handle<28?_HanLeftElbow:
+                (handle<30?_HanRightShoulder:_HanRightElbow));
+            x=joint[0];y=joint[1];z=joint[2];
+            return;
+        }
+    #endif
     bool shelter=pose.w==-1 && handle>=28 && handle<=32;
     float rig=shelter?18:handle;
     float3 channels = impactChannels(rig, impact);
@@ -139,6 +172,27 @@ void residentRows(float handle,float4 pose,float4 impact,float bindHeight,bool h
         x=mul(x,raised); y=mul(y,raised); z=mul(z,raised);
     }
 }
+// The common gait lets an empty arm hang down. For the regular soldier
+// carry, flex only the forearm about its authored elbow. The held props
+// translate by the same wrist displacement without pitching the shield.
+// Ranged IK, guard/recoil, stowed gear, mounts and torch arms bypass this.
+void militaryCarry(float handle,bool torch,inout float4 x,inout float4 y,inout float4 z)
+{
+    bool prop=handle==301 || handle==302;
+    bool left=(handle>=25 && handle<=27) || handle==301;
+    if(!left && (torch || (handle!=302 && (handle<30 || handle>32))))return;
+    float c=left?.68199836:.90630779, s=left?.73135370:.42261826;
+    float2 elbow=float2(1.088,-.012);
+    float2 v=prop?float2(.761,.028)-elbow:-elbow;
+    float2 shift=(c-1)*v+s*float2(v.y,-v.x);
+    x.w+=dot(x.yz,shift);y.w+=dot(y.yz,shift);z.w+=dot(z.yz,shift);
+    if(!prop)
+    {
+        x.yz=x.yz*c+float2(-x.z,x.y)*s;
+        y.yz=y.yz*c+float2(-y.z,y.y)*s;
+        z.yz=z.yz*c+float2(-z.z,z.y)*s;
+    }
+}
 void applyPose(inout HanVertex v, float4 pose)
 {
     float4 x,y,z;
@@ -150,13 +204,46 @@ void applyPose(inout HanVertex v, float4 pose)
     fitHanGarment(v,look);
     handle=v.part.x;
     uint skin=v.part.w>=24?(uint)v.fabric.w:0u;
+    bool down=pose.w<-1 && pose.w>-2;
+    bool horse=false;
+    bool rider=false;
+    float fall=saturate((-pose.w-1.125)/.75);
+    UNITY_BRANCH if(down)
+    {
+        // The encounter pose bank contains the on-foot body. Mounted
+        // channels 245..282 alias that body while a rider is thrown.
+        horse=handle>=285 && handle<=300;
+        rider=handle>=245 && handle<=282;
+        if(horse)
+        {
+            pose.xy=0;
+        }
+        else if(rider)
+        {
+            if(handle==277 && v.part.w>=40)v.part.w=-1;
+            handle=handle>=280?handle-38:handle-245;
+            if(skin!=0u)
+            {
+                uint other=skin>>8;
+                other=other>=280u?other-38u:other-245u;
+                skin=(other<<8)|(skin&255u);
+            }
+        }
+        else if(handle==283 || handle==284)v.part.w=-1;
+    }
     float bindHeight=v.vertex.y;
     if(holdingTorch && handle==302)v.part.w=-1;
+    bool carry=pose.y<98 && (v.part.w>=40 || (v.part.w==26 && ((uint)v.part.z & 64u)!=0));
+    #ifdef HAN_FIELD_DRILL
+        carry=carry && UNITY_ACCESS_INSTANCED_PROP(HanPeople,_HanGunGrip).x<.5;
+    #endif
     residentRows(handle,pose,impact,bindHeight,holdingTorch,v.part.w==5,v.fabric.xy,x,y,z);
+    if(carry)militaryCarry(handle,holdingTorch,x,y,z);
     UNITY_BRANCH if(skin!=0u)
     {
         float4 otherX,otherY,otherZ;
         residentRows((float)(skin>>8),pose,impact,bindHeight,holdingTorch,false,0,otherX,otherY,otherZ);
+        if(carry)militaryCarry((float)(skin>>8),holdingTorch,otherX,otherY,otherZ);
         float weight=(float)(skin&255u)*(1.0/255.0);
         // The skirt crosses the gap between the two moving thighs.
         // Use the outward envelope of the two existing bone samples along
@@ -178,6 +265,17 @@ void applyPose(inout HanVertex v, float4 pose)
     }
     gHanBindHeight = bindHeight;
     v.vertex = float4(dot(x, v.vertex), dot(y, v.vertex), dot(z, v.vertex), 1);
+    #ifdef HAN_FIELD_DRILL
+        // The front rank bends knees toward the firing line. Boots stay on
+        // the same surface and grip points follow the descending shoulders.
+        float lower=UNITY_ACCESS_INSTANCED_PROP(HanPeople,_HanGunGrip).y;
+        UNITY_BRANCH if(lower>0)
+        {
+            float leg=saturate((bindHeight-.11)/.75);
+            v.vertex.y-=lower*smoothstep(0,1,leg);
+            v.vertex.z+=lower*3.45*leg*(1-leg);
+        }
+    #endif
     UNITY_BRANCH if (any(impact.zw != 0))
     {
         // Keep the animated boots on their original footing as the source
@@ -192,6 +290,33 @@ void applyPose(inout HanVertex v, float4 pose)
             z.y += slope * impact.w;
         }
         v.vertex.xz += weight * impact.zw;
+    }
+    UNITY_BRANCH if(down)
+    {
+        float settle=smoothstep(.21,.88,fall);
+        if(horse)
+        {
+            // Roll from the withers onto the side, keeping the harness
+            // together and clear of the dismounted figure.
+            float c,s;
+            sincos(1.53*settle,s,c);
+            float2 h=v.vertex.xy-float2(0,1.105);
+            v.vertex.xy=float2(c*h.x-s*h.y,s*h.x+c*h.y)+float2(-.72*settle,1.105-.781*settle);
+            float4 ox=x;
+            x=ox*c-y*s;y=ox*s+y*c;
+        }
+        else if(rider)
+        {
+            v.vertex.x+=.46*settle;
+            v.vertex.y+=.51*(1-smoothstep(0,.56,fall));
+        }
+        else if(handle>=301)
+        {
+            // Do not leave a rigid pike sticking upright from a fallen
+            // model. The hand loosens and equipment settles to ground.
+            v.vertex.y=lerp(v.vertex.y,.045+.031*saturate(v.vertex.y),settle);
+            v.vertex.x+=(handle==301?-.27:.18)*settle;
+        }
     }
     // A cloth triangle can shear. Transform its normal with the cofactor matrix.
     float3 n = float3(dot(cross(y.xyz, z.xyz), v.normal),

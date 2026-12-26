@@ -23,6 +23,8 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         [HideInInspector] _HanClip ("First frame, count, rate, phase", Vector) = (0,1,0,0)
         [HideInInspector] _HanPreviousClip ("Previous playback", Vector) = (0,1,0,0)
         _HanLook ("Skin, beard, tunic, straw hat", Vector) = (2,0,6,1)
+        [PerRendererData] _HanGunGrip ("Field weapon grip", Vector) = (0,0,0,0)
+        [PerRendererData] _HanLivery ("Regimental cloth dye", Vector) = (0,0,0,0)
         [PerRendererData] _HanFooting ("Geographic footing", Vector) = (0,0,0,0)
         [PerRendererData] _HanMapNorth ("Atlas north at the footing", Vector) = (0,0,0,0)
         [PerRendererData] _HanNightWatch ("Raised watch torch", Float) = 0
@@ -32,12 +34,18 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         Tags { "Queue"="Geometry" "RenderType"="Opaque" "DisableBatching"="True" }
         CGINCLUDE
         #include "UnityCG.cginc"
-        #include "../TownModelLighting.cginc"
+        #include "../TownBattleLight.cginc"
         #include "../TownWatchLighting.cginc"
         #ifdef UNITY_PASS_FORWARDBASE
             #include "AutoLight.cginc"
         #endif
 
+        #if defined(UNITY_PASS_FORWARDBASE) && !defined(HAN_STREET)
+            #define HAN_FIELD_COLOURS 1
+        #endif
+        #if !defined(HAN_STREET)
+            #define HAN_FIELD_DRILL 1
+        #endif
         #include "HanTownPose.cginc"
         #ifdef HAN_STREET
             #include "../../CityStreetLighting.cginc"
@@ -54,6 +62,9 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             nointerpolation float4 part : TEXCOORD1;
             float4 fabric : TEXCOORD2;
             nointerpolation float4 look : TEXCOORD3;
+            #ifdef HAN_FIELD_COLOURS
+                nointerpolation half4 dye : COLOR0;
+            #endif
             float4 pixelAndEye : TEXCOORD4;
             nointerpolation half4 irradianceAndDirect : TEXCOORD5;
             nointerpolation half4 localKeyAndWarmth : TEXCOORD6;
@@ -99,6 +110,9 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             HanVaryings o;
             UNITY_INITIALIZE_OUTPUT(HanVaryings,o);
             o.look = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanLook);
+            #ifdef HAN_FIELD_COLOURS
+                o.dye=UNITY_ACCESS_INSTANCED_PROP(HanPeople,_HanLivery);
+            #endif
             applyPose(v, currentPose());
             o.bindHeight = gHanBindHeight;
             o.part = v.part;
@@ -116,7 +130,13 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             o.worldKey = worldKey;
             o.irradianceAndDirect = half4(light.irradiance, light.direct);
             o.localKeyAndWarmth = half4(light.key, light.warmth);
-            float3 worldNormal = UnityObjectToWorldNormal(v.normal);
+            #ifdef HAN_STREET
+                float3 worldNormal = UnityObjectToWorldNormal(v.normal);
+            #else
+                // A soldier is only a few millionths of a planet radius.
+                // Inverting that transform can underflow to a zero matrix.
+                float3 worldNormal = FieldNormal(v.normal);
+            #endif
             o.worldNormalAndUp = float4(worldNormal, dot(worldNormal, worldUp));
             float3 worldPosition = mul(unity_ObjectToWorld, v.vertex).xyz;
             #ifdef HAN_STREET
@@ -253,9 +273,27 @@ Shader "ORBIS/Civilization/Han RT Pixel"
                 ? modernGarment(floor(fmod(i.look.y,100)/10),p.y)
                 : pigment.rgb;
             if(i.part.w>=24)rawRgb=hanResidentColour(i.part,p,i.look,rawRgb,palette(i.look.x,2).rgb);
+            #ifdef HAN_FIELD_COLOURS
+                // Colour cloth only. Preserve the face, hands, horse, weapon
+                // and metal fittings of each period kit.
+                if(i.dye.a>0)
+                {
+                    bool cloth=sourceRow==6 || i.part.w==41 || i.part.w==24 || i.part.w==34 ||
+                        (i.part.w==25 && p.y>.86);
+                    bool band=(i.part.w==32 && p.y>1.61 && p.y<1.67);
+                    if(cloth || band)
+                    {
+                        half fold=clamp(.57h+dot(rawRgb,half3(.35,.70,.21)),.62h,1.28h);
+                        half3 clothDye=i.dye.rgb*fold;
+                        if(i.part.w==24 && (abs(p.y-.95)<.029 || abs(p.y-1.34)<.017))
+                            clothDye=lerp(clothDye,half3(.97,.80,.48),.82h);
+                        rawRgb=lerp(rawRgb,clothDye,band?1:i.dye.a);
+                    }
+                }
+            #endif
             half3 albedo = GammaToLinearSpace(GongbiPigment(rawRgb));
             half3 colour = albedo * (indirect + direct * shadow + watch);
-            if (pigment.a > .5 && lightCosine > 0)
+            if ((pigment.a > .5 || i.part.w==43 || i.part.w==42) && lightCosine > 0)
             {
                 float3 halfway = i.worldKey + normalize(i.pixelAndEye.yzw);
                 float gloss = dot(n.xyz, halfway) * rsqrt(max(dot(halfway, halfway), 1e-8));

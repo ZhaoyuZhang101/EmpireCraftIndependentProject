@@ -19,8 +19,9 @@ namespace EmpireCraft.Core
     public readonly struct TownWallVolley
     {
         public readonly int Month, Section, RealmId;
-        internal TownWallVolley(int month, int section, int realmId)
-        { Month = month; Section = section; RealmId = realmId; }
+        public readonly long Company;
+        internal TownWallVolley(int month, int section, int realmId, long company)
+        { Month = month; Section = section; RealmId = realmId; Company=company; }
     }
 
     public static partial class CorpsArmSystem
@@ -37,7 +38,10 @@ namespace EmpireCraft.Core
             public ulong damage;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public TownReconstruction recovery;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public TownInvestment operations;
             public int last_volley_month = -1, last_volley_section = -1, last_volley_realm = -1;
+            public long last_volley_company = -1;
             // Multi-ring progressive siege (多层城墙逐重攻克):
             // standing_rings_mask: bit 0 = Era 1 inner wall, bit 1 = Era 2 middle wall, bit 2 = Era 3 outer wall.
             // captured_rings_mask: outer rings already breached & entered by besieger_realm.
@@ -102,7 +106,7 @@ namespace EmpireCraft.Core
                     (removed.last_volley_month == city.World.Month || removed.recovery?.HasLoss==true))
                 {
                     // A rebuild starts intact but the campaign has already spent this month's volley here.
-                    removed.tier = 0; removed.watch = 0; removed.damage = 0;
+                    removed.tier = 0; removed.watch = 0; removed.damage = 0; removed.operations = null;
                     removed.standing_rings_mask = 0; removed.captured_rings_mask = 0; removed.besieger_realm = -1;
                 }
                 else if (data.town_wall_posts.Remove(tile) && data.town_wall_posts.Count == 0) data.town_wall_posts = null;
@@ -114,6 +118,7 @@ namespace EmpireCraft.Core
                 posts[tile] = post = new CityExtension.TownWallPost { site_key = siteKey };
             if (mask!=post.standing_rings_mask)
             {
+                post.operations=null;
                 AdoptLoss(post);
                 post.recovery?.Decommission(mask);
             }
@@ -214,6 +219,7 @@ namespace EmpireCraft.Core
             foreach (var post in data.town_wall_posts.Values)
             {
                 if (post == null) continue;
+                post.operations=null;
                 AdoptLoss(post);
                 post.captured_rings_mask = 0;
                 post.besieger_realm = -1;
@@ -255,7 +261,7 @@ namespace EmpireCraft.Core
             var post = PostAt(city,tile);
             if (post != null && post.site_key == siteKey && post.last_volley_month >= 0)
             {
-                volley = new TownWallVolley(post.last_volley_month,post.last_volley_section,post.last_volley_realm);
+                volley = new TownWallVolley(post.last_volley_month,post.last_volley_section,post.last_volley_realm,post.last_volley_company);
                 return true;
             }
             volley = default;
@@ -321,7 +327,7 @@ namespace EmpireCraft.Core
         static bool Approach(City city, Cell site, CorpsData corps, out int side, out int distance)
         {
             side = -1; distance = int.MaxValue;
-            if (corps.task != "attack" || corps.sector_city_id != city.Id || corps.target_zone_id != site.Index ||
+            if (corps.InContact || corps.task != "attack" || corps.sector_city_id != city.Id || corps.target_zone_id != site.Index ||
                 EffectiveStrength(corps) == 0 || CorpsArmSystem.RecordedAircraft(corps.arm)) return false;
             var at = city.World.CellAt(corps.zone_id);
             if (at == null || at.IsWater || CorpsSystem.ZoneDistance(at,site) > 1) return false;

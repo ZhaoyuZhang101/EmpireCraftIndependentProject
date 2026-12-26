@@ -268,7 +268,7 @@ namespace Orbis.Flat
                 };
                 Directory.CreateDirectory(Folder);
                 File.WriteAllText(Path.Combine(Folder,"report.txt"),$"Player {Mode} Unity {Application.unityVersion} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName} quality={QualitySettings.names[QualitySettings.GetQualityLevel()]}\n");
-                Check(Mode is "EarthScale" or "Drive" or "Bench" or "DayBench" or "TraceDrive" or "LayerCost" or "Coverage" or "CoverageNight" or "GateFlags" or "Sound" or "RoadClearance" or "EraRooms" or "CityYears" or "CityOutlook" or "ResidentVariants" or "ArchitectureVariants" or "MotionAudit","unknown benchmark");
+                Check(Mode is "EarthScale" or "Drive" or "Bench" or "DayBench" or "TraceDrive" or "LayerCost" or "Coverage" or "CoverageNight" or "GateFlags" or "Sound" or "Battle" or "RoadClearance" or "EraRooms" or "CityYears" or "CityOutlook" or "ResidentVariants" or "ArchitectureVariants" or "MotionAudit","unknown benchmark");
                 CheckStreetInstances();
                 await Wait(()=>(app=UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()) && app.World!=null && !app.Busy &&
                     (demo=UnityEngine.Object.FindFirstObjectByType<TownCivilizationDemo>()) && demo.DemonstrationSite!=null,"world",420);
@@ -287,6 +287,7 @@ namespace Orbis.Flat
                 bool manual=false,enabled=cam.enabled;
                 int samples=cam.allowMSAA?Math.Max(1,QualitySettings.antiAliasing):1;
                 int width=Mode=="CoverageNight"?1365:1600, height=Mode=="CoverageNight"?767:900;
+                if(Mode=="Battle"){width=Screen.width;height=Screen.height;}
                 view=RenderTexture.GetTemporary(width,height,24,RenderTextureFormat.ARGB32,
                     RenderTextureReadWrite.Default,samples);
                 cam.targetTexture=view;
@@ -313,6 +314,7 @@ namespace Orbis.Flat
                     else if(Mode=="MotionAudit")await CheckMotionAudit();
                     else if(Mode=="EraRooms")await CheckEraRooms();
                     else if(Mode=="Sound")await CheckSound();
+                    else if(Mode=="Battle")await CheckBattlePlay();
                     else if(Mode=="EarthScale")await CheckEarthScale();
                     else if(Mode=="GateFlags")await CheckPlayerGate();
                     else await Measure();

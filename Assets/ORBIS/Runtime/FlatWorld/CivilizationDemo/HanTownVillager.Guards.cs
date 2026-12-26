@@ -3,11 +3,23 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using UnityEngine;
+using EmpireCraft.Core;
 
 namespace Orbis.Flat
 {
     public sealed partial class HanTownVillager
     {
+        static readonly int LiveryId=Shader.PropertyToID("_HanLivery");
+        RtsFieldBattleSim fieldClock;
+        internal void SetLivery(Color cloth,RtsFieldBattleSim battle)
+        {
+            if(!body || properties==null) return;
+            properties.SetVector(LiveryId,cloth);
+            fieldClock=battle;
+            clockStart=battle.Elapsed;
+            SetPlayback(clip,false);
+        }
+
         public TownGuardRole GuardRole { get; private set; }
         public Bounds LocalModelBounds => HasWallPose || holdingWatchTorch ? body.localBounds : bodyMesh ? bodyMesh.sharedMesh.bounds : default;
 
@@ -35,6 +47,7 @@ namespace Orbis.Flat
             assets.ReturnIdentity(dutyLease);
             dutyLease = next;
             GuardRole = role;
+            ChangeArms(EeUnitId.CompositeArcher,role!=TownGuardRole.Archer);
             // Leave all civilian tailoring behind on duty, then restore
             // the same pattern when the resident returns to their trade.
             if(residentEra>=0)ApplyLifeLook();
@@ -67,8 +80,15 @@ namespace Orbis.Flat
                 int v = data.ReadInt32(), i = data.ReadInt32();
                 Vector3 lower = Read3(data), upper = Read3(data);
                 if (appearance != 0) { lower = identityBounds.min; upper = identityBounds.max; }
-                var mesh = Uniform(family,appearance,data,v,i,lower,upper,
-                    role==TownGuardRole.Cavalry,role==TownGuardRole.Infantry,role.ToString());
+                var regiment=role switch
+                {
+                    TownGuardRole.Archer=>EeUnitId.CompositeArcher,
+                    TownGuardRole.Cavalry=>EeUnitId.HeavyCataphract,
+                    TownGuardRole.Artillery=>EeUnitId.HandCannoneer,
+                    _=>EeUnitId.IronSwordsman
+                };
+                var mesh=Uniform(family,appearance,data,v,i,lower,upper,regiment,role.ToString(),
+                    freeHands:role==TownGuardRole.Artillery,carriage:role==TownGuardRole.Artillery);
                 if (appearance == 0) kit.Mesh = mesh;
                 return mesh;
             }

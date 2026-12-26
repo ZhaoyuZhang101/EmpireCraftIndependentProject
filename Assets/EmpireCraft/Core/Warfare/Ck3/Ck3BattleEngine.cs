@@ -232,6 +232,7 @@ namespace EmpireCraft.Core
         uint rngState;
         bool earlyDefeat;
         RtsFieldBattleSim activeField;
+        internal void CollectFieldLosses() => ImportFromRtsSim(activeField);
         int[] attackerFieldUnits, defenderFieldUnits;
 
         public Ck3BattleSimulation(
@@ -563,6 +564,9 @@ namespace EmpireCraft.Core
                 // CK3 Daily Damage Application (Damage * 0.03 per point, mitigated by Toughness!)
                 int defLoss = ApplyMainPhaseDamage(Attacker, Defender);
                 int atkLoss = ApplyMainPhaseDamage(Defender, Attacker);
+                Attacker.Exert(ClimateStrain);
+                Defender.Exert(ClimateStrain);
+                LogDay(atkLoss,defLoss);
 
                 // Knights duel & score prowess kills
                 ResolveKnightSkirmish(Attacker, Defender, defLoss > atkLoss);
@@ -574,8 +578,8 @@ namespace EmpireCraft.Core
                 // Update Morale based on daily casualties & Advantage shock
                 float atkLossPct = atkLoss / (float)Math.Max(1, Attacker.InitialSoldiers);
                 float defLossPct = defLoss / (float)Math.Max(1, Defender.InitialSoldiers);
-                Attacker.Morale = Math.Max(0f, Attacker.Morale - atkLossPct * 125f - (NetAdvantage < -6 ? 2.2f : 0.6f));
-                Defender.Morale = Math.Max(0f, Defender.Morale - defLossPct * 125f - (NetAdvantage > 6 ? 2.2f : 0.6f));
+                Attacker.Morale = Math.Max(0f, Attacker.Morale - atkLossPct * 125f - Attacker.Strain - (NetAdvantage < -6 ? 2.2f : 0.6f));
+                Defender.Morale = Math.Max(0f, Defender.Morale - defLossPct * 125f - Defender.Strain - (NetAdvantage > 6 ? 2.2f : 0.6f));
 
                 LastEventLog = $"第{BattleDay}日·{PhaseLabel(Phase)}：{AdvantageSummaryText()} · 攻损{atkLoss} / 守损{defLoss}";
 
@@ -610,6 +614,8 @@ namespace EmpireCraft.Core
                 int slainInPursuit = Math.Min(loser.AliveSoldiers, (int)Math.Round(netPursuitDmg / avgTough));
                 int desertersToday = Math.Min(Math.Max(0, loser.AliveSoldiers - slainInPursuit), Math.Max(1, slainInPursuit / 3));
                 ApplyLossesAcrossRegiments(loser, slainInPursuit, routed: 0, deserters: desertersToday);
+                int lost=slainInPursuit+desertersToday;
+                LogDay(WinnerSide==0 ? 0 : lost, WinnerSide==0 ? lost : 0);
 
                 // High knight capture/slay risk during pursuit (amplified on Early Battle defeat!)
                 float risk = earlyDefeat ? 0.32f : 0.14f;
@@ -636,6 +642,8 @@ namespace EmpireCraft.Core
 
         void EvaluateDayPreviewStats()
         {
+            Attacker.ChooseTactic(Phase, WinnerSide, CombatWidth, Terrain, Defender);
+            Defender.ChooseTactic(Phase, WinnerSide, CombatWidth, Terrain, Attacker);
             ComputeCountering(Attacker, Defender);
             ComputeCountering(Defender, Attacker);
             ComputeSideOutputs(Attacker, NetAdvantage > 0 ? NetAdvantage : 0);
@@ -730,7 +738,7 @@ namespace EmpireCraft.Core
             {
                 var r = s.Regiments[i];
                 if (r.Count <= 0) continue;
-                regDamage += r.Count * r.BaseDamage * r.CounterEfficiency * r.TerrainDamageMul;
+                regDamage += r.Count * r.BaseDamage * r.CounterEfficiency * r.TerrainDamageMul * s.FormationAttack(r.Arm);
                 regTough += r.Count * r.BaseToughness * r.TerrainToughnessMul;
                 pursuit += r.Count * r.BasePursuit;
                 screen += r.Count * r.BaseScreen;
@@ -753,8 +761,10 @@ namespace EmpireCraft.Core
             float phaseMul = Phase == Ck3BattlePhase.EarlyBattle ? 0.85f : 1.15f;
             s.DailyDamageOutput = (regDamage * s.CombatWidthFactor + knightDamage) * advMul * 0.03f * phaseMul;
             s.EffectiveToughness = s.AliveSoldiers > 0 ? (regTough + knightTough) / s.AliveSoldiers : 18f;
-            s.TotalPursuit = pursuit;
-            s.TotalScreen = screen;
+            s.DailyDamageOutput *= s.Readiness;
+            s.EffectiveToughness *= 1f + s.Entrenchment*.55f + (s.Disposition==FieldDisposition.Hold ? .10f : 0f);
+            s.TotalPursuit = pursuit*s.Readiness;
+            s.TotalScreen = screen*s.Readiness;
         }
 
         int ApplyMainPhaseDamage(Ck3BattleSide dealer, Ck3BattleSide receiver)
@@ -834,7 +844,13 @@ namespace EmpireCraft.Core
         static int[] ApplySideToRts(Ck3BattleSide ck3, RtsFieldBattleSim rts, int advLead)
         {
             var units = rts.Units.FindAll(u => u.Side == ck3.Side);
-            float advantage = 1f + Math.Min(35, advLead) * 0.012f;
+            rts.CommandRating(ck3.Side,ck3.CommanderMartial);
+            foreach (var unit in units)
+            {
+                unit.Stamina=Math.Max(10f,unit.MaxStamina*(1f-ck3.Fatigue*.008f));
+                unit.Defense*=1f+ck3.Entrenchment*.55f;
+            }
+            float advantage = (1f + Math.Min(35, advLead) * 0.012f) * ck3.Readiness;
             if (units.Count == ck3.Regiments.Count)
             {
                 var mapped = new int[units.Count];
@@ -929,6 +945,12 @@ namespace EmpireCraft.Core
                 ApplyLossesAcrossRegiments(ck3, killed, routed, des, regimentLosses);
             }
             ck3.Morale = Math.Max(0f, Math.Min(100f, rtsMorale));
+            float exhausted=0;
+            foreach (var unit in rts.Units)
+                if (unit.Side==ck3.Side)
+                    exhausted+=unit.SoldiersAlive*(1f-unit.Endurance);
+            if (rtsExitAlive>0 && rts.Elapsed>0)
+                ck3.Fatigue=Math.Clamp(exhausted*125f/rtsExitAlive,0f,100f);
             ck3.RecountSoldiers();
         }
     }

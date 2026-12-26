@@ -11,27 +11,28 @@ namespace Orbis.Flat
     {
         EpochLease epochLease;
 
-        internal void SetEpochUniform(EeUnitSpec spec)
+        internal void SetEpochUniform(EeUnitSpec spec, bool freeHands=false, bool gunner=false)
         {
-            if (spec == null || (epochLease != null && epochLease.Key.Item2 == spec.Id)) return;
+            if (spec == null || (epochLease != null && epochLease.Key.Item2 == spec.Id && epochLease.Key.Item4==freeHands && (GuardRole==TownGuardRole.Artillery)==gunner)) return;
             EndLabour();
             SetNightWatchTorch(false);
             ClearWallPose();
-            var next = assets.AcquireEpoch(cultureFamily, spec, AppearanceIndex);
+            var next = assets.AcquireEpoch(cultureFamily, spec, AppearanceIndex,freeHands);
             bodyMesh.sharedMesh = next.Mesh;
             assets.ReturnEpoch(epochLease);
             epochLease = next;
             assets.ReturnIdentity(dutyLease);
             dutyLease = null;
-            GuardRole = spec.Line == EeUnitLine.CavalryArmor ? TownGuardRole.Cavalry
+            GuardRole = gunner ? TownGuardRole.Artillery : spec.Line == EeUnitLine.CavalryArmor ? TownGuardRole.Cavalry
                 : spec.Line == EeUnitLine.RangedAntiArmor ? TownGuardRole.Archer : TownGuardRole.Infantry;
+            ChangeArms(spec.Id,freeHands);
             if(residentEra>=0)ApplyLifeLook();
             SetMotion(travelSpeed, requestedWork);
         }
 
         sealed class EpochLease
         {
-            public (string, EeUnitId, int) Key;
+            public (string, EeUnitId, int, bool) Key;
             public Mesh Mesh;
             public int Users;
         }
@@ -40,7 +41,7 @@ namespace Orbis.Flat
         {
             byte[] epochWardrobe;
             Dictionary<(string, EeUnitId), (int Offset, int Length)> epochRecords;
-            readonly Dictionary<(string, EeUnitId, int), EpochLease> epochMeshes = new Dictionary<(string, EeUnitId, int), EpochLease>();
+            readonly Dictionary<(string, EeUnitId, int, bool), EpochLease> epochMeshes = new Dictionary<(string, EeUnitId, int, bool), EpochLease>();
 
             void OpenEpochWardrobe()
             {
@@ -57,7 +58,7 @@ namespace Orbis.Flat
                 epochWardrobe = bytes;
             }
 
-            public EpochLease AcquireEpoch(string family, EeUnitSpec spec, int appearance)
+            public EpochLease AcquireEpoch(string family, EeUnitSpec spec, int appearance,bool freeHands)
             {
                 family=EquipmentFamily(family);
                 if (guardBytes == null) LoadGuardIndex();
@@ -67,7 +68,7 @@ namespace Orbis.Flat
                     family = "Neutral";
                     record = epochRecords[(family, spec.Id)];
                 }
-                var key = (family, spec.Id, appearance);
+                var key = (family, spec.Id, appearance,freeHands);
                 if (!epochMeshes.TryGetValue(key, out var lease))
                 {
                     using var packed = new MemoryStream(epochWardrobe, record.Offset, record.Length, false);
@@ -76,7 +77,7 @@ namespace Orbis.Flat
                     Vector3 lower = Read3(data), upper = Read3(data);
                     if (appearance!=0 && identityCache==null) LoadIdentities();
                     var mesh=Uniform(family,appearance,data,vertices,indices,lower,upper,
-                        spec.Line==EeUnitLine.CavalryArmor,spec.Line==EeUnitLine.MeleeInfantry,spec.Id.ToString());
+                        spec.Id,spec.Id.ToString(),freeHands);
                     lease = new EpochLease { Key = key, Mesh = mesh };
                     epochMeshes.Add(key, lease);
                 }

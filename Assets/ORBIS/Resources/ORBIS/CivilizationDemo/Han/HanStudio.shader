@@ -28,6 +28,7 @@ Shader "ORBIS/Civilization/Han RT Studio"
         Tags { "Queue"="Geometry" "RenderType"="Opaque" "DisableBatching"="True" }
         CGINCLUDE
         #include "UnityCG.cginc"
+        #define HAN_FIELD_DRILL 1
         #include "HanTownPose.cginc"
         #include "../GongbiPigment.cginc"
 
@@ -134,10 +135,11 @@ Shader "ORBIS/Civilization/Han RT Studio"
 
             float4 pigment = palette(row, 2);
             if(i.part.w>=24) pigment.rgb=hanResidentColour(i.part,p,i.look,pigment.rgb,palette(i.look.x,2).rgb);
+            if(i.part.w>=40) pigment.a=(i.part.w==42 || i.part.w==43)?1:0;
             half3 albedo = GammaToLinearSpace(GongbiPigment(pigment.rgb));
 
             // Optional faction/royal/school robe tint on garment tunic row (row 6) preserving shading luminance!
-            if (rawRow == 6 && _StudioTint.a > 0.01)
+            if ((rawRow == 6 || i.part.w == 41) && _StudioTint.a > 0.01)
             {
                 half lum = max(0.28h, dot(albedo, half3(0.299, 0.587, 0.114)) * 1.45h);
                 half3 tinted = GammaToLinearSpace(_StudioTint.rgb) * lum;

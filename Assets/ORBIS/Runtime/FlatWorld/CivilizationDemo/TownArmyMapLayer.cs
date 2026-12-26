@@ -29,6 +29,8 @@ namespace Orbis.Flat
             public CorpsData AttackerCorps, DefenderCorps;
             public FleetData AttackerFleet, DefenderFleet;
             public int AttackerTotal, DefenderTotal;
+            public RtsFieldExercise? Exercise;
+            public CampaignEncounter Contact;
             public Ck3BattleSimulation Ck3Sim;
         }
 
@@ -46,6 +48,7 @@ namespace Orbis.Flat
         {
             public long CorpsId;
             public long BattleKey;
+            public CampaignRetreat Route;
             public Ck3BattleSimulation Battle;
             public Realm LoserRealm;
             public CorpsData LoserCorps;
@@ -122,215 +125,108 @@ namespace Orbis.Flat
             if (InspectedFieldBattleKey < 0) return false;
             for (int i = 0; i < ActiveFieldBattles.Count; i++)
                 if (ActiveFieldBattles[i].Key == InspectedFieldBattleKey) { encounter = ActiveFieldBattles[i]; return true; }
-            return encountersByKey.TryGetValue(InspectedFieldBattleKey, out encounter) && encounter?.Ck3Sim != null;
+            if (encountersByKey.TryGetValue(InspectedFieldBattleKey,out encounter)) return true;
+            if (currentBook!=null)
+                for (int i=currentBook.Recent.Count-1;i>=0;--i)
+                {
+                    var contact=currentBook.Recent[i];
+                    if (contact.Simulation.Key!=InspectedFieldBattleKey) continue;
+                    encounter=Project(contact);
+                    encountersByKey[encounter.Key]=encounter;
+                    return true;
+                }
+            return false;
         }
 
-        /// <summary>
-        /// Advances all NON-observed field battles via the numerical phase engine, triggers defeated-army routs
-        /// (retreating away from battle and into nearby friendly cities), and syncs live CorpsData on the map!
-        /// </summary>
-        public void TickBackgroundCk3Battles(EmpireWorld empire, float dt, bool advancing)
+        readonly Dictionary<int, SiegeBattleEncounter> byCity = new Dictionary<int, SiegeBattleEncounter>();
+        int surveyRevision = -1;
+        CampaignBattleBook currentBook;
+
+        FieldBattleEncounter Project(CampaignEncounter contact)
         {
-            for (int i = ActiveFieldBattles.Count - 1; i >= 0; i--)
+            var sim=contact.Simulation;
+            var loc = contact.AttackTile==contact.DefenseTile ? TileLocation(sim.Tile)
+                : LerpLoc(TileLocation(contact.AttackTile),TileLocation(contact.DefenseTile),.5f);
+            FlatBattleShore shore=null;
+            if (sim.Theater==EeBattleTheater.Littoral)
             {
-                var b = ActiveFieldBattles[i];
-                var sim = b.Ck3Sim;
-                if (sim == null || sim.ObservedInRts) continue;
-                if (!sim.IsFinished && (!b.AttackerRealm.Alive || !b.DefenderRealm.Alive || !b.AttackerRealm.IsAtWarWith(b.DefenderRealm)))
+                loc=TileLocation(sim.Tile);
+                if (TryBattleShore(contact.AttackTile,contact.DefenseTile,out shore))
                 {
-                    sim.ReleaseFleets(b.AttackerFleet, b.DefenderFleet);
-                    encountersByKey.Remove(b.Key);
-                    ActiveFieldBattles.RemoveAt(i);
-                    continue;
+                    var coast=shore.Center;
+                    loc=new PlanetLocation(coast.Longitude*Math.PI/180, coast.Latitude*Math.PI/180);
                 }
-                if (!sim.IsFinished && advancing && dt > 0f) sim.Tick(dt);
-                if (sim.IsFinished)
-                {
-                    EnsureDefeatedRoutStarted(empire, b);
-                    ActiveFieldBattles.RemoveAt(i);
-                }
-                else SyncCk3ToEncounterAndCorps(b);
             }
-            TickActiveRouts(dt, advancing);
-        }
-
-        public void EnsureDefeatedRoutStarted(EmpireWorld empire, FieldBattleEncounter b)
-        {
-            if (b?.Ck3Sim == null || !b.Ck3Sim.IsFinished || b.Ck3Sim.AftermathApplied) return;
-            var sim = b.Ck3Sim;
-            SyncCk3ToEncounterAndCorps(b);
-            if (!sim.ApplyCampaignOutcome(b.AttackerCorps, b.AttackerFleet, b.DefenderCorps, b.DefenderFleet)) return;
-            bool atkWon = sim.WinnerSide == 0;
-            var winnerRealm = atkWon ? b.AttackerRealm : b.DefenderRealm;
-            var loserRealm = atkWon ? b.DefenderRealm : b.AttackerRealm;
-            var winnerCorps = atkWon ? b.AttackerCorps : b.DefenderCorps;
-            var loserCorps = atkWon ? b.DefenderCorps : b.AttackerCorps;
-            if (loserCorps == null || loserRealm == null) return;
-            int winnerTile = winnerCorps != null && winnerCorps.zone_id >= 0 ? winnerCorps.zone_id : b.Tile;
-            FindRetreatTarget(empire, loserRealm, loserCorps, b.Tile, winnerTile, out int retreatTile, out City retreatCity);
-
-            loserCorps.target_zone_id = retreatTile;
-            loserCorps.march_progress = 0.05f;
-            if (winnerCorps != null && winnerCorps.task == "attack")
+            return new FieldBattleEncounter
             {
-                winnerCorps.task = "defend";
-                winnerCorps.target_zone_id = -1;
-                winnerCorps.march_progress = 0f;
-            }
-
-            var startLoc = b.Location;
-            var targetLoc = TileLocation(retreatTile);
-            float sepTiles = (float)(TownRoadNetwork.Separation(startLoc, targetLoc) / Math.Max(1e-5, tileAngle));
-            float duration = Mathf.Clamp(2.8f + sepTiles * 0.42f, 3.6f, 6.4f);
-
-            activeRouts[loserCorps.id] = new MapRoutState
-            {
-                CorpsId = loserCorps.id,
-                BattleKey = b.Key,
-                Battle = sim,
-                LoserRealm = loserRealm,
-                LoserCorps = loserCorps,
-                StartLoc = startLoc,
-                TargetLoc = targetLoc,
-                StartTile = b.Tile,
-                TargetTile = retreatTile,
-                TargetCity = retreatCity,
-                Progress = 0f,
-                Duration = duration,
-                EnteredCity = false,
-                Completed = false
+                Contact=contact, Key=sim.Key, Tile=sim.Tile, Theater=sim.Theater, Location=loc, Shore=shore,
+                AttackerRealm=contact.Attacker, DefenderRealm=contact.Defender,
+                AttackerCorps=contact.AttackerCorps, DefenderCorps=contact.DefenderCorps,
+                AttackerFleet=contact.AttackerFleet, DefenderFleet=contact.DefenderFleet,
+                AttackerTotal=sim.Attacker.AliveSoldiers, DefenderTotal=sim.Defender.AliveSoldiers, Ck3Sim=sim
             };
-
-            int aLoss = Math.Max(0, sim.Attacker.InitialSoldiers - sim.Attacker.AliveSoldiers);
-            int dLoss = Math.Max(0, sim.Defender.InitialSoldiers - sim.Defender.AliveSoldiers);
-            string destText = retreatCity != null ? $"溃逃撤向{retreatCity.Name}城内" : "溃逃撤离战区";
-            sim.SetAftermathNote($"会战落幕：{winnerRealm.Name}大获全胜！{loserRealm.Name}残部{destText}（攻损{aLoss} / 守损{dLoss}）");
         }
 
-        void TickActiveRouts(float dt, bool advancing)
+        // Camera projections never create battles, pay casualties or move the defeated units.
+        public void RefreshCampaignMap(EmpireWorld world)
         {
-            if (activeRouts.Count == 0) return;
-            foreach (var rout in activeRouts.Values)
+            if (world==null) return;
+            var book=world.FieldBattles;
+            if (book!=currentBook || book.Revision!=surveyRevision)
             {
-                if (rout.Completed || rout.LoserCorps == null) continue;
-                if (advancing && dt > 0f)
-                    rout.Progress = Mathf.Min(1f, rout.Progress + dt / Math.Max(0.5f, rout.Duration));
-
-                rout.LoserCorps.task = "retreat";
-                rout.LoserCorps.target_zone_id = rout.TargetTile;
-                rout.LoserCorps.march_progress = rout.Progress;
-
-                if (rout.Progress >= 1f)
+                currentBook=book; surveyRevision=book.Revision;
+                ActiveFieldBattles.Clear();
+                activeRouts.Clear();
+                encountersByKey.Clear();
+                foreach (var contact in book.Recent)
                 {
-                    rout.Completed = true;
-                    rout.LoserCorps.zone_id = rout.TargetTile;
-                    rout.LoserCorps.target_zone_id = -1;
-                    rout.LoserCorps.march_progress = 0f;
-                    rout.LoserCorps.task = "reserve";
-                    if (rout.TargetCity != null && rout.TargetCity.Alive)
+                    var sim=contact.Simulation;
+                    if (InspectedFieldBattleKey==sim.Key) encountersByKey[sim.Key]=Project(contact);
+                    var r=contact.Retreat;
+                    if (r==null) continue;
+                    activeRouts[r.Corps.id]=new MapRoutState
                     {
-                        rout.LoserCorps.home_city_id = rout.TargetCity.Id;
-                        rout.EnteredCity = true;
-                        if (rout.Battle != null)
-                        {
-                            var sim = rout.Battle;
-                            var winName = sim.WinnerSide == 0 ? sim.Attacker.RealmName : sim.Defender.RealmName;
-                            int aLoss = Math.Max(0, sim.Attacker.InitialSoldiers - sim.Attacker.AliveSoldiers);
-                            int dLoss = Math.Max(0, sim.Defender.InitialSoldiers - sim.Defender.AliveSoldiers);
-                            sim.SetAftermathNote($"会战落幕：{winName}大获全胜！{rout.LoserRealm.Name}残部已逃入{rout.TargetCity.Name}城内固守（攻损{aLoss} / 守损{dLoss}）");
-                        }
-                    }
+                        CorpsId=r.Corps.id, BattleKey=sim.Key, Battle=sim, Route=r, LoserCorps=r.Corps,
+                        LoserRealm=r.Realm, StartTile=r.Path[0], TargetTile=r.Destination,
+                        TargetCity=r.Refuge, Duration=r.DurationDays, StartLoc=TileLocation(r.Path[0]),
+                        TargetLoc=TileLocation(r.Destination)
+                    };
+                }
+                foreach (var contact in book.Active)
+                {
+                    var projected=Project(contact);
+                    ActiveFieldBattles.Add(projected);
+                    encountersByKey[projected.Key]=projected;
                 }
             }
-        }
-
-        void FindRetreatTarget(EmpireWorld empire, Realm loser, CorpsData corps, int battleTile, int winnerTile, out int targetTile, out City targetCity)
-        {
-            targetCity = null;
-            targetTile = battleTile;
-            int w = map.Width, h = map.Height;
-            int bx = battleTile % w, by = battleTile / w;
-
-            // Priority 1: Nearest living friendly city to flee into for shelter!
-            if (empire != null && loser != null && loser.Cities != null)
+            foreach (var b in ActiveFieldBattles)
             {
-                float bestDist = float.MaxValue;
-                City best = null;
-                for (int i = 0; i < loser.Cities.Count; i++)
-                {
-                    var c = loser.Cities[i];
-                    if (c == null || !c.Alive || c.Tile < 0 || c.Tile >= map.Count || c.Tile == battleTile) continue;
-                    int cx = c.Tile % w, cy = c.Tile / w;
-                    int dx = Math.Abs(cx - bx);
-                    if (dx > w / 2) dx = w - dx;
-                    int dy = Math.Abs(cy - by);
-                    float d = Mathf.Sqrt(dx * dx + dy * dy);
-                    if (d < bestDist && d <= 26f)
-                    {
-                        bestDist = d;
-                        best = c;
-                    }
-                }
-                if (best != null)
-                {
-                    targetCity = best;
-                    targetTile = best.Tile;
-                    return;
-                }
+                b.AttackerTotal=b.Ck3Sim.Attacker.AliveSoldiers;
+                b.DefenderTotal=b.Ck3Sim.Defender.AliveSoldiers;
             }
-
-            // Priority 2: Walkable land tile 3..5 tiles away from the battle in the direction opposite the winner!
-            int wx = winnerTile % w, wy = winnerTile / w;
-            float ax = bx - wx, ay = by - wy;
-            if (Mathf.Abs(ax) > w * 0.5f) ax = ax > 0 ? ax - w : ax + w;
-            if (ax * ax + ay * ay < 0.01f) { ax = -1f; ay = -0.35f; }
-            float len = Mathf.Sqrt(ax * ax + ay * ay);
-            ax /= len; ay /= len;
-
-            float bestScore = -1f;
-            int bestTile = battleTile;
-            for (int r = 5; r >= 2; r--)
+            foreach (var r in activeRouts.Values)
             {
-                for (int step = 0; step < 12; step++)
-                {
-                    float ang = (step == 0 ? 0f : ((step & 1) == 1 ? 1f : -1f) * ((step + 1) / 2) * 0.45f);
-                    float ca = Mathf.Cos(ang), sa = Mathf.Sin(ang);
-                    float dx = ax * ca - ay * sa;
-                    float dy = ax * sa + ay * ca;
-                    int tx = ((bx + Mathf.RoundToInt(dx * r)) % w + w) % w;
-                    int ty = Mathf.Clamp(by + Mathf.RoundToInt(dy * r), 1, h - 2);
-                    int idx = ty * w + tx;
-                    if (idx == battleTile || !map.Walkable(idx)) continue;
-                    float align = dx * ax + dy * ay;
-                    float score = r * 1.4f + align * 2.2f;
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        bestTile = idx;
-                    }
-                }
+                r.Progress=r.Route.Progress;
+                r.Completed=r.Route.Complete;
+                r.EnteredCity=r.Route.Sheltered;
             }
-            targetTile = bestTile;
         }
 
         public static void SyncCk3ToEncounterAndCorps(FieldBattleEncounter b)
         {
-            if (b?.Ck3Sim == null || b.Ck3Sim.AftermathApplied) return;
-            var sim = b.Ck3Sim;
-            b.AttackerTotal = sim.Attacker.AliveSoldiers;
-            b.DefenderTotal = sim.Defender.AliveSoldiers;
-            if (b.AttackerCorps != null)
+            if (b?.Ck3Sim==null || b.Ck3Sim.AftermathApplied) return;
+            b.AttackerTotal=b.Ck3Sim.Attacker.AliveSoldiers;
+            b.DefenderTotal=b.Ck3Sim.Defender.AliveSoldiers;
+            if (b.Contact!=null)
             {
-                b.AttackerCorps.strength = Math.Max(0f, sim.Attacker.AliveSoldiers);
-                b.AttackerCorps.org = Mathf.Clamp(sim.Attacker.Morale, 0f, 100f);
+                b.Contact.Synchronize();
+                return;
             }
-            if (b.DefenderCorps != null)
-            {
-                b.DefenderCorps.strength = Math.Max(0f, sim.Defender.AliveSoldiers);
-                b.DefenderCorps.org = Mathf.Clamp(sim.Defender.Morale, 0f, 100f);
-            }
-            sim.Attacker.SynchronizeFleet(b.AttackerFleet);
-            sim.Defender.SynchronizeFleet(b.DefenderFleet);
+            // Standalone exercises have no campaign ledger.
+            if (b.AttackerCorps!=null) { b.AttackerCorps.strength=b.AttackerTotal; b.AttackerCorps.org=b.Ck3Sim.Attacker.Morale; }
+            if (b.DefenderCorps!=null) { b.DefenderCorps.strength=b.DefenderTotal; b.DefenderCorps.org=b.Ck3Sim.Defender.Morale; }
+            b.Ck3Sim.Attacker.SynchronizeFleet(b.AttackerFleet);
+            b.Ck3Sim.Defender.SynchronizeFleet(b.DefenderFleet);
         }
 
         public bool TryGetSelectedCorpsSnapshot(out RtsUnit unit, out string formationName, out string taskLabel)
@@ -438,6 +334,7 @@ namespace Orbis.Flat
             Action<SiegeBattleEncounter> onOpenSiegeBattle,
             Action<Realm, CorpsData> onSelectCorps)
         {
+            RefreshCampaignMap(empire);
             ActiveSieges.Clear();
             VisibleArmyCount = 0;
             ActiveMapClashCount = 0;
@@ -466,8 +363,7 @@ namespace Orbis.Flat
             CollectActiveFleets(empire);
 
             // 2. Detect active Siege Battles, Land Field Battles, Naval Battles & Land-vs-Sea Littoral Battles
-            DetectBattles(empire);
-            DetectNavalAndLittoralBattles(empire);
+            ProjectSieges(empire);
 
             // Never render army tokens, 3D soldiers, fleets or battle badges on the 3D Globe view.
             if (!nav.IsFlat)
@@ -513,13 +409,15 @@ namespace Orbis.Flat
 
                 if (isRouting)
                 {
-                    // Dramatic post-battle rout sprint: break away from battle seam toward friendly city / safe tile!
-                    float u = rout.Progress;
-                    float eased = 1f - Mathf.Pow(1f - u, 1.55f); // frantic burst right after breaking!
-                    loc = LerpLoc(rout.StartLoc, rout.TargetLoc, eased);
-                    targetLoc = rout.TargetLoc;
-                    hasTarget = true;
-                    headingDeg = BearingDeg(loc, rout.TargetLoc);
+                    // Follow the same connected land path as the simulation, including bends.
+                    var path=rout.Route.Path;
+                    float along=rout.Progress*(path.Length-1);
+                    int leg=Math.Min((int)along,path.Length-1);
+                    var next=TileLocation(path[Math.Min(leg+1,path.Length-1)]);
+                    loc=LerpLoc(TileLocation(path[leg]),next,along-leg);
+                    targetLoc=next;
+                    hasTarget=leg<path.Length-1;
+                    if (hasTarget) headingDeg=BearingDeg(loc,next);
                 }
                 else if (inFieldBattle)
                 {
@@ -877,140 +775,32 @@ namespace Orbis.Flat
             }
         }
 
-        void DetectBattles(EmpireWorld empire)
+        void ProjectSieges(EmpireWorld world)
         {
-            // A. Siege battles: hostile corps attacking a city seat tile
-            var siegeCityIds = new HashSet<int>();
-            for (int i = 0; i < activeCorps.Count; i++)
+            byCity.Clear();
+            foreach (var (realm,corps,_) in activeCorps)
             {
-                var (realm, corps, tile) = activeCorps[i];
-                if (corps.task != "attack") continue;
-                int tgtTile = corps.target_zone_id >= 0 ? corps.target_zone_id : tile;
-                if ((uint)tgtTile >= (uint)map.Count) continue;
-                int cid = empire.TileCity[tgtTile];
-                if (cid < 0 || cid >= empire.Cities.Count) continue;
-                var city = empire.Cities[cid];
-                if (city == null || !city.Alive || city.Tile != tgtTile || city.Realm == null || city.Realm == realm) continue;
-                if (!realm.IsAtWarWith(city.Realm)) continue;
-                var cellA = empire.CellAt(tile);
-                var cellB = empire.CellAt(tgtTile);
-                if (cellA == null || cellB == null || CorpsSystem.ZoneDistance(cellA, cellB) > 1) continue;
-                if (!siegeCityIds.Add(city.Id)) continue;
-
-                ActiveSieges.Add(new SiegeBattleEncounter
+                if (!CampaignBattleBook.Besieging(world,realm,corps,out var city)) continue;
+                if (!byCity.TryGetValue(city.Id,out var siege))
                 {
-                    CityId = city.Id,
-                    Tile = city.Tile,
-                    CityName = city.Name,
-                    Location = TileLocation(city.Tile),
-                    AttackerRealm = realm,
-                    DefenderRealm = city.Realm,
-                    AttackerTotal = Mathf.RoundToInt(corps.strength),
-                    DefenderTotal = Math.Max(120, city.Warriors() * 45)
-                });
-            }
-
-            // B. Field battles: hostile corps clashing on same tile or adjacent tiles
-            var paired = new HashSet<long>();
-            foreach (var encounter in ActiveFieldBattles)
-            {
-                if (encounter.AttackerCorps != null) paired.Add(encounter.AttackerCorps.id);
-                if (encounter.DefenderCorps != null) paired.Add(encounter.DefenderCorps.id);
-            }
-            for (int i = 0; i < activeCorps.Count; i++)
-            {
-                var (rA, cA, tA) = activeCorps[i];
-                if (paired.Contains(cA.id)) continue;
-                var cellA = empire.CellAt(tA);
-                if (cellA == null) continue;
-                for (int j = i + 1; j < activeCorps.Count; j++)
-                {
-                    var (rB, cB, tB) = activeCorps[j];
-                    if (FarApart(tA, tB)) continue;
-                    if (rA == rB || paired.Contains(cB.id) || !rA.IsAtWarWith(rB)) continue;
-                    var cellB = empire.CellAt(tB);
-                    if (cellB == null) continue;
-                    float dist = CorpsSystem.ZoneDistance(cellA, cellB);
-                    bool engaging = dist < 0.5f || (dist <= 1.5f && (cA.task == "attack" || cB.task == "attack"));
-                    if (!engaging) continue;
-                    if (cA.task == "retreat" || cB.task == "retreat") continue;
-                    // Skip if this tile is already an active city siege seat
-                    int midTile = cA.task == "attack" && dist >= 0.5f ? tB : tA;
-                    int cid = empire.TileCity[midTile];
-                    if (cid >= 0 && siegeCityIds.Contains(cid) && empire.Cities[cid].Tile == midTile) continue;
-
-                    paired.Add(cA.id);
-                    paired.Add(cB.id);
-                    var loc = dist < 0.5f ? TileLocation(tA) : LerpLoc(TileLocation(tA), TileLocation(tB), 0.5f);
-                    long key = MakeBattleKey(cA.id, cB.id);
-                    var terrain = ClassifyTerrain(map, midTile, tA, tB, out bool riverCrossing);
-                    ResolveCommander(empire, rA, cA, out string atkCmd, out int atkMartial);
-                    ResolveCommander(empire, rB, cB, out string defCmd, out int defMartial);
-                    var sim = Ck3BattleSimulation.CreateEeTheaterBattle(
-                        empire, key, midTile, terrain, riverCrossing, EeBattleTheater.Land,
-                        rA, RealmRgbOf(rA), cA, null, atkCmd, atkMartial,
-                        rB, RealmRgbOf(rB), cB, null, defCmd, defMartial);
-                    var enc = new FieldBattleEncounter
+                    siege=new SiegeBattleEncounter
                     {
-                        Key = key,
-                        Tile = midTile,
-                        Location = loc,
-                        AttackerRealm = rA,
-                        DefenderRealm = rB,
-                        AttackerCorps = cA,
-                        DefenderCorps = cB,
-                        AttackerTotal = sim.Attacker.AliveSoldiers,
-                        DefenderTotal = sim.Defender.AliveSoldiers,
-                        Ck3Sim = sim
+                        CityId=city.Id, Tile=city.Tile, CityName=city.Name, Location=TileLocation(city.Tile),
+                        AttackerRealm=realm, DefenderRealm=city.Realm, DefenderTotal=city.Warriors()
                     };
-                    encountersByKey[key] = enc;
-                    ActiveFieldBattles.Add(enc);
-                    break;
+                    byCity.Add(city.Id,siege);
+                    ActiveSieges.Add(siege);
                 }
+                if (realm==siege.AttackerRealm || realm.IsOnSameSide(siege.AttackerRealm))
+                    siege.AttackerTotal+=Mathf.RoundToInt(corps.strength);
             }
-        }
-
-        static long MakeBattleKey(long idA, long idB) =>
-            idA <= idB ? ((idA << 20) ^ idB) : ((idB << 20) ^ idA);
-
-        static Ck3TerrainType ClassifyTerrain(WorldData w, int midTile, int tileA, int tileB, out bool riverCrossing)
-        {
-            riverCrossing = false;
-            if (w == null || (uint)midTile >= (uint)w.Count) return Ck3TerrainType.Plains;
-            if (w.Water != null)
+            if (byCity.Count==0) return;
+            foreach (var (realm,c,t) in activeCorps)
             {
-                if (w.Water[midTile] == WaterKind.River
-                    || ((uint)tileA < (uint)w.Count && w.Water[tileA] == WaterKind.River)
-                    || ((uint)tileB < (uint)w.Count && w.Water[tileB] == WaterKind.River))
-                    riverCrossing = true;
+                if (c.task=="retreat" || !byCity.TryGetValue(world.TileCity[t],out var siege)) continue;
+                if (realm==siege.DefenderRealm || realm.IsOnSameSide(siege.DefenderRealm))
+                    siege.DefenderTotal+=Mathf.RoundToInt(c.strength);
             }
-            short elev = w.Elevation != null ? w.Elevation[midTile] : (short)200;
-            if (elev >= 1800) return Ck3TerrainType.Mountains;
-            if (elev >= 900) return Ck3TerrainType.Hills;
-            Biome b = w.Biomes != null ? w.Biomes[midTile] : Biome.Grassland;
-            return b switch
-            {
-                Biome.Woodland => Ck3TerrainType.Forest,
-                Biome.Taiga => Ck3TerrainType.Forest,
-                Biome.Rainforest => Ck3TerrainType.Jungle,
-                Biome.Desert => Ck3TerrainType.Desert,
-                Biome.Wetland => Ck3TerrainType.Wetlands,
-                Biome.Alpine => Ck3TerrainType.Mountains,
-                Biome.Snow => Ck3TerrainType.Mountains,
-                _ => Ck3TerrainType.Plains
-            };
-        }
-
-        static void ResolveCommander(EmpireWorld empire, Realm realm, CorpsData corps, out string name, out int martial)
-        {
-            Person general = corps != null && corps.general_id >= 0 ? empire?.PersonByKey(corps.general_id) : null;
-            Person leader = general ?? realm?.Ruler;
-            name = leader != null && !string.IsNullOrEmpty(leader.FullName())
-                ? leader.FullName()
-                : $"{realm?.Name ?? "军团"}第{Math.Max(1, corps?.serial ?? 1)}军统帅";
-            long seed = Math.Abs((leader != null ? leader.Id * 37L : 0L) + (corps != null ? corps.id * 17L : 0L) + (realm != null ? realm.Id * 13L : 0L));
-            int entrenchBonus = corps != null ? Mathf.RoundToInt(corps.entrench * 10f) : 0;
-            martial = Math.Clamp(10 + (int)(seed % 13L) + entrenchBonus, 8, 26);
         }
 
         bool IsInFieldBattle(long corpsId) => TryGetFieldBattleForCorps(corpsId, out _, out _);
@@ -1593,8 +1383,6 @@ namespace Orbis.Flat
 
         public void Dispose()
         {
-            foreach (var encounter in ActiveFieldBattles)
-                encounter.Ck3Sim?.ReleaseFleets(encounter.AttackerFleet, encounter.DefenderFleet);
             ActiveFieldBattles.Clear();
             foreach (var v in visuals.Values)
             {

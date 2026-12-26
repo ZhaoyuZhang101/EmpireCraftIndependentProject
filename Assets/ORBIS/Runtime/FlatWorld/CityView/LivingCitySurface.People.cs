@@ -430,6 +430,38 @@ namespace Orbis.Flat
                 bool rest=stationary;
                 if (held && !rest) { stationary=true; r.Motion=TownStreetMotion.Idle; }
                 r.Route.SampleLocal(travel,lane,out r.Position,out var facing,out var across);
+                if(streetDelta>0 && !stationary && CombatZone(out var origin,out var end))
+                {
+                    // Look ahead on the route, not through a corner. Only
+                    // approaching walkers turn back. Those leaving keep going.
+                    var direction=end-origin;
+                    float DistanceSq(Vector2 point)
+                    {
+                        var v=point-origin;
+                        return (v-direction*Mathf.Clamp01(Vector2.Dot(v,direction)/Mathf.Max(.01f,direction.sqrMagnitude))).sqrMagnitude;
+                    }
+                    float radius=9f+(r.Appearance%5)*.55f;
+                    if(DistanceSq(r.Position)<radius*radius)
+                    {
+                        r.Route.SampleLocal(Mathf.Clamp(travel+(returning?-1:1)*1.1f,0,r.Route.Length),lane,
+                            out var future,out _,out _);
+                        if(DistanceSq(future)<DistanceSq(r.Position)-.01f)
+                        {
+                            if(r.FleeAlongRoute(streetTime,travel,returning))
+                            {
+                                StreetRetreats++;
+                                r.ComputeScheduledState(streetTime-r.TrafficWait,out travel,out lane,out returning,out rest);
+                                r.Route.SampleLocal(travel,lane,out r.Position,out facing,out across);
+                            }
+                            else
+                            {
+                                r.TrafficWait+=streetDelta;
+                                stationary=true;
+                                r.Motion=TownStreetMotion.Idle;
+                            }
+                        }
+                    }
+                }
                 if(walkers[i].Travel==0 && DelayOccupiedDoor(r,streetTime-r.TrafficWait,lane,returning,rest))
                 {
                     r.ComputeScheduledState(streetTime-r.TrafficWait,out travel,out lane,out returning,out rest);

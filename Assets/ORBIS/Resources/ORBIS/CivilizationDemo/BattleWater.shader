@@ -29,13 +29,13 @@ Shader "ORBIS/CivilizationDemo/BattleWater"
     }
     SubShader
     {
-        Tags { "Queue"="Transparent-20" "RenderType"="Transparent" }
+        Tags { "Queue"="Transparent-20" "RenderType"="Transparent" "DisableBatching"="True" }
         Pass
         {
             ZWrite Off
             Offset -1, -1
             Cull Off
-            Blend SrcAlpha OneMinusSrcAlpha
+            Blend One OneMinusSrcAlpha
             CGPROGRAM
             #pragma target 3.5
             #pragma vertex vert
@@ -68,8 +68,8 @@ Shader "ORBIS/CivilizationDemo/BattleWater"
                 float3 key, up;
                 FlatModelLight sky = TownModelLight(_WaterRadial.xyz, key, up);
                 o.sun = TownObjectRay(key);
-                o.light = sky.irradiance;
-                o.direct = sky.direct;
+                o.light = saturate(sky.irradiance);
+                o.direct = saturate(sky.direct);
                 float3 world = mul(unity_ObjectToWorld,vertex).xyz;
                 o.view = TownObjectRay(lerp(normalize(_WorldSpaceCameraPos-world), UNITY_MATRIX_V[2].xyz, unity_OrthoParams.w));
                 return o;
@@ -98,51 +98,58 @@ Shader "ORBIS/CivilizationDemo/BattleWater"
                     }
                     else   // diverging wake with a broken trail of bubbles down the centre
                     {
-                        float bow=lerp(.09,.92,p.y);
-                        float arms=1-smoothstep(.02,.16,abs(side-bow));
-                        float bubbles=(1-smoothstep(.03,.30,side))*(1-p.y);
-                        mask=max(arms,bubbles)*smoothstep(0,.09,p.y)*(1-smoothstep(.30,1,p.y));
+                        float2 flow=float2(p.x*.45,p.y*1.16-_WaveTime*.35);
+                        float eddies=tex2D(_VendorOceanFoam,flow).r;
+                        float bow=lerp(.095,.91,p.y)+(.12*p.y+.03)*(eddies-.5);
+                        float arms=1-smoothstep(.018,.12+p.y*.16,abs(side-bow));
+                        float bubbles=(1-smoothstep(.03,.36,side))*(1-p.y);
+                        float churn=smoothstep(.0,.055,p.y)*(1-smoothstep(.03,.99,p.y));
+                        mask=(.59*arms+.41*bubbles)*churn*(.28+.62*eddies);
                     }
-                    float opacity=mask*(.19+.62*smoothstep(.12,.69,pore));
-                    return float4(float3(.66,.82,.85)*i.light,opacity);
+                    float opacity=mask*(.31+.66*smoothstep(.12,.69,pore));
+                    return float4(float3(.66,.82,.85)*i.light*opacity,opacity);
                 }
-                float2 outer=_ArenaExtent.xy-abs(p);
-                float edge=smoothstep(0,5,min(outer.x,outer.y));
-                float2 drift=float2(.011,.005)*_WaveTime;
-                float2 a=UnpackNormal(tex2D(_VendorOceanNormal,p*.089+drift)).xy;
+                // The world renderer already owns the depth-dependent colour, sun and
+                // atmosphere. Modulate its water with filtered SW3 slopes, never replace
+                // the ocean with a second opaque, fixed-colour sheet.
+                float2 uv=p/max(_ArenaExtent.xy,1);
+                float edge=1-smoothstep(.05,.98,dot(uv*uv,uv*uv));
+                // At the chart scale resolve the wakes, not a bright island of
+                // sub-pixel specular highlights around the deployment area.
+                float footprint=max(length(ddx(p)),length(ddy(p)));
+                float resolve=1-smoothstep(.018,.115,footprint);
+                float2 drift=float2(.015,.007)*_WaveTime;
+                float2 a=UnpackNormal(tex2D(_VendorOceanNormal,p*.062+drift)).xy;
                 float2 q=float2(.8*p.x+.6*p.y,-.6*p.x+.8*p.y);
-                float2 b=UnpackNormal(tex2D(_VendorLakeSmoothNormal,q*.23-drift*.81)).xy;
-                float2 slope=(a*.55+float2(.8*b.x-.6*b.y,.6*b.x+.8*b.y)*.27)*_VendorWaterReady;
+                float2 b=UnpackNormal(tex2D(_VendorLakeSmoothNormal,q*.19-drift*.81)).xy;
+                float2 slope=(a*.66+float2(.8*b.x-.6*b.y,.6*b.x+.8*b.y)*.31)*_VendorWaterReady;
                 float3 n=normalize(float3(slope.x,1,slope.y));
-                float3 v=normalize(i.view);
-                float3 l=normalize(i.sun);
-                // The tactics core defines which bank admits ships. Vary the visual swash
-                // inside the neutral strip without moving a ship or a defending formation.
+                float3 v=normalize(i.view+float3(0,.0001,0));
+                float3 l=normalize(i.sun+float3(0,.0001,0));
                 float coast=(p.x-_ArenaShore.x)*_ArenaShore.y;
                 float swash=.32*sin(p.y*.54-_WaveTime*1.1)+.18*sin(p.y*.29+_WaveTime*.74);
                 float shore=lerp(20,coast+swash,_ArenaShore.z);
-                float beach=1-smoothstep(-1.65,-.10,shore);
-                float depth=lerp(.25,22,smoothstep(.05,11,shore));
-                float3 transmission;
-                float3 scattered=OrbisHPScatter(float3(.25,.61,.72),float3(.29,.10,.055),
-                    float3(.011,.030,.038),depth,transmission);
+                float intertidal=(1-smoothstep(.20,4.0,abs(shore)))*_ArenaShore.z;
                 float caustic=tex2D(_VendorCaustics,p*.14+drift*.28+slope*.045).r;
-                float3 bed=float3(.27,.21,.135)*(1+.48*caustic*_VendorCausticsReady);
-                float3 sea=(bed*transmission+scattered)*i.light*(.88+.12*saturate(dot(n,l)));
-                float facing=saturate(dot(n,v));
-                float fresnel=OrbisHPSchlick(facing);
-                float skyFacing=saturate(reflect(-v,n).y);
-                sea=lerp(sea,lerp(float3(.39,.55,.66),float3(.16,.35,.53),skyFacing)*i.light,fresnel);
-                float halfway=saturate(dot(n,normalize(l+v)));
-                float sparkle=(.020*pow(halfway,18)+.16*pow(halfway,196))*i.direct*saturate(l.y*3);
-                sea+=float3(1,.91,.77)*sparkle;
+                float3 transmission;
+                float3 tint=OrbisHPScatter(float3(.25,.61,.72),float3(.29,.10,.055),
+                    float3(.011,.030,.038),lerp(.4,22,smoothstep(.05,12,shore)),transmission);
+                float3 water=transmission*float3(.12,.27,.21)+tint;
+                float fresnel=OrbisHPSchlick(saturate(dot(n,v)));
+                float3 sky=lerp(float3(.19,.35,.46),float3(.05,.16,.31),saturate(reflect(-v,n).y));
+                float ripple=clamp(dot(slope,float2(.82,-.57))*2.6,-1,1);
+                float halfway=saturate(dot(n,normalize(l+v+float3(0,.0001,0))));
+                float specular=(.009*pow(halfway,18)+.11*pow(halfway,174))*i.direct*saturate(l.y*3);
                 float pores=tex2D(_VendorOceanFoam,p*.26+drift*.57+slope*.10).r;
-                float wash=1-smoothstep(.08,1.65,abs(shore-.36));
-                float white=wash*smoothstep(.18,.65,pores)*_ArenaShore.z*_VendorWaterReady;
-                sea=lerp(sea,float3(.75,.84,.81)*i.light,white*.79);
-                float3 color=lerp(sea,float3(.30,.23,.15)*i.light,beach);
-                float alpha=edge*smoothstep(-2.2,-.3,shore)*lerp(.94,.76,beach);
-                return float4(color,alpha);
+                float breaker=(1-smoothstep(.07,1.36,abs(shore-.32)))*_ArenaShore.z;
+                float foam=breaker*(.06+.48*smoothstep(.18,.65,pores))*_VendorWaterReady;
+                float detail=lerp(.035,.34,resolve);
+                float cover=edge*smoothstep(-.55,.41,shore)*lerp(detail,.61,intertidal);
+                float mix=.035+.09*intertidal+.095*abs(ripple);
+                float3 scattered=lerp(water,sky,fresnel)*mix*(1+.64*ripple);
+                scattered+=float3(.07,.09,.07)*caustic*_VendorCausticsReady*intertidal;
+                float3 colour=(scattered+float3(1,.91,.77)*specular+float3(.65,.82,.84)*foam)*i.light;
+                return float4(colour*cover,(mix+foam)*cover);
             }
             ENDCG
         }

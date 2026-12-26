@@ -67,13 +67,19 @@ namespace EmpireCraft.Core
                         if (entry.corps.task == "attack" && entry.corps.target_zone_id == site.Index &&
                             FrontSystem.Friendly(entry.kingdom,city.Realm)) Consider(entry.corps,entry.kingdom);
 
-                if (best == null) continue;
+                if (best == null)
+                {
+                    ConductSiege(city,site,post,spearheads);
+                    continue;
+                }
                 AdoptLoss(post);
                 post.damage += 1UL << (section * 2);
                 RecordLoss(post,section);
                 post.last_volley_section = section;
                 post.last_volley_month = world.Month;
                 post.last_volley_realm = (int)best.kingdom_id;
+                post.last_volley_company = best.id;
+                ConductSiege(city,site,post,spearheads);
             }
         }
 
@@ -119,9 +125,15 @@ namespace EmpireCraft.Core
             var post = PostAt(city, seat.Index);
             if (post == null) return false;
             int standing = EffectiveStandingMask(post);
+            if (standing==0) return false;
+            ValidateBesieger(city, post);
+            if (!CanEnter(city,occupier,seat,post))
+            {
+                LastInterceptedRingCapture=true;
+                return true;
+            }
             if (CountRingBits(standing) <= 1) return false;
 
-            ValidateBesieger(city, post);
             AdoptLoss(post);
             // If a different enemy faction takes over the assault, it must start from the outermost wall.
             if (post.besieger_realm != occupier.Id &&
@@ -148,6 +160,10 @@ namespace EmpireCraft.Core
             // Capture ONLY the outermost remaining ring and halt full city surrender!
             enteredEra = (remaining & 4) != 0 ? 3 : (remaining & 2) != 0 ? 2 : 1;
             post.captured_rings_mask |= 1 << (enteredEra - 1);
+            var op=post.operations??=new TownInvestment {realm=occupier.Id};
+            op.entered=op.month=city.World.Month;
+            op.pressure=0;
+            op.action=SiegeOperation.Entered;
             // A new inner ring starts intact; a previously damaged one retains
             // its own scars. The outer neighbourhood still needs rebuilding.
             post.damage = post.recovery?.Wall(RingAtFront(post)) ?? 0;

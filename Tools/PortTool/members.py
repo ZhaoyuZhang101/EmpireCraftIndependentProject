@@ -70,6 +70,27 @@ def generated_header(text, path):
         # first monthly corps update must not clear routes found during pause.
         rest = rest.replace("        RoadNetwork.ResetWorldState();",
                             "        // The host owns road planning independently of the army. WorldSwitch resets both systems.")
+        # Local field battles already own the units on these days.
+        rest = rest.replace("if (corps == null || corps.parent_id >= 0) return 0f;",
+                            "if (corps == null || corps.InContact || corps.parent_id >= 0) return 0f;")
+        rest = rest.replace("corps != null && corps.order_id < 0 && corps.parent_id < 0 && !corps.vanguard && !corps.embarked &&",
+                            "corps != null && !corps.InContact && corps.order_id < 0 && corps.parent_id < 0 && !corps.vanguard && !corps.embarked &&")
+        for method, anchor, guard in (
+            ("private static void Recover(", "            if (corps.supply < 0.5f)", "            if (corps.InContact) continue;"),
+            ("private static void MarchBeat(", "        if (corps.embarked)", "        if (corps.InContact) return;"),
+        ):
+            start = rest.index(method)
+            at = rest.index(anchor, start)
+            if guard not in rest[start:at]:
+                rest = rest[:at] + guard + "\n" + rest[at:]
+    if path == "Scripts/GeneralSystems/Warfare/FrontSystem.cs":
+        anchor = "            Assign(kingdom, list, MonthPressure, MonthLandingSectors);"
+        if "list.Exists(c => c.InContact)" not in rest:
+            rest = rest.replace(anchor,
+                "            if (list.Exists(c => c.InContact)) list = list.FindAll(c => !c.InContact);\n"
+                "            if (list.Count == 0) return;\n" + anchor)
+        rest = rest.replace('if (corps.sector_city_id < 0 || corps.task is not ("attack" or "defend")',
+                            'if (corps.InContact || corps.sector_city_id < 0 || corps.task is not ("attack" or "defend")')
     if path == "Scripts/GeneralSystems/CityPopulationSystem.cs":
         # City.People is a defensive snapshot. Do not copy it for every
         # subscript inside Census; the world maintains an ordered read index.

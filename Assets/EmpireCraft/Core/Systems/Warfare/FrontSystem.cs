@@ -687,6 +687,8 @@ public static partial class FrontSystem
         // 没有交战提示、战线不结算，军团照旧推着上月的目标，国界来回翻(玩家日志 2026-10-17 连续三百多次)
         try
         {
+            if (list.Exists(c => c.InContact)) list = list.FindAll(c => !c.InContact);
+            if (list.Count == 0) return;
             Assign(kingdom, list, MonthPressure, MonthLandingSectors);
             using (FrameProfiler.Measure("分派·被围驻守")) EncirclementSystem.Hold(kingdom, list);
         }
@@ -1645,7 +1647,7 @@ public static partial class FrontSystem
         foreach ((Realm kingdom, CorpsData corps) in CorpsSystem.All())
         {
             // 还在船上的不算到了(以前离登陆点两块以内的船也算参战，人在海上就开打)
-            if (corps.sector_city_id < 0 || corps.task is not ("attack" or "defend") || corps.embarked || !Arrived(corps)) continue;
+            if (corps.InContact || corps.sector_city_id < 0 || corps.task is not ("attack" or "defend") || corps.embarked || !Arrived(corps)) continue;
             if (!bySector.TryGetValue(corps.sector_city_id, out var group))
                 bySector[corps.sector_city_id] = group = new List<(Realm, CorpsData)>();
             group.Add((kingdom, corps));

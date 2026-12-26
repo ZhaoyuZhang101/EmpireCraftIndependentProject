@@ -6,6 +6,7 @@ namespace Orbis.Flat
 {
     public sealed partial class FlatScrollNavigator
     {
+        internal bool BattlefieldVisible { get; set; }
         internal float TownResolutionScale => (float)EmpireCraft.Core.DistrictFootprint.ResolutionScale(world);
         // Scale the height above the terrain as well as the width. Otherwise a
         // raised road ends several pixels beyond its flat street in oblique views.
@@ -18,6 +19,10 @@ namespace Orbis.Flat
         // stop is independent of the number of buildings or available coastline.
         internal float StreetClose => Mathf.Clamp(viewCamera ? viewCamera.pixelHeight/900f : 1f,.75f,2f)*69;
         float streetLimit;
+        // A field file is only a metre across. Keep the street and planet
+        // stops intact outside an encounter, even when both occupy one tile.
+        bool fieldClose;
+        internal float BattleClose=>StreetClose*2.08f;
 #if UNITY_EDITOR
         // Off-screen depth comparisons can inspect the paper alone at the
         // optical scale of a street. The normal input path leaves this at zero.
@@ -59,12 +64,13 @@ namespace Orbis.Flat
 
         // Keep the ordinary zoom spring and geographic cursor anchor. Only a surveyed city
         // unlocks the final stops. Cropped/high-latitude footprints can have a smaller scale.
-        internal void SetStreetScale(float tilesPerMetre)
+        internal void SetStreetScale(float tilesPerMetre,bool inBattle=false)
         {
             entryRuler=false;
             float oldLimit = TownPixelLimit;
             CityMetresPerTile = tilesPerMetre > 0 ? 1f / tilesPerMetre : 0;
-            streetLimit = Mathf.Min(3000000f, CityMetresPerTile * StreetClose);
+            fieldClose=inBattle && CityMetresPerTile>0;
+            streetLimit = Mathf.Min(3000000f, CityMetresPerTile * (fieldClose?BattleClose:StreetClose));
             if (oldLimit <= TownPixelLimit || !TownZoomAvailable || world == null || !viewCamera) return;
             targetZoom = Mathf.Max(targetZoom, MinZoom);
             if (zoom < MinZoom)
@@ -361,7 +367,9 @@ namespace Orbis.Flat
                 float ordinary=Mathf.SmoothStep(0,1,Mathf.InverseLerp(start,full,pixels));
                 float urban=CityMetresPerTile>0 ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(
                     Mathf.Max(EntryPixels,CityMetresPerTile*1.2f),Mathf.Max(EntryPixels*2,CityMetresPerTile*7.5f),pixels)) : 0;
-                return (TownTiltDegrees + 13f * street) * Mathf.Deg2Rad * Mathf.Max(ordinary,urban);
+                float field=fieldClose?Mathf.SmoothStep(0,1,Mathf.InverseLerp(.63f,1.82f,
+                    pixels/Mathf.Max(1,CityMetresPerTile*StreetClose))):0;
+                return (TownTiltDegrees + 13f * street + 11f * field) * Mathf.Deg2Rad * Mathf.Max(ordinary,urban);
             }
         }
 

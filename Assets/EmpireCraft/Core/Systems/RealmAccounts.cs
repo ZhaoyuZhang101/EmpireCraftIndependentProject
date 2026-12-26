@@ -232,6 +232,9 @@ namespace EmpireCraft.Core
 
         static IEnumerable<bool> Steps(EmpireWorld w)
         {
+            // Finish elapsed battle days before assigning new fronts, also in headless campaigns.
+            if (PortedSystems.Enabled && ReferenceEquals(w, EmpireWorld.Current))
+                w.FieldBattles.AdvanceTo(w, (w.Month + 1d) * EmpireRunner.DaysPerMonth);
             SkeletonRules.PopulationElsewhere = PortedSystems.Enabled && CityPopulationSystem.AbstractPopulationEnabled;
             SkeletonRules.TerritoryElsewhere = SkeletonRules.PopulationElsewhere;
             SkeletonRules.SettlementElsewhere = SkeletonRules.PopulationElsewhere;
@@ -245,6 +248,7 @@ namespace EmpireCraft.Core
             yield return true;
             // The systems brought over from the mod, in their fixed order (see PortedSystems).
             foreach (bool step in PortedSystems.Month(w)) yield return step;
+            if (PortedSystems.Enabled) TownWallDefense.CloseAbandonedSieges(w);
             PersonalVitals.Month(w);
             yield return true;
             ChronicleTracker.TickMonth(w);
@@ -277,6 +281,10 @@ namespace EmpireCraft.Core
             double savedWorkDay=world.Month*DaysPerMonth;
             if (Orbis.Flat.FlatHarvestResources.TryGetExisting(world.Map,out var stock) && stock.LastGatherDay>=savedWorkDay &&
                 stock.LastGatherDay<savedWorkDay+DaysPerMonth) savedWorkDay=stock.LastGatherDay;
+            // A siege or field contact can be the only active calendar user.
+            double battleDay=world.FieldBattles.CurrentDay;
+            if(world.FieldBattles.HasCampaign && battleDay>savedWorkDay && battleDay<(world.Month+1d)*DaysPerMonth)
+                savedWorkDay=battleDay;
             _originDay = day - savedWorkDay;
             CityGatheringSites.AdvanceWorld(world,savedWorkDay);
             _step = Step;
@@ -308,7 +316,10 @@ namespace EmpireCraft.Core
             // Road geometry is derived work and keeps filling in while the calendar is paused.
             if (PortedSystems.Enabled && ReferenceEquals(World, EmpireWorld.Current))
                 FrameJobs.Run("empire.roadNetwork", FrameJobs.Priority.Low, RoadNetwork.Tick, measure: false);
-            CityGatheringSites.AdvanceWorld(World,MapMonth(day)*DaysPerMonth);
+            double workDay = MapMonth(day) * DaysPerMonth;
+            if (PortedSystems.Enabled && ReferenceEquals(World, EmpireWorld.Current))
+                World.FieldBattles.AdvanceTo(World, workDay);
+            CityGatheringSites.AdvanceWorld(World,workDay);
             return LastFrameMonths;
         }
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using EmpireCraft.Core;
 using Culture = Orbis.Flat.TownArchitecture.CultureStyle;
 
 namespace Orbis.Flat
@@ -25,7 +26,8 @@ namespace Orbis.Flat
         internal readonly Vector4[] Parts, Fabrics;
         internal readonly int[] Faces;
 
-        internal ResidentPattern(string family,int look,bool detailed,bool uniform=false,bool riding=false)
+        internal ResidentPattern(string family,int look,bool detailed,bool uniform=false,bool riding=false,
+            EeUnitId regiment=EeUnitId.IronSwordsman,bool freeHands=false)
         {
             close=detailed;
             shape=look/2;
@@ -34,7 +36,7 @@ namespace Orbis.Flat
             mounted=riding;
             culture=TownArchitecture.StyleOf(family);
             profile=(int)culture+(female?32:0)+(uniform?64:0);
-            int reserve=close?2100:440;
+            int reserve=uniform?(riding?8400:5250):close?2100:440;
             points=new List<Vector3>(reserve); normals=new List<Vector3>(reserve);
             parts=new List<Vector4>(reserve); cloth=new List<Vector4>(reserve);
             indices=new List<int>(reserve*6);
@@ -42,6 +44,7 @@ namespace Orbis.Flat
             Torso(Trousers());
             Portrait();
             if(!service){Coattails();Headwear();Basket();}
+            else FieldDress(regiment,freeHands);
 
             Points=points.ToArray();
             Normals=normals.ToArray();
@@ -51,6 +54,7 @@ namespace Orbis.Flat
             for(int i=0;i<Normals.Length;i++)
             {
                 var n=Normals[i];
+                if(uniform)Envelope.Encapsulate(Points[i]);
                 float d=n.sqrMagnitude;
                 if(d<1e-22f)throw new InvalidOperationException("Unsewn resident vertex "+i+" "+Parts[i]);
                 Normals[i]=n/Mathf.Sqrt(d);
@@ -59,7 +63,7 @@ namespace Orbis.Flat
 
         // The last coordinate is an exact integer. Low 8 bits are the mix,
         // upper bits the neighbouring transform, including mounted offsets.
-        int Bone(int handle)=>!mounted?handle:handle>=242?280+handle-242:245+handle;
+        int Bone(int handle)=>!mounted||handle>=283?handle:handle>=242?280+handle-242:245+handle;
         int Point(Vector3 p,int joint,int kind,int dye,Vector3 uv,int other=0,float mix=0)
         {
             int index=points.Count;

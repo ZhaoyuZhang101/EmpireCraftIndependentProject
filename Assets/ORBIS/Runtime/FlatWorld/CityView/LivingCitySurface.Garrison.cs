@@ -10,6 +10,7 @@ namespace Orbis.Flat
         // then every intact portal in ring order, before any camera culling.
         // Patrols and the country post can use only the remaining slots.
         readonly List<TownSoldier> currentGarrison=new(96),duty=new(48),besiegers=new(4);
+        readonly List<TownSoldier> operators=new(2);
         readonly List<(TownSoldier soldier,Vector3 feet,string post)> militaryFigures=new(52);
         int effectiveGuard,assignedGateSlots,wallDefenders,wallAttackers,nextGuard;
         int AssaultWidth=>Mathf.Clamp(Mathf.FloorToInt((float)contact.Length/1.85f),1,4);
@@ -42,9 +43,12 @@ namespace Orbis.Flat
             if(!Engaged || front==null || contact.Length<=0)return;
             if(Exercising)
             {
-                wallDefenders=wallAttackers=Mathf.Min(AssaultWidth,duty.Count/2);
+                int reserves=duty.Count>=4?2:duty.Count>=3?1:0;
+                wallDefenders=wallAttackers=Mathf.Min(AssaultWidth,(duty.Count-reserves)/2);
                 for(int i=0;i<wallAttackers;i++)besiegers.Add(duty[wallDefenders+i]);
                 nextGuard=wallDefenders+wallAttackers;
+                operators.Clear();
+                while(nextGuard<duty.Count && operators.Count<2)operators.Add(duty[nextGuard++]);
             }
             else
             {

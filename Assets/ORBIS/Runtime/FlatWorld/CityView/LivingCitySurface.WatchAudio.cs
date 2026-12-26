@@ -26,11 +26,11 @@ namespace Orbis.Flat
         internal void SubmitStreetSounds(float dt)
         {
             if(!Sounds)return;
-            for(int i=(int)WorldCue.GateOpen;i<=(int)WorldCue.Clash1;i++)
+            for(int i=(int)WorldCue.GateOpen;i<(int)WorldCue.Page;i++)
             {
                 var action=listening?audibleEvents[i]:default;
                 var cue=(WorldCue)i;
-                if(cue is WorldCue.Train or WorldCue.Carriage or WorldCue.Siren)
+                if(cue is WorldCue.Train or WorldCue.Carriage or WorldCue.Siren or WorldCue.Burning)
                     Sounds.Follow(cue,action.Gain,action.Pan,dt);
                 else if(action.Gain>0)Sounds.Play(cue,action.Gain,action.Pan);
             }

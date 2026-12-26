@@ -17,6 +17,7 @@ namespace EmpireCraft.Core
         public readonly List<Realm> LiveRealms=new List<Realm>(); // living realms in founding order, kept by WorldOps
         public readonly List<War> Wars=new List<War>();          // every war, by id
         public readonly List<War> LiveWars=new List<War>();      // running wars, kept by WorldOps
+        [NonSerialized] public readonly CampaignBattleBook FieldBattles = new CampaignBattleBook();
         public readonly List<Alliance> Alliances=new List<Alliance>();     // every alliance, by id
         public readonly List<Alliance> LiveAlliances=new List<Alliance>(); // standing alliances, kept by WorldOps
         public readonly Diplomacy Diplomacy;                     // relations and opinions between realms
@@ -179,6 +180,7 @@ namespace EmpireCraft.Core
             DispatchNeedsActivation=true;
             Current=this;ModClass.EMPIRE_MANAGER=Empires;ModClass.KINGDOM_TITLE_MANAGER=Titles;ModClass.IS_CLEAR=false;
             if(PendingPortedState!=null){var state=PendingPortedState;PendingPortedState=null;PortedSave.Restore(this,state);}
+            FieldBattles.AttachCampaign(this);
         }
 
         // Lookups by the key a ported system stored; null for none and for an entity that has ended.

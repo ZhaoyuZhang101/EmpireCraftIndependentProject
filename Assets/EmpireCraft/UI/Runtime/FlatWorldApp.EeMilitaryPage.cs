@@ -30,6 +30,21 @@ namespace Orbis.Flat
                 ("港口", $"{open + contested + closed} 处", "y", false),
                 ("遭封锁", $"{closed} 处", closed > 0 ? "r" : "g", false)));
 
+            var drill = Arc.InfoCard("演武场", "TabWarfare", Arc.Badge("独立兵力 · 不计战损","g"));
+            var lessons = Arc.Row();
+            lessons.style.flexWrap=Wrap.Wrap;
+            foreach (RtsFieldExercise lesson in Enum.GetValues(typeof(RtsFieldExercise)))
+            {
+                var go=Arc.Button(TownCivilizationDemo.ExerciseName(lesson), null, Arc.ButtonKind.Plain,
+                    () => RequestExercise(realm,lesson));
+                go.style.flexGrow=1;
+                go.style.marginRight=4;
+                go.name="field-drill-"+lesson;
+                go.tooltip="使用演练编制，不征召士兵、不消耗装备、不改变科技。";
+                lessons.Add(go);
+            }
+            drill.Add(lessons);
+            page.Add(drill);
             var grid = Arc.Grid(2);
             var buildings = Arc.InfoCard("军事建筑与训练", "place_city");
             var rows = Arc.ListBlock();

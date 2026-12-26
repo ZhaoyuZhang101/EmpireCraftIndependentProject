@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -55,12 +56,34 @@ namespace Orbis.Flat
             ApplyEncounterPose(clip, clip.Loop ? Mathf.Repeat(phase, 1) : Mathf.Clamp01(phase), impact);
         }
 
-        private void ApplyEncounterPose(EncounterAnimation clip, float phase, Vector4 impact)
+        bool falling;
+        internal void Fall(float elapsed)
+        {
+            if(!falling)
+            {
+                falling=true;
+                properties.SetVector(gripId,Vector4.zero);
+                appliedDrop=-1;
+            }
+            wallPoseBounds??=assets.AcquireWallPoses(cultureFamily,AppearanceIndex);
+            var clip=assets.EncounterClip("death");
+            ApplyEncounterPose(clip,Mathf.Clamp01(elapsed/clip.Duration),Vector4.zero,true);
+        }
+
+        internal void EndFall()
+        {
+            if(!falling)return;
+            falling=false;
+            ClearWallPose();
+            if(integrated)ReadyPose(0,0);
+        }
+
+        private void ApplyEncounterPose(EncounterAnimation clip, float phase, Vector4 impact,bool down=false)
         {
             float t = phase * (clip.Count - 1);
             int index = Mathf.FloorToInt(t);
             int a = clip.First + index, b = clip.First + Mathf.Min(index + 1, clip.Count - 1);
-            var sample = new Vector4(assets.FirstWallFrame + a, assets.FirstWallFrame + b, t - index, 0);
+            var sample = new Vector4(assets.FirstWallFrame + a, assets.FirstWallFrame + b, t - index, down?-1.125f-.75f*phase:0);
             if (lastWallSample == sample && lastImpact.Equals(impact)) return;
             lastWallSample = sample;
             properties.SetVector(PoseId, sample);
@@ -71,7 +94,7 @@ namespace Orbis.Flat
             // of adjacent fitted frames contains each intermediate pose as well.
             var bounds = wallPoseBounds[a];
             bounds.Encapsulate(wallPoseBounds[b]);
-            if (epochLease != null) bounds.Encapsulate(epochLease.Mesh.bounds);
+            if (bodyMesh && bodyMesh.sharedMesh) bounds.Encapsulate(bodyMesh.sharedMesh.bounds);
             if (!impact.Equals(Vector4.zero))
             {
                 Vector3 pad = Vector3.Max(assets.RecoilPadding(a), assets.RecoilPadding(b)) * Mathf.Abs(impact.x);
@@ -187,6 +210,7 @@ namespace Orbis.Flat
                     Buffer.BlockCopy(variant, 0, extension, frame * stride + 35 * 48, firstSpan);
                     Buffer.BlockCopy(variant, firstSpan, extension, frame * stride + 245 * 48, impactStride - firstSpan);
                 }
+                RebindGrips(extension,stride,combatFrames);
                 var expanded = BuildGuardAtlas(guardBytes, extension);
                 normalGuardAtlas = poses;
                 poses = expanded;
@@ -194,6 +218,49 @@ namespace Orbis.Flat
                 encounterClips = clips;
                 recoilPadding = pads;
                 wallBounds = fits;
+            }
+
+            // Only combat clips carry weapons in the hands. The ladder
+            // sequence deliberately stows them on the back. Rebind once
+            // when opening the archive, including all six recoil samples.
+            // Both the palm and its prop then interpolate in the same frame.
+            internal static void RebindGrips(byte[] raw,int stride,int count)
+            {
+                Span<Vector4> rows=MemoryMarshal.Cast<byte,Vector4>(raw);
+                var basis=Quaternion.Inverse(Quaternion.LookRotation(ResidentPattern.ShieldAxis));
+                for(int frame=0;frame<count;frame++)
+                for(int variant=0;variant<=6;variant++)
+                {
+                    int Row(int handle,int slot)
+                    {
+                        int k=(variant-1)*40+slot;
+                        int id=variant==0?handle:35+k+(k>=207?3:0);
+                        return frame*(stride/16)+3*id;
+                    }
+                    int l=Row(27,27),r=Row(32,32),shield=Row(301,38),blade=Row(302,39);
+                    var palmL=Position(rows,l,ResidentPattern.LeftHand);
+                    var palmR=Position(rows,r,ResidentPattern.RightHand);
+                    // The civilian hand poses angle down as if carrying a
+                    // tray. A shield stays upright with limited roll and
+                    // turns outward to clear the sword side during a cut.
+                    var axis=Position(rows,shield,ResidentPattern.ShieldAxis)-Position(rows,shield,Vector3.zero);
+                    var normal=new Vector3(Mathf.Clamp(.65f*axis.x-.29f,-.82f,.32f),
+                        Mathf.Clamp(axis.y*.18f,-.17f,.15f),Mathf.Max(.45f,axis.z));
+                    var aim=Matrix4x4.Rotate(Quaternion.LookRotation(normal)*basis);
+                    for(int j=0;j<3;j++)rows[shield+j]=aim.GetRow(j);
+                    Anchor(rows,shield,ResidentPattern.LeftHand,palmL);
+                    Anchor(rows,blade,ResidentPattern.RightHand,palmR);
+                }
+                static Vector3 Position(Span<Vector4> atlas,int index,Vector3 point)
+                {
+                    var p=new Vector4(point.x,point.y,point.z,1);
+                    return new Vector3(Vector4.Dot(atlas[index],p),Vector4.Dot(atlas[index+1],p),Vector4.Dot(atlas[index+2],p));
+                }
+                static void Anchor(Span<Vector4> atlas,int index,Vector3 bind,Vector3 target)
+                {
+                    var delta=target-Position(atlas,index,bind);
+                    for(int j=0;j<3;j++)atlas[index+j].w+=delta[j];
+                }
             }
 
             public void ReleaseWallPoses()

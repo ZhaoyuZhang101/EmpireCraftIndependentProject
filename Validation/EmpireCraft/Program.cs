@@ -42,6 +42,7 @@ public static class Program
             else if(args.Length>0&&args[0]=="--aw3-multiciv")RulesChecks.AW3MultiCivSchoolsAndTree();
             else if(args.Length>0&&args[0]=="--ee-warfare")RulesChecks.EeWarfare();
             else if(args.Length>0&&args[0]=="--ee-battle-handoff")RulesChecks.EeBattleHandoff();
+            else if(args.Length>0&&args[0]=="--campaign-battles")RulesChecks.CampaignBattles();
             else if(args.Length>0&&args[0]=="--province-settlements")RulesChecks.ProvinceSettlementWar();
             else if(args.Length>0&&args[0]=="--fingerprint")
             {
@@ -60,10 +61,10 @@ public static class Program
                 RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.CapitalDistricts(); RulesChecks.CapitalCalendar(); RulesChecks.DistrictJourneys();
                 RulesChecks.CitySpacingAndEnvelopeChecks(); RulesChecks.EarthDistrictScale(); RulesChecks.DistrictMigrations(); RulesChecks.MultiProvinceSharedCityNameChecks();
                 RulesChecks.VillageIndependenceAndSuffixChecks(); RulesChecks.OpeningSettlements(); RulesChecks.NaturalProvincePolitics();
-                RulesChecks.ProvinceSettlementWar(); RulesChecks.TownWalls(); RulesChecks.TownGarrisonDuty(); RulesChecks.TownWallArtillery(); RulesChecks.SiegeHungerEnds();
+                RulesChecks.ProvinceSettlementWar(); RulesChecks.TownWalls(); RulesChecks.TownGarrisonDuty(); RulesChecks.TownWallArtillery(); RulesChecks.SiegeOperations(); RulesChecks.SiegeHungerEnds();
                 RulesChecks.NomadSeasons(); RulesChecks.NomadRaid();
                 RulesChecks.AW3Phase0(); RulesChecks.ParchmentPolitics(); RulesChecks.AW3Phase1ASchools(); RulesChecks.AW3Phase1BCourt();
-                RulesChecks.AW3MultiCivSchoolsAndTree(); RulesChecks.EeCityFacilities(); RulesChecks.CityGathering(); RulesChecks.CityGatheringSources(); RulesChecks.DistrictWorkCrews(); RulesChecks.EeWarfare(); RulesChecks.EmpireRoads();
+                RulesChecks.AW3MultiCivSchoolsAndTree(); RulesChecks.EeCityFacilities(); RulesChecks.CityGathering(); RulesChecks.CityGatheringSources(); RulesChecks.DistrictWorkCrews(); RulesChecks.EeWarfare(); RulesChecks.BattleTactics(); RulesChecks.CampaignBattles(); RulesChecks.EmpireRoads();
                 RulesChecks.HistoricalSilkRoads(); RulesChecks.Freight(); RulesChecks.ProvinceCommerce();
             }
             return 0;

@@ -55,6 +55,12 @@ def release(blob):
 SHADERS = [
     "Assets/EmpireCraft/UI/Resources/EmpireCraft/Shaders/EmpireRoadOverlay.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/BattleWater.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownBattleEmbers.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownBattleFooting.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownBattleTrails.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownBattlefieldGround.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownBattleSmoke.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownGunpowderSmoke.shader",
     "Assets/ORBIS/Resources/ORBIS/CityStreet.shader",
     "Assets/ORBIS/Resources/ORBIS/CityViewEvolution.shader",
     "Assets/ORBIS/Resources/ORBIS/CityViewShadows.shader",

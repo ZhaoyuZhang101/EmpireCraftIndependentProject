@@ -97,6 +97,7 @@ namespace EmpireCraft.Core
         public float CaracoleTimer;
         public float CaracoleAnchorX;
         public float CaracoleAnchorZ;
+        internal int CasualtyMarkInterval => SoldiersMax>=120 ? 18 : 10;
         public int GunCount = 1;            // 1..3 physical artillery pieces in battery
         public bool HasPalisade;            // Ming/Sengoku bamboo anti-cav stakes
         public bool HasWarWagon;            // Ming Cheying armored war-wagon screen
@@ -192,8 +193,8 @@ namespace EmpireCraft.Core
             var u = Create(id, side, arm, name, realmName, family, rgb, soldiers, x, z, corpsId, realmId);
             u.Weapon = weapon;
             u.IsOriental = oriental;
-            int count = Math.Max(24, soldiers);
-            float scale = Math.Max(0.70f, Math.Min(2.4f, count / 160f));
+            int count = u.SoldiersMax;
+            float scale = Math.Min(2.4f, count / 160f);
 
             switch (weapon)
             {
@@ -336,6 +337,9 @@ namespace EmpireCraft.Core
                     u.VisualModels = 6;
                     break;
             }
+            u.VisualModels = Math.Min(count, u.VisualModels);
+            if (u.IsHeavyArtillery) u.GunCount = Math.Min(u.GunCount, Math.Max(1, count / 6));
+            u.Attack *= Math.Min(1, count / 24f);
             return u;
         }
     }
@@ -414,11 +418,7 @@ namespace EmpireCraft.Core
             int idBase = side == 0 ? 100 : 200;
             bool oriental = IsOrientalFamily(family);
 
-            int mainLine = Math.Max(140, (int)(totalSoldiers * 0.17f));
-            int tercioSize = Math.Max(160, (int)(totalSoldiers * 0.19f));
-            int skirmSize = Math.Max(80, (int)(totalSoldiers * 0.09f));
-            int cavSize = Math.Max(90, (int)(totalSoldiers * 0.11f));
-            int artSize = Math.Max(50, (int)(totalSoldiers * 0.055f));
+            var sizes = Muster(totalSoldiers, true);
 
             // 8-regiment Grand Total War battle array positioned so ALL 16 regiments (including 3-gun rear artillery batteries!)
             // frame magnificently inside one sweeping panoramic Total War vista!
@@ -426,25 +426,25 @@ namespace EmpireCraft.Core
             {
                 // --- EASTERN MING-QING & SENGOKU GUNPOWDER ARMY ---
                 var center = RtsUnit.CreateGunpowder(idBase + 1, side, RtsWeaponClass.MatchlockTercio,
-                    realm + " · 车营火器大方阵", realm, family, rgb, tercioSize, dir * 13.5f, 0.0f, true, corpsId, realmId);
+                    realm + " · 车营火器大方阵", realm, family, rgb, sizes[0], dir * 13.5f, 0.0f, true, corpsId, realmId);
                 var leftLine = RtsUnit.CreateGunpowder(idBase + 2, side, RtsWeaponClass.OrientalMatchlock,
-                    realm + " · 鸟铳三段击左营", realm, family, rgb, mainLine, dir * 12.8f, 7.6f, true, corpsId, realmId);
+                    realm + " · 鸟铳三段击左营", realm, family, rgb, sizes[1], dir * 12.8f, 7.6f, true, corpsId, realmId);
                 var rightLine = RtsUnit.CreateGunpowder(idBase + 3, side, RtsWeaponClass.OrientalHandgonne,
-                    realm + " · 神机三眼铳右营", realm, family, rgb, mainLine, dir * 12.2f, -7.6f, true, corpsId, realmId);
+                    realm + " · 神机三眼铳右营", realm, family, rgb, sizes[2], dir * 12.2f, -7.6f, true, corpsId, realmId);
                 var van = RtsUnit.CreateGunpowder(idBase + 4, side, RtsWeaponClass.RifleSkirmisher,
-                    realm + " · 前锋鸟铳散兵营", realm, family, rgb, skirmSize, dir * 7.8f, side == 0 ? 3.2f : -3.2f, true, corpsId, realmId);
+                    realm + " · 前锋鸟铳散兵营", realm, family, rgb, sizes[3], dir * 7.8f, side == 0 ? 3.2f : -3.2f, true, corpsId, realmId);
                 var cavN = RtsUnit.CreateGunpowder(idBase + 5, side, RtsWeaponClass.DragoonCarbine,
-                    realm + " · 关宁三眼铳铁骑", realm, family, rgb, cavSize, dir * 14.5f, 14.4f, true, corpsId, realmId);
+                    realm + " · 关宁三眼铳铁骑", realm, family, rgb, sizes[4], dir * 14.5f, 14.4f, true, corpsId, realmId);
                 cavN.FlankWaySign = 1;
                 var cavS = RtsUnit.CreateGunpowder(idBase + 6, side, RtsWeaponClass.CaracolePistolier,
-                    realm + " · 火器轻骑半回旋营", realm, family, rgb, cavSize, dir * 14.5f, -14.4f, true, corpsId, realmId);
+                    realm + " · 火器轻骑半回旋营", realm, family, rgb, sizes[5], dir * 14.5f, -14.4f, true, corpsId, realmId);
                 cavS.FlankWaySign = -1;
                 var art1 = RtsUnit.CreateGunpowder(idBase + 7, side, RtsWeaponClass.FolangjiBreechCannon,
-                    realm + " · 佛朗机子母炮连", realm, family, rgb, artSize, dir * 21.2f, 5.4f, true, corpsId, realmId);
+                    realm + " · 佛朗机子母炮连", realm, family, rgb, sizes[6], dir * 21.2f, 5.4f, true, corpsId, realmId);
                 var art2Weapon = era == RtsBattleEra.AgeOfDiscovery ? RtsWeaponClass.HowitzerMortar : RtsWeaponClass.HongyiHeavyCannon;
                 string art2Name = art2Weapon == RtsWeaponClass.HongyiHeavyCannon ? " · 红衣大炮重炮连" : " · 戚家军虎蹲臼炮连";
                 var art2 = RtsUnit.CreateGunpowder(idBase + 8, side, art2Weapon,
-                    realm + art2Name, realm, family, rgb, artSize, dir * 22.0f, -5.6f, true, corpsId, realmId);
+                    realm + art2Name, realm, family, rgb, sizes[7], dir * 22.0f, -5.6f, true, corpsId, realmId);
 
                 AddGunpowderArmyUnits(side, center, leftLine, rightLine, van, cavN, cavS, art1, art2);
             }
@@ -455,28 +455,28 @@ namespace EmpireCraft.Core
                 var centerW = era == RtsBattleEra.LineInfantry ? RtsWeaponClass.FlintlockLine : RtsWeaponClass.MatchlockTercio;
                 string centerName = centerW == RtsWeaponClass.MatchlockTercio ? " · 西班牙火绳大方阵" : " · 近卫燧发线列中军";
                 var center = RtsUnit.CreateGunpowder(idBase + 1, side, centerW,
-                    realm + centerName, realm, family, rgb, tercioSize, dir * 13.5f, 0.0f, false, corpsId, realmId);
+                    realm + centerName, realm, family, rgb, sizes[0], dir * 13.5f, 0.0f, false, corpsId, realmId);
                 var leftLine = RtsUnit.CreateGunpowder(idBase + 2, side, RtsWeaponClass.FlintlockLine,
-                    realm + " · 燧发线列第一团", realm, family, rgb, mainLine, dir * 12.6f, 7.8f, false, corpsId, realmId);
+                    realm + " · 燧发线列第一团", realm, family, rgb, sizes[1], dir * 12.6f, 7.8f, false, corpsId, realmId);
                 leftLine.FireDrill = RtsFireDrill.FireByRank;
                 var rightW = discoveryHeavy ? RtsWeaponClass.MatchlockTercio : RtsWeaponClass.FlintlockLine;
                 var rightLine = RtsUnit.CreateGunpowder(idBase + 3, side, rightW,
-                    realm + (discoveryHeavy ? " · 火绳枪右翼方阵" : " · 燧发线列第二团"), realm, family, rgb, mainLine, dir * 12.6f, -7.8f, false, corpsId, realmId);
+                    realm + (discoveryHeavy ? " · 火绳枪右翼方阵" : " · 燧发线列第二团"), realm, family, rgb, sizes[2], dir * 12.6f, -7.8f, false, corpsId, realmId);
                 if (rightW == RtsWeaponClass.FlintlockLine) rightLine.FireDrill = RtsFireDrill.PlatoonRipple;
                 var van = RtsUnit.CreateGunpowder(idBase + 4, side, RtsWeaponClass.RifleSkirmisher,
-                    realm + " · 轻步兵散兵营", realm, family, rgb, skirmSize, dir * 7.6f, side == 0 ? -3.2f : 3.2f, false, corpsId, realmId);
+                    realm + " · 轻步兵散兵营", realm, family, rgb, sizes[3], dir * 7.6f, side == 0 ? -3.2f : 3.2f, false, corpsId, realmId);
                 var cavN = RtsUnit.CreateGunpowder(idBase + 5, side, RtsWeaponClass.CaracolePistolier,
-                    realm + " · 胸甲手枪火枪骑", realm, family, rgb, cavSize, dir * 14.5f, 14.6f, false, corpsId, realmId);
+                    realm + " · 胸甲手枪火枪骑", realm, family, rgb, sizes[4], dir * 14.5f, 14.6f, false, corpsId, realmId);
                 cavN.FlankWaySign = 1;
                 var cavSW = discoveryHeavy ? RtsWeaponClass.DragoonCarbine : RtsWeaponClass.ShockCavalry;
                 var cavS = RtsUnit.CreateGunpowder(idBase + 6, side, cavSW,
                     realm + (cavSW == RtsWeaponClass.DragoonCarbine ? " · 龙骑兵卡宾骑团" : " · 胸甲重骑突击团"),
-                    realm, family, rgb, cavSize, dir * 14.5f, -14.6f, false, corpsId, realmId);
+                    realm, family, rgb, sizes[5], dir * 14.5f, -14.6f, false, corpsId, realmId);
                 cavS.FlankWaySign = -1;
                 var art1 = RtsUnit.CreateGunpowder(idBase + 7, side, RtsWeaponClass.FieldCannon,
-                    realm + " · 12磅野战加农炮连", realm, family, rgb, artSize, dir * 21.4f, 5.6f, false, corpsId, realmId);
+                    realm + " · 12磅野战加农炮连", realm, family, rgb, sizes[6], dir * 21.4f, 5.6f, false, corpsId, realmId);
                 var art2 = RtsUnit.CreateGunpowder(idBase + 8, side, RtsWeaponClass.HowitzerMortar,
-                    realm + " · 重型榴弹臼炮连", realm, family, rgb, artSize, dir * 22.2f, -5.6f, false, corpsId, realmId);
+                    realm + " · 重型榴弹臼炮连", realm, family, rgb, sizes[7], dir * 22.2f, -5.6f, false, corpsId, realmId);
 
                 AddGunpowderArmyUnits(side, center, leftLine, rightLine, van, cavN, cavS, art1, art2);
             }
@@ -487,6 +487,7 @@ namespace EmpireCraft.Core
             for (int i = 0; i < batch.Length; i++)
             {
                 var u = batch[i];
+                if (u.SoldiersMax == 0) continue;
                 Units.Add(u);
                 if (u.Arm == RtsArmType.Artillery)
                 {
@@ -738,7 +739,7 @@ namespace EmpireCraft.Core
             float dist = (float)Math.Sqrt(dx * dx + dz * dz);
             float flight = Math.Max(0.18f, Math.Min(0.46f, dist / 62f));
 
-            Projectiles.Add(new RtsProjectile
+            Launch(new RtsProjectile
             {
                 Id = nextProjId++,
                 SourceUnitId = u.UnitId,
@@ -894,7 +895,7 @@ namespace EmpireCraft.Core
                     float lat = (g - (guns - 1) * 0.5f) * 2.4f;
                     float sx = u.X + rightX * lat + u.FacingX * 1.4f;
                     float sz = u.Z + rightZ * lat + u.FacingZ * 1.4f;
-                    Projectiles.Add(new RtsProjectile
+                    Launch(new RtsProjectile
                     {
                         Id = nextProjId++,
                         SourceUnitId = u.UnitId,
@@ -924,7 +925,7 @@ namespace EmpireCraft.Core
                     float lat = (g - (guns - 1) * 0.5f) * 2.6f;
                     float sx = u.X + rightX * lat + u.FacingX * 1.2f;
                     float sz = u.Z + rightZ * lat + u.FacingZ * 1.2f;
-                    Projectiles.Add(new RtsProjectile
+                    Launch(new RtsProjectile
                     {
                         Id = nextProjId++,
                         SourceUnitId = u.UnitId,
@@ -965,7 +966,7 @@ namespace EmpireCraft.Core
                     float shortFrac = 0.88f + NextRand() * 0.14f;
                     float tx = sx + (enemy.X - sx) * shortFrac + (NextRand() - 0.5f) * 2.2f;
                     float tz = sz + (enemy.Z - sz) * shortFrac + (NextRand() - 0.5f) * 2.2f;
-                    Projectiles.Add(new RtsProjectile
+                    Launch(new RtsProjectile
                     {
                         Id = nextProjId++,
                         SourceUnitId = u.UnitId,
@@ -1021,20 +1022,21 @@ namespace EmpireCraft.Core
                 };
                 u.ChargeMomentum = 0f;
                 bool wasRouting = enemy.Action == RtsUnitAction.Routing;
-                float dmg = enemy.ApplyDamage(u.Attack * meleeMul, flank, false,
+                Strike(u,enemy,u.Attack * meleeMul, flank, false,
                     cohesionShock: rear ? 15f : (flank ? 10f : 4.5f),
                     extraMoraleShock: rear ? 7f : (flank ? 3.5f : 1.2f),
                     rearAttack: rear, shockDirX: dx / Math.Max(0.01f, dist), shockDirZ: dz / Math.Max(0.01f, dist));
                 TotalMeleeHits++;
                 if (flank || rear) TotalFlankHits++;
                 if (!wasRouting && enemy.Action == RtsUnitAction.Routing) OnRegimentBroken(enemy);
-                if (dmg > 4f) u.Kills += Math.Max(1, (int)(dmg / 8f));
-                RecordCasualtiesIfAny(enemy);
+
             }
         }
 
         RtsUnit PickGunpowderTarget(RtsUnit u, RtsTacticalOrder order)
         {
+            var ordered=ManualTarget(u);
+            if (ordered!=null) return ordered;
             RtsUnit best = null;
             float bestScore = float.PositiveInfinity;
             for (int i = 0; i < Units.Count; i++)
@@ -1074,6 +1076,7 @@ namespace EmpireCraft.Core
                     if (Math.Abs(e.Z - u.Z) < 7f) score *= 0.78f; // Engage opposing battle-line counterpart directly ahead!
                 }
 
+                score*=Priority(u,e,dist);
                 if (score < bestScore) { bestScore = score; best = e; }
             }
             return best;
@@ -1119,11 +1122,11 @@ namespace EmpireCraft.Core
                     : p.Kind == RtsProjectileKind.HandgonneShot ? 8.5f : isFirearm ? 6.0f : 2.5f;
 
                 bool wasRouting = u.Action == RtsUnitAction.Routing;
-                float dmg = u.ApplyDamage(p.Damage * formMul, false, p.ArmorPiercing,
+                int before=u.SoldiersAlive;
+                u.ApplyDamage(p.Damage * formMul, false, p.ArmorPiercing,
                     cohesionShock: cohHit * formMul, extraMoraleShock: morHit * formMul,
                     rearAttack: false, shockDirX: dirX, shockDirZ: dirZ);
-                if (shooter != null && dmg > 3f) shooter.Kills += Math.Max(1, (int)(dmg / 8f));
-                RecordCasualtiesIfAny(u);
+                PayMissileLoss(shooter,u,p,before);
 
                 // Canister close-range physical knockback!
                 if (isCanister && u.IsAlive)
@@ -1167,7 +1170,7 @@ namespace EmpireCraft.Core
                     float skipDist = (7.8f - p.BounceIndex * 1.4f) * (0.9f + NextRand() * 0.22f);
                     float nx = ClampArenaX(p.TargetX + dirX * skipDist);
                     float nz = ClampArenaZ(p.TargetZ + dirZ * skipDist + (NextRand() - 0.5f) * 1.1f);
-                    Projectiles.Add(new RtsProjectile
+                    Launch(new RtsProjectile
                     {
                         Id = nextProjId++,
                         SourceUnitId = p.SourceUnitId,
@@ -1252,9 +1255,12 @@ namespace EmpireCraft.Core
 
         void RecordCasualtiesIfAny(RtsUnit u)
         {
+            // Only dismounted casualties can leave a person on the ground.
+            // Hull losses and aircraft hits are represented by the impact effects.
+            if (u.Domain != EeDomain.Land || u.EeSpec?.Archetype is EeVisualArchetype.ArmoredCarApc
+                or EeVisualArchetype.MainBattleTank or EeVisualArchetype.HoverWarMech) return;
             int lost = Math.Max(0, u.SoldiersMax - u.SoldiersAlive);
-            int step = u.SoldiersMax >= 120 ? 18 : 10;
-            int targetMarks = lost / step;
+            int targetMarks = lost / u.CasualtyMarkInterval;
             while (u.LastCasualtyMarkCount < targetMarks)
             {
                 u.LastCasualtyMarkCount++;
@@ -1282,6 +1288,7 @@ namespace EmpireCraft.Core
 
         void AddGroundMark(RtsGroundMarkKind kind, float x, float z, float yawDeg, float scale, uint teamRgb, bool isCav)
         {
+            if (OverWater(x)) return;
             // Keep separate per-kind quotas so abundant ricochet gouges NEVER evict permanent shell craters!
             int cap = kind switch
             {
@@ -1294,6 +1301,14 @@ namespace EmpireCraft.Core
             {
                 if (GroundMarks[i].Kind == kind)
                 {
+                    // Models represent losses in a file. Keep the first silhouette on a
+                    // footprint, even when both ranks trade blows in the same position.
+                    // All casualty rolls have already been consumed before this point.
+                    if (kind == RtsGroundMarkKind.FallenCasualty)
+                    {
+                        float dx = GroundMarks[i].X - x, dz = GroundMarks[i].Z - z;
+                        if (dx*dx + dz*dz < 1.55f*1.55f) return;
+                    }
                     if (oldestIdx < 0) oldestIdx = i;
                     count++;
                 }

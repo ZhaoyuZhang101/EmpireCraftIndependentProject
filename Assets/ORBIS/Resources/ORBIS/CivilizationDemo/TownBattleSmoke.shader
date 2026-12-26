@@ -2,84 +2,35 @@ Shader "ORBIS/CivilizationDemo/TownBattleSmoke"
 {
     Properties
     {
-        _SunDir ("Sun Direction", Vector) = (0.35, 0.82, -0.45, 0)
-        _Tint ("Global Tint", Color) = (1, 1, 1, 1)
+        [HideInInspector] _FlatSun ("Geographic sun direction", Vector) = (0,1,0,0)
+        [HideInInspector] _FlatDayNight ("Planetary day and night", Float) = 0
+        [HideInInspector] _FlatNightAdaptation ("Local dark adaptation", Float) = 0
+        [HideInInspector] _OrbisNightParams ("Night light settings", Vector) = (0,1,1,1)
+        [HideInInspector] _OrbisMoon ("Moon direction and brightness", Vector) = (0,1,0,0)
+        [HideInInspector] _OrbisMoonColor ("Moon colour and illuminated fraction", Vector) = (.90,.94,1,0)
+        [HideInInspector] _OrbisNightSkyColor ("Linear night sky colour", Vector) = (.040,.055,.080,0)
+        [HideInInspector] _OrbisAirglowColor ("Linear airglow colour", Vector) = (.014,.020,.028,0)
+        [HideInInspector] _FlatCloudShadows ("Cloud shadows enabled", Float) = 1
+        [HideInInspector] _SkyReady ("Sky cache ready", Float) = 0
+        [HideInInspector] _SkyClock ("Sky time", Float) = 0
+        [HideInInspector] _FlatAtmosphere ("Atmosphere enabled", Float) = 0
+        [HideInInspector] _SkyTex ("Geographic cloud column", 2D) = "black" {}
+        _Tint ("Cloud tint", Color) = (0.91,0.9,0.88,0.46)
+        _WarmCore ("Muzzle glow", Range(0,1)) = 0
+        _SmokeAge ("Simulation time", Float) = 0
     }
     SubShader
     {
-        Tags { "Queue"="Geometry+1" "RenderType"="Opaque" }
+        Tags { "Queue"="Transparent" "RenderType"="Transparent" "DisableBatching"="True" "IgnoreProjector"="True" }
         Pass
         {
-            Cull Back
+            Cull Back ZWrite Off
+            Blend SrcAlpha OneMinusSrcAlpha
             CGPROGRAM
+            #pragma target 3.5
             #pragma vertex vert
             #pragma fragment frag
-            #include "UnityCG.cginc"
-
-            float4 _SunDir;
-            half4 _Tint;
-
-            struct appdata { float4 vertex : POSITION; float3 normal : NORMAL; fixed4 color : COLOR; };
-            struct v2f
-            {
-                float4 pos : SV_POSITION;
-                half3 n : TEXCOORD0;
-                float3 wp : TEXCOORD1;
-                float3 lp : TEXCOORD2;
-                fixed3 col : COLOR0;
-            };
-
-            float Hash31(float3 p)
-            {
-                p = frac(p * 0.3183099 + 0.1);
-                p *= 17.0;
-                return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
-            }
-
-            float Noise3(float3 x)
-            {
-                float3 i = floor(x);
-                float3 f = frac(x);
-                f = f * f * (3.0 - 2.0 * f);
-                return lerp(lerp(lerp(Hash31(i), Hash31(i + float3(1,0,0)), f.x),
-                                 lerp(Hash31(i + float3(0,1,0)), Hash31(i + float3(1,1,0)), f.x), f.y),
-                            lerp(lerp(Hash31(i + float3(0,0,1)), Hash31(i + float3(1,0,1)), f.x),
-                                 lerp(Hash31(i + float3(0,1,1)), Hash31(i + float3(1,1,1)), f.x), f.y), f.z);
-            }
-
-            v2f vert(appdata v)
-            {
-                v2f o;
-                o.pos = UnityObjectToClipPos(v.vertex);
-                o.n = normalize(UnityObjectToWorldNormal(v.normal));
-                o.wp = mul(unity_ObjectToWorld, v.vertex).xyz;
-                o.lp = v.vertex.xyz;
-                o.col = GammaToLinearSpace(v.color.rgb);
-                return o;
-            }
-
-            fixed4 frag(v2f i) : SV_Target
-            {
-                half3 n = normalize(i.n);
-                half3 v = normalize(UnityWorldSpaceViewDir(i.wp));
-                half3 l = normalize(_SunDir.xyz);
-
-                // Billowing volumetric look: sun-wrapped lobes, cool shaded undersides, soft bright silhouettes
-                half wrap = saturate(dot(n, l) * 0.55 + 0.45);
-                half hemi = n.y * 0.5 + 0.5;
-                half lum = lerp(0.58, 1.10, wrap) * lerp(0.82, 1.06, hemi);
-
-                // Lumpy churning micro-detail in object space (stable as puffs scale up)
-                float churn = Noise3(i.lp * 7.5) * 0.65 + Noise3(i.lp * 15.0 + 3.1) * 0.35;
-                lum *= lerp(0.86, 1.10, churn);
-
-                half fres = pow(1.0 - saturate(dot(n, v)), 2.2);
-                half3 col = i.col * lum * _Tint.rgb;
-                col = lerp(col, col * 1.18 + 0.05, fres * 0.55);
-                // Cool sky bounce in shadow side for depth
-                col += half3(0.03, 0.04, 0.06) * (1.0 - wrap);
-                return fixed4(col, 1.0);
-            }
+            #include "TownBattleMist.cginc"
             ENDCG
         }
     }

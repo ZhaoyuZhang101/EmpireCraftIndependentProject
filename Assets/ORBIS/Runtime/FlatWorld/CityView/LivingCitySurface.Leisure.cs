@@ -66,7 +66,7 @@ namespace Orbis.Flat
         {
             SeatedVisitors=ActiveLeisureVisits=seatedAtKerb=0;
             FirstLeisureVisitor=default;
-            bool accepting=!pending && cap>0 && plan.Era>=4 && streetDelta>0 &&
+            bool accepting=!Engaged && !Town.UnderSiegeBlockade && !pending && cap>0 && plan.Era>=4 && streetDelta>0 &&
                 frame.PixelsPerMetre>=3.2f && LampSurveyReady && vergeAccess!=null &&
                 vergeStripes==ownStripes && !commuters && OpenRoom==null && closingRoom==null &&
                 (LeisureOpen(CityBuildingKind.PocketPark) || LeisureOpen(CityBuildingKind.Eatery));

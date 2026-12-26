@@ -43,6 +43,7 @@ public static partial class CorpsSystem
 
     private static void Reinforce(Realm kingdom, CorpsData corps, float amount, City only = null)
     {
+        if (corps.InContact) return;
         // 缺额够一个人就至少补一个：以前按满编的成数算不到一人就不补，满编十几二十人的小军永远补不上(8/22 一挂好多年)
         float deficit = Deficit(kingdom, corps);
         if (deficit < 1f || amount <= 0f) return;

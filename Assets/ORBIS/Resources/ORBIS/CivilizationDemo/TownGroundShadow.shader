@@ -61,6 +61,7 @@ Shader "ORBIS/CivilizationDemo/TownGroundShadow"
             UNITY_INSTANCING_BUFFER_END(Caster)
 
             #if defined(TOWN_HAN_POSE)
+                #define HAN_FIELD_DRILL 1
                 #include "Han/HanTownPose.cginc"
                 #define CasterVertex HanVertex
             #else

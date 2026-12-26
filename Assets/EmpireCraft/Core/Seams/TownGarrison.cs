@@ -21,7 +21,8 @@ namespace EmpireCraft.Core
         public int Uniform=>unchecked((int)(CorpsId*37+Slot*17))&0x7fffffff;
         public string FormationName=>Register==Source.FieldArmy ? $"第{Serial}军 #{CorpsId}" :
             Register==Source.CityGuard ? "城防营" : "地方驻军";
-        public string BranchName=>Branch==Arm.Musket ? "火枪兵" : Branch==Arm.Rifle ? "步枪兵" : "步兵";
+        public string BranchName=>Branch==Arm.HeavyArtillery ? "重炮兵" : Branch==Arm.Artillery ? "炮兵" :
+            Branch==Arm.Musket ? "火枪兵" : Branch==Arm.Rifle ? "步枪兵" : "步兵";
 
         internal TownSoldier(Source source,int realm,int station,CorpsData corps,int slot,int present,bool attacking)
         {
@@ -41,7 +42,7 @@ namespace EmpireCraft.Core
     {
         static int EffectiveStrength(CorpsData unit)
         {
-            if(unit==null || unit.id<0 || unit.embarked || !(unit.org>0) || unit.refusing ||
+            if(unit==null || unit.InContact || unit.id<0 || unit.embarked || !(unit.org>0) || unit.refusing ||
                 !(unit.strength>=1) || float.IsInfinity(unit.strength))return 0;
             float strength=unit.strength*PalaceArmySystem.RealShare(unit);
             return strength>=1 ? (int)Math.Min(int.MaxValue,Math.Floor(strength)) : 0;
@@ -116,7 +117,17 @@ namespace EmpireCraft.Core
         // A battery can be the leading force in a contact. Its escort must
         // be drawn from infantry facing that very wall, never from the gun.
         public static int AssaultRoll(City city,int siteKey,int tile,int realmId,int side,
-            List<TownSoldier> roster,int limit=4)
+            List<TownSoldier> roster,int limit=4) =>
+            AttackingRoll(city,siteKey,tile,realmId,side,roster,limit,false,-1);
+
+        // An artillery crew is drawn from the firing company, never from the
+        // nearby escort. A wounded or withdrawn battery cannot keep firing.
+        public static int BatteryRoll(City city,int siteKey,int tile,int realmId,int side,
+            List<TownSoldier> roster,int limit=2,long company=-1) =>
+            AttackingRoll(city,siteKey,tile,realmId,side,roster,limit,true,company);
+
+        static int AttackingRoll(City city,int siteKey,int tile,int realmId,int side,
+            List<TownSoldier> roster,int limit,bool guns,long company)
         {
             roster?.Clear();
             if((uint)side>=4 || !IsSite(EmpireWorld.Current,city,siteKey,tile) ||
@@ -130,7 +141,8 @@ namespace EmpireCraft.Core
             int count=0;
             foreach(var unit in data.corps)
             {
-                if(unit==null || unit.kingdom_id!=realmId || !AssaultInfantry(unit) ||
+                if(unit==null || unit.kingdom_id!=realmId || unit.militia || company>=0 && unit.id!=company ||
+                    (guns ? (Arm)unit.arm is not (Arm.Artillery or Arm.HeavyArtillery) : !AssaultInfantry(unit)) ||
                     !Approach(city,site,unit,out int face,out _) || face!=side)continue;
                 int live=EffectiveStrength(unit);
                 if(live==0)continue;

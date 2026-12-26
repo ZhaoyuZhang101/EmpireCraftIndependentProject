@@ -259,6 +259,7 @@ namespace EmpireCraft.Core
             Require(attacker||war.IsDefender(r),"Realm does not fight in this war");
             var side=attacker?war.Attackers:war.Defenders;
             side.Remove(r);(attacker?war.PastAttackers:war.PastDefenders).Add(r);r.Wars.Remove(war);
+            w.FieldBattles.ReleasePeacefulContacts();
             if(side.Count==0){EndWar(w,war,attacker?WarOutcome.Defenders:WarOutcome.Attackers);return;}
             if(attacker&&war.MainAttacker==r)war.MainAttacker=side[0];
             if(!attacker&&war.MainDefender==r)war.MainDefender=side[0];
@@ -292,6 +293,7 @@ namespace EmpireCraft.Core
             foreach(var r in war.Attackers)r.Wars.Remove(war);
             foreach(var r in war.Defenders)r.Wars.Remove(war);
             w.LiveWars.Remove(war);
+            w.FieldBattles.ReleasePeacefulContacts();
             w.Diplomacy.WarEnded(war);
             w.Annals.Add(w,AnnalKind.WarEnded,war.Id,(int)outcome);
         }

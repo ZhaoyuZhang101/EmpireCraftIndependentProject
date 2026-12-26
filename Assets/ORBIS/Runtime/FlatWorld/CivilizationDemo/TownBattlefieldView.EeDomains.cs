@@ -8,6 +8,58 @@ namespace Orbis.Flat
 {
     internal sealed partial class TownBattlefieldView
     {
+        struct HullLoss
+        {
+            public float Since;
+            public PlanetLocation Site;
+            public float Heading, Size;
+            public GameObject Spray;
+        }
+
+        // A visible loss keeps its last geographic pose even as the remaining
+        // squadron manoeuvres. Re-entering an old battle never replays its losses.
+        void DrawFoundering(RegimentVisual group, FlatScrollNavigator nav, int remaining)
+        {
+            var losses=group.Sinking;
+            if(losses==null)return;
+            for(int i=remaining;i<losses.Length;i++)
+            {
+                ref var wreck=ref losses[i];
+                if(i<group.DeployedHulls)
+                {
+                    wreck.Since=Sim.Elapsed+.12f*(group.DeployedHulls-i-1);
+                    wreck.Spray=TownArchitecture.FortModel(root,"沉舰浪涌",EeBattlefieldModels.WaterSplashMesh);
+                    wreck.Spray.GetComponent<MeshRenderer>().sharedMaterial=ocean.Foam;
+                }
+                if(!wreck.Spray)continue;
+                float t=Mathf.Clamp01((Sim.Elapsed-wreck.Since)/2.35f);
+                var hull=group.Vehicles[i];
+                if(t>=1)
+                {
+                    hull.SetActive(false);
+                    UnityEngine.Object.Destroy(wreck.Spray);
+                    wreck.Spray=null;
+                    continue;
+                }
+                if(!nav.TryTownSurface(wreck.Site,out var ground,out var basis))
+                {
+                    hull.SetActive(false); wreck.Spray.SetActive(false);
+                    continue;
+                }
+                float roll=Mathf.SmoothStep(0,68,t)*((i&1)==0?1:-1);
+                var up=basis*Vector3.up;
+                hull.SetActive(true);
+                hull.transform.SetPositionAndRotation(ground+up*(scale*(.04f-2.8f*t*t)),
+                    basis*Quaternion.Euler(16*t,wreck.Heading,roll));
+                hull.transform.localScale=Vector3.one*(scale*wreck.Size);
+                wreck.Spray.SetActive(true);
+                wreck.Spray.transform.SetPositionAndRotation(ground+up*(scale*.079f),basis*Quaternion.Euler(0,wreck.Heading,0));
+                wreck.Spray.transform.localScale=scale*new Vector3(1.45f+t,Mathf.Sin(t*Mathf.PI)*1.5f+.08f,1.65f+t);
+                ocean.SetFoamAge(wreck.Spray,t);
+            }
+            group.DeployedHulls=remaining;
+        }
+
         void CreateVehicleOrShipVisual(RtsUnit u)
         {
             var spec = u.EeSpec;
@@ -19,6 +71,9 @@ namespace Orbis.Flat
             for (int i = 0; i < maxModels; i++)
             {
                 vehicles[i] = TownArchitecture.FortModel(root, $"{u.Name}_{i + 1}", vMesh);
+                // Hard-surface miniatures need the same planet light as the field.
+                // Their metre scale is much smaller than an architectural instance.
+                vehicles[i].GetComponent<MeshRenderer>().sharedMaterial=groundMat;
                 filters[i] = vehicles[i].GetComponent<MeshFilter>();
             }
 
@@ -28,7 +83,7 @@ namespace Orbis.Flat
             var bFilter = bGo.AddComponent<MeshFilter>();
             bFilter.sharedMesh = bMesh;
             var br = bGo.AddComponent<MeshRenderer>();
-            br.sharedMaterial = glintMat;
+            br.sharedMaterial = bannerMat;
             br.shadowCastingMode = ShadowCastingMode.Off;
             br.receiveShadows = false;
 
@@ -58,6 +113,8 @@ namespace Orbis.Flat
                 Vehicles = vehicles,
                 VehicleFilters = filters,
                 CompactVehicles = true,
+                Sinking = u.Domain==EeDomain.Sea ? new HullLoss[maxModels] : null,
+                Places = u.Domain==EeDomain.Sea ? new ShipPlace[maxModels] : null,
                 Shadows = new TownBuildingShadows.Caster[maxModels],
                 BannerGo = bGo,
                 BannerFilter = bFilter,
@@ -69,9 +126,13 @@ namespace Orbis.Flat
 
         void DrawVehicleOrShipRegiment(RtsUnit u, RegimentVisual rv, FlatScrollNavigator nav, TownBuildingShadows shadows)
         {
+            int aliveVis=VisibleEquipment(u,rv);
+            u.VisualModels=aliveVis;
+            DrawFoundering(rv,nav,aliveVis);
             if (!u.IsAlive)
             {
-                for (int i = 0; i < rv.Vehicles.Length; i++) rv.Vehicles[i].SetActive(false);
+                for (int i = 0; i < rv.Vehicles.Length; i++)
+                    if (rv.Sinking==null || !rv.Sinking[i].Spray) rv.Vehicles[i].SetActive(false);
                 rv.BannerGo.SetActive(false);
                 if (rv.FlashGo) rv.FlashGo.SetActive(false);
                 if (rv.MuzzleSmokeGo) rv.MuzzleSmokeGo.SetActive(false);
@@ -84,12 +145,9 @@ namespace Orbis.Flat
             Vector2 right = new Vector2(-fwd.y, fwd.x);
             float yaw = FieldBearing(fwd.x, fwd.y, u.Z);
 
-            int aliveVis = Mathf.Clamp(Mathf.CeilToInt(rv.Vehicles.Length * Mathf.Max(0.15f, u.HpRatio)), 1, rv.Vehicles.Length);
-            u.VisualModels = aliveVis;
-
-            float spacingLat = u.Domain == EeDomain.Sea ? 2.15f : u.Domain == EeDomain.Air ? 2.35f : 1.75f;
-            float spacingDep = u.Domain == EeDomain.Sea ? 2.45f : u.Domain == EeDomain.Air ? 1.85f : 1.85f;
-            float modelScale = u.Domain == EeDomain.Sea ? 1.05f : u.Domain == EeDomain.Air ? 0.92f : 0.96f;
+            float spacingLat = u.Domain == EeDomain.Air ? 4.92f : 2.15f;
+            float spacingDep = u.Domain == EeDomain.Air ? 2.75f : 1.85f;
+            float modelScale = u.Domain == EeDomain.Sea ? ShipScale : u.Domain == EeDomain.Air ? .85f : .96f;
             float pixelsPerMetre = nav.PixelsPerTile * scale * modelScale * Encounter.AttackerRealm.World.Width / (2f * Mathf.PI);
             bool compact = pixelsPerMetre < (rv.CompactVehicles ? 11f : 8f);
             if (compact != rv.CompactVehicles)
@@ -106,7 +164,11 @@ namespace Orbis.Flat
             for (int i = 0; i < rv.Vehicles.Length; i++)
             {
                 var vGo = rv.Vehicles[i];
-                if (i >= aliveVis) { vGo.SetActive(false); continue; }
+                if (i >= aliveVis)
+                {
+                    if(rv.Sinking==null || !rv.Sinking[i].Spray)vGo.SetActive(false);
+                    continue;
+                }
 
                 float lat, dep;
                 if (i == 0) { lat = 0f; dep = aliveVis > 2 ? 0.85f : 0f; }
@@ -118,8 +180,20 @@ namespace Orbis.Flat
                     dep = -pair * spacingDep * 0.65f;
                 }
 
-                Vector2 pos = new Vector2(u.X, u.Z) + right * lat + fwd * dep;
+                Vector2 pos = rv.Places!=null ? rv.Places[i].Centre :
+                    new Vector2(u.X, u.Z) + right * lat + fwd * dep;
+                if(recording && u.Domain==EeDomain.Land)
+                {
+                    StampWear(pos+right*.55f,.71f,41);
+                    StampWear(pos-right*.55f,.71f,41);
+                }
                 var loc = FormationLocation(u, pos.x, pos.y);
+                if(rv.Sinking!=null)
+                {
+                    rv.Sinking[i].Site=loc;
+                    rv.Sinking[i].Heading=yaw;
+                    rv.Sinking[i].Size=modelScale;
+                }
                 if (!nav.TryTownSurface(loc, out var surfPos, out var surfRot)) { vGo.SetActive(false); continue; }
                 if (!vGo.activeSelf) vGo.SetActive(true);
 
@@ -143,7 +217,8 @@ namespace Orbis.Flat
             }
 
             // Place standard / flagship pennant (above deck or at formation center)
-            var flagLoc = FormationLocation(u, u.X - fwd.x * 0.8f, u.Z - fwd.y * 0.8f);
+            Vector2 flagship=rv.Places!=null ? rv.Places[0].Centre : new Vector2(u.X,u.Z);
+            var flagLoc = FormationLocation(u, flagship.x - fwd.x * 0.8f, flagship.y - fwd.y * 0.8f);
             if (nav.TryTownSurface(flagLoc, out var fSurf, out var fRot))
             {
                 rv.BannerGo.SetActive(true);
@@ -200,13 +275,7 @@ namespace Orbis.Flat
             }
         }
 
-        bool IsOverWater(float x)
-        {
-            if (Sim.Theater == EeBattleTheater.Naval) return true;
-            if (Sim.Theater == EeBattleTheater.Littoral)
-                return Sim.SeaOnWestSide ? x < Sim.ShorelineX : x > Sim.ShorelineX;
-            return false;
-        }
+        bool IsOverWater(float x) => Sim.OverWater(x);
 
         void DrawEeProjectilesAndDust(FlatScrollNavigator nav)
         {
@@ -223,18 +292,16 @@ namespace Orbis.Flat
                     var loc = OffsetMetres(px, pz);
                     if (!nav.TryTownSurface(loc, out var ground, out var rot)) continue;
 
+                    if(DrawEarlyMissiles(p,t,ground,rot,ref projUsed))continue;
                     Mesh pMesh = p.Kind switch
                     {
-                        RtsProjectileKind.Arrow => arrowMesh,
                         RtsProjectileKind.BulletVolley => EeBattlefieldModels.BulletMesh,
                         RtsProjectileKind.Torpedo => EeBattlefieldModels.TorpedoMesh,
                         RtsProjectileKind.GuidedMissile => EeBattlefieldModels.MissileMesh,
                         RtsProjectileKind.LaserPulse => EeBattlefieldModels.LaserMesh,
                         _ => cannonballMesh
                     };
-                    int spread = p.Kind == RtsProjectileKind.Arrow ? 5
-                        : p.Kind == RtsProjectileKind.BulletVolley ? 4
-                        : 1;
+                    int spread = p.Kind == RtsProjectileKind.BulletVolley ? 4 : 1;
                     float scaleMul = p.Kind switch
                     {
                         RtsProjectileKind.Cannonball or RtsProjectileKind.ArtilleryShell or RtsProjectileKind.AirBomb => 1.45f,
@@ -306,8 +373,8 @@ namespace Orbis.Flat
             {
                 var u = Sim.Units[i];
                 if (!u.IsAlive || u.Domain == EeDomain.Air) continue;
-                bool movingFast = (u.Arm == RtsArmType.Cavalry || u.Domain == EeDomain.Sea)
-                    && u.Action is RtsUnitAction.Charging or RtsUnitAction.Flanking or RtsUnitAction.Marching or RtsUnitAction.Pursuing;
+                bool movingFast = u.Domain==EeDomain.Sea ? u.HullSpeed>.09f :
+                    u.Arm == RtsArmType.Cavalry && u.Action is RtsUnitAction.Charging or RtsUnitAction.Flanking or RtsUnitAction.Marching or RtsUnitAction.Pursuing;
                 if (!movingFast) continue;
 
                 Vector2 fwd = new Vector2(u.FacingX, u.FacingZ);
@@ -317,14 +384,19 @@ namespace Orbis.Flat
                 Vector2 at = new Vector2(u.X, u.Z) - fwd * (1.5f + phase * 2.4f);
                 if (u.Domain == EeDomain.Sea)
                 {
-                    // Anchor the wake to the stern while the texture flows back along the hull's bearing.
-                    at = new Vector2(u.X,u.Z)-fwd*1.4f;
-                    if (!nav.TryTownSurface(FormationLocation(u,at.x,at.y),out var wakeGround,out var wakeRot)) continue;
-                    var wake = TakePooled(dustPool,dustUsed++,EeBattlefieldModels.WakeMesh,"舰尾浪",ocean.Foam);
-                    wake.transform.SetPositionAndRotation(wakeGround+wakeRot*Vector3.up*(.055f*scale),
-                        wakeRot*Quaternion.Euler(0,FieldBearing(fwd.x,fwd.y,at.y),0));
-                    wake.transform.localScale = Vector3.one*scale;
-                    wake.SetActive(true);
+                    if (ocean==null || !regiments.TryGetValue(u.UnitId,out var fleet))continue;
+                    for(int hull=0;hull<u.VisualModels;hull++)
+                    {
+                        var ship=fleet.Vehicles[hull];
+                        if(!ship.activeSelf)continue;
+                        var t=ship.transform;
+                        var bounds=fleet.VehicleFilters[hull].sharedMesh.bounds;
+                        var wake=TakePooled(dustPool,dustUsed++,EeBattlefieldModels.WakeMesh,"舰尾浪",ocean.Foam);
+                        wake.transform.SetPositionAndRotation(t.TransformPoint(0,.026f,bounds.min.z*.81f),t.rotation);
+                        float speed=Mathf.Clamp01(u.HullSpeed/Mathf.Max(.1f,u.Speed));
+                        wake.transform.localScale=scale*new Vector3(.50f+.32f*bounds.extents.x,1f,(.35f+speed)*(.75f+.28f*bounds.extents.z));
+                        wake.SetActive(true);
+                    }
                     continue;
                 }
                 if (!nav.TryTownSurface(OffsetMetres(at.x, at.y), out var ground, out var rot)) continue;

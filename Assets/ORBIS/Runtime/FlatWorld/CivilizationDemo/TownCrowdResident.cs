@@ -520,6 +520,19 @@ namespace Orbis.Flat
             }
         }
 
+        // Reflect the existing trip at the current distance, keeping the
+        // same resident, destination and pavement. Do not teleport to home.
+        internal bool FleeAlongRoute(float now,float distance,bool returning)
+        {
+            if(Companion!=null || stride<=0 || end-start<.4f)return false;
+            float progress=Mathf.Clamp(distance-start,0,end-start);
+            if((returning ? end-start-progress : progress)<.6f)return false;
+            float travel=(end-start)/stride,cycle=2*travel+stop+.6f;
+            float desired=returning ? progress/stride : 2*travel+stop-progress/stride;
+            TrafficWait+=Mathf.Repeat(now-TrafficWait+phase-desired,cycle);
+            return true;
+        }
+
         internal void ComputeScheduledState(float clock, out float distance, out float baseLane, out bool returning, out bool stationary)
         {
             Conversing=false;

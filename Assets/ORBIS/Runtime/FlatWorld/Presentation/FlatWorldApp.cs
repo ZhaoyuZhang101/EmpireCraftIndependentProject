@@ -1020,9 +1020,10 @@ namespace Orbis.Flat
                 if(globe)globe.TickScroll(animate?dt:0,visualClock,CalendarDay,navigation.DisplaySpin,navigation.Morph,
                     ShowWeatherClouds,true,true,ShowWeatherClouds,sun,natural);
             }
-            bool listen=animate && natural && !navigation.IsAtlas && navigation.Morph>.025f &&
+            bool listen=(animate || townDemo && townDemo.InExercise) && natural &&
+                !navigation.IsAtlas && navigation.Morph>.025f &&
                 navigation.ParchmentSceneryWeight>.02f && (!townDemo || !townDemo.SoundPaused);
-            Sounds.BeginWorld(World,listen,townDemo && townDemo.ActiveFieldBattle!=null);
+            Sounds.BeginWorld(World,listen,townDemo ? townDemo.ActiveFieldBattle : null);
             TickTownLayer(dt, animate, natural, sun);
             Sounds.Landscape(navigation,map,sun,townDemo && townDemo.InStreets ? townDemo.Streets : null,
                 ShowWeatherClouds,dt);

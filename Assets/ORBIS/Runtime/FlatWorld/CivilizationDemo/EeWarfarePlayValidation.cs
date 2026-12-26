@@ -299,6 +299,7 @@ namespace Orbis.Flat
             fleetsA.Add(fleetA1);
             fleetsA.Add(fleetSeaAttack);
             fleetsB.Add(fleetB1);
+            core.FieldBattles.Survey(core);
 
             nav.Focus(focusLoc, app.CalendarDay);
 

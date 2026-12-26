@@ -221,6 +221,17 @@ namespace Orbis.Flat
         internal static CitySiegeMarks PreviewSiege;
         internal long ShownSiege(int siteKey) => entries.TryGetValue(siteKey, out var e) && e.Far ? e.ShownSiege : 0;
         // What the siege has done to a town in view (null in peace), as last asked.
+        // A click on an actual siege may occur between cartographic
+        // surveys. Refresh the live wall ledger even if an older sheet is
+        // still being painted. Normal sheet invalidation handles the rest.
+        internal void RefreshSiege(int siteKey,CitySiegeMarks marks)
+        {
+            if(!entries.TryGetValue(siteKey,out var entry))return;
+            entry.Marks=marks;
+            entry.Siege=marks?.Signature??0;
+            entry.NextCheck=0;
+        }
+
         internal CitySiegeMarks SiegeOf(int siteKey) => entries.TryGetValue(siteKey, out var e) ? e.Marks : null;
         internal int ShownEra(int siteKey) => entries.TryGetValue(siteKey, out var e) && e.Far ? e.ShownEra : -1;
 

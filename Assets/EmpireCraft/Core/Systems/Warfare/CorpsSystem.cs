@@ -1586,7 +1586,7 @@ public static partial class CorpsSystem
     // 这支军还差多少人满编：分出去的先遣军算在本军名下，真减员才补，补员不会多出人来(所有补员、募兵入口共用)。先遣军自己不补员
     public static float Deficit(Realm kingdom, CorpsData corps)
     {
-        if (corps == null || corps.parent_id >= 0) return 0f;
+        if (corps == null || corps.InContact || corps.parent_id >= 0) return 0f;
         float held = corps.strength;
         foreach (CorpsData part in Of(kingdom))
             if (part.parent_id == corps.id) held += part.strength;
@@ -1777,7 +1777,7 @@ public static partial class CorpsSystem
     private const float SmallCorpsMen = 500f, TinyCorpsMen = 50f;
 
     private static bool MergeFree(CorpsData corps, Dictionary<long, float> awayByParent) =>
-        corps != null && corps.order_id < 0 && corps.parent_id < 0 && !corps.vanguard && !corps.embarked &&
+        corps != null && !corps.InContact && corps.order_id < 0 && corps.parent_id < 0 && !corps.vanguard && !corps.embarked &&
         corps.pocket_months <= 0 && corps.strength >= 1f && !awayByParent.ContainsKey(corps.id);
 
     private static bool Idle(CorpsData corps) => corps.task is not ("attack" or "defend");
@@ -1912,6 +1912,7 @@ public static partial class CorpsSystem
         foreach (CorpsData corps in Of(kingdom))
         {
             // 补给不到五成：组织度不恢复，反而下降(断绝时每月 -5)
+            if (corps.InContact) continue;
             if (corps.supply < 0.5f)
             {
                 corps.org = Mathf.Max(0f, Mathf.Min(corps.org, ceiling) - (0.5f - corps.supply) * 10f);
@@ -2165,6 +2166,7 @@ public static partial class CorpsSystem
     // 这一趟里剩下的路程仍按出发那块的速度算，差的那一点下一趟就按新地块算了)。船上的照旧一拍一步
     private static void MarchBeat(CorpsData corps, int beats = 1)
     {
+        if (corps.InContact) return;
         if (corps.embarked)
         {
             // 在船上按船速走(见 Sail)

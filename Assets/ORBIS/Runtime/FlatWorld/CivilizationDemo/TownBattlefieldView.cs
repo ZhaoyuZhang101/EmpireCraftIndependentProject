@@ -26,18 +26,33 @@ namespace Orbis.Flat
             public RtsUnit Unit;
             public bool UsesVehicles;
             public HanTownVillager[] Soldiers;
+            public SoldierPlace[] File;
+            public RankStation[] Stations;
+            public Vector2 Ahead;
+            public float RegimentYaw;
+            public RtsFormationSpec Layout;
+            public int LastStrength,LastFiles,LastFugitives;
             public GameObject[] Vehicles;
             public MeshFilter[] VehicleFilters;
             public bool CompactVehicles;
+            public HullLoss[] Sinking;
+            public ShipPlace[] Places;
+            public int DeployedHulls=-1;
             public TownBuildingShadows.Caster[] Shadows;
             public GameObject[] WeaponAttachments; // Attached 3D musket/matchlock/handgonne/pike/carbine or custom cannon!
+            public MeshFilter[] WeaponFilters;
             public GameObject[] GunFlashes;        // Per-cannon or per-rank muzzle flashes!
             public GameObject FieldDefenseGo;      // Bamboo palisade / Ming Cheying war-wagon / Battery gabion!
             public GameObject BannerGo;
             public MeshFilter BannerFilter;
             public Mesh BannerMesh;
             public GameObject FlashGo, MuzzleSmokeGo;
-            public float NextImpactAt;
+            public bool Galloping, Loading, AircraftOnPass;
+            public float NextTracksAt;
+            public int HitSlot=-1, StrikeSlot=-1;
+            public float ContactDepth;
+            public int FrontFiles;
+            public float FileSpacing, ForwardGap;
         }
 
         sealed class DeserterVisual
@@ -51,8 +66,10 @@ namespace Orbis.Flat
         readonly PlanetLocation center;
         readonly PlanetLocalProjection fieldProjection;
         readonly float scale; // radians per battlefield metre
-        readonly Material glintMat, smokeMat, groundMat, gunpowderSmokeMat;
-        readonly Mesh arrowMesh, cannonballMesh, smokeMesh, dustMesh, flashMesh, ringMesh, routBannerMesh;
+        readonly Material glintMat, smokeMat, groundMat, bannerMat, gunpowderSmokeMat;
+        static readonly int FieldClockId=Shader.PropertyToID("_HanBattleClock");
+        static readonly int ClothId=Shader.PropertyToID("_FieldCloth");
+        readonly Mesh arrowMesh, boltMesh, slingMesh, rockMesh, cannonballMesh, smokeMesh, dustMesh, flashMesh, ringMesh, routBannerMesh;
         readonly Dictionary<int, RegimentVisual> regiments = new Dictionary<int, RegimentVisual>();
         readonly Dictionary<int, DeserterVisual> deserterVisuals = new Dictionary<int, DeserterVisual>();
         readonly HashSet<int> activeDeserterIds = new HashSet<int>();
@@ -95,18 +112,23 @@ namespace Orbis.Flat
             smokeMat = smokeShader ? new Material(smokeShader) { hideFlags = HideFlags.DontSave } : glintMat;
             var groundShader = Resources.Load<Shader>("ORBIS/CivilizationDemo/TownBattlefieldGround");
             groundMat = groundShader ? new Material(groundShader) { hideFlags = HideFlags.DontSave } : glintMat;
+            bannerMat = groundShader ? new Material(groundShader) { hideFlags = HideFlags.DontSave } : glintMat;
+            if(bannerMat!=glintMat)bannerMat.SetFloat("_FieldCull",(float)CullMode.Off);
             var gpSmokeShader = Resources.Load<Shader>("ORBIS/CivilizationDemo/TownGunpowderSmoke");
             gunpowderSmokeMat = gpSmokeShader ? new Material(gpSmokeShader) { hideFlags = HideFlags.DontSave } : smokeMat;
 
-            arrowMesh = BuildArrowMesh();
+            arrowMesh=MakeShaft(false);
+            boltMesh=MakeShaft(true);
+            slingMesh=MakeShot(false);
+            rockMesh=MakeShot(true);
             cannonballMesh = TownArchitecture.VolleyShot();
-            smokeMesh = TownArchitecture.VolleySmoke();
-            dustMesh = TownArchitecture.BattleDust();
+            smokeMesh = MakeBillows(false);
+            dustMesh = MakeBillows(true);
             flashMesh = TownArchitecture.VolleyFlash();
             ringMesh = TownDemoView.BuildSelectionRingMesh(new Color32(246, 208, 92, 255));
             routBannerMesh = BuildRoutBannerMesh();
             InitGunpowderAssets();
-            impacts = new TownHanImpactView(root);
+            impacts = new TownHanImpactView(root,field:true);
 
             selectionRing = new GameObject("战场选中光环") { layer = root.gameObject.layer };
             selectionRing.transform.SetParent(root, false);
@@ -135,7 +157,11 @@ namespace Orbis.Flat
                 if (Math.Max(EeUnitCatalog.CultureEpochTier(atkCul), EeUnitCatalog.CultureEpochTier(defCul)) >= 8)
                     useGunpowderFormationBattle = false;
             }
-            if (useGunpowderFormationBattle)
+            if(encounter.Exercise is RtsFieldExercise lesson)
+            {
+                Sim=RtsFieldBattleSim.CreateExercise(lesson,encounter.AttackerRealm,aRgb,encounter.DefenderRealm,dRgb);
+            }
+            else if (useGunpowderFormationBattle)
             {
                 Sim = new RtsFieldBattleSim(
                     encounter.AttackerRealm.Name, aFam, aRgb, aInit, encounter.AttackerCorps?.id ?? -1, encounter.AttackerRealm.Id,
@@ -178,6 +204,7 @@ namespace Orbis.Flat
                 gr.sharedMaterial = groundMat;
                 gr.shadowCastingMode = ShadowCastingMode.Off;
                 gr.receiveShadows = false;
+                PrepareWear();
             }
         }
 
@@ -203,20 +230,23 @@ namespace Orbis.Flat
             for (int i = 0; i < count; i++)
             {
                 soldiers[i] = HanTownVillager.Create(root, 400 + u.UnitId * 24 + i, u.CultureFamily, u.UnitId * 97 + i * 17);
-                if (u.EeSpec != null)
+                if (u.HasFirearms)
+                {
+                    // The live weapon follows the drill. Keep the period kit
+                    // but remove the baked weapon, including the old shield.
+                    var dress=FirearmUniform(u);
+                    soldiers[i].SetEpochUniform(EeUnitCatalog.Get(dress),freeHands:true,gunner:u.IsHeavyArtillery);
+                }
+                else if (u.EeSpec != null)
                 {
                     soldiers[i].SetEpochUniform(u.EeSpec);
-                }
-                else if (u.IsHeavyArtillery)
-                {
-                    // Multi-gun gunpowder battery: ALL soldiers are crisp infantry gunners/loaders beside our detailed 3D cannons!
-                    soldiers[i].SetGuardRole(TownGuardRole.Infantry);
                 }
                 else
                 {
                     // Classic artillery battery: slot 0 is baked cannon + gunner, slot 1+ is escort loader!
                     soldiers[i].SetGuardRole(u.Arm == RtsArmType.Artillery && i > 0 ? TownGuardRole.Infantry : role);
                 }
+                soldiers[i].SetLivery(RegimentalColour(u),Sim);
                 soldiers[i].name = $"{u.Name}_{i + 1}";
             }
 
@@ -226,7 +256,7 @@ namespace Orbis.Flat
             var bFilter = bGo.AddComponent<MeshFilter>();
             bFilter.sharedMesh = bMesh;
             var br = bGo.AddComponent<MeshRenderer>();
-            br.sharedMaterial = glintMat;
+            br.sharedMaterial = bannerMat;
             br.shadowCastingMode = ShadowCastingMode.Off;
             br.receiveShadows = false;
 
@@ -256,6 +286,8 @@ namespace Orbis.Flat
             {
                 Unit = u,
                 Soldiers = soldiers,
+                File = new SoldierPlace[soldiers.Length],
+                Stations = new RankStation[soldiers.Length],
                 Shadows = sh,
                 BannerGo = bGo,
                 BannerFilter = bFilter,
@@ -293,52 +325,51 @@ namespace Orbis.Flat
             return new Vector2((float)(offset.X / scale), (float)(offset.Y / scale));
         }
 
-        public void TickAndDraw(float dt, bool running, FlatScrollNavigator nav, Camera camera, TownBuildingShadows shadows, TownDemoHud hud)
+        static readonly int SmokeAgeId=Shader.PropertyToID("_SmokeAge");
+        void UpdateSmokeLight(Material cloud)
         {
-            if (Sim.Era == RtsBattleEra.Classic)
-                HandleRtsPointerOrders(camera, nav);
+            if (!cloud || cloud==glintMat) return;
+            TownArchitecture.ApplyMapLighting(cloud);
+            cloud.SetFloat(SmokeAgeId,Sim.Elapsed);
+        }
+
+        internal float RadiansPerMetre => scale;
+
+        public void TickAndDraw(float dt, bool running, FlatScrollNavigator nav, Camera camera, TownBuildingShadows shadows, TownDemoHud hud, bool overTerrain=true)
+        {
+            if (overTerrain) HandleRtsPointerOrders(camera, nav);
+            float previousTime=Sim.Elapsed;
             if (running && !Paused)
             {
-                int cannonBefore=Sim.TotalCannonSalvos, volleysBefore=Sim.TotalArrowVolleys;
                 float simDt = Mathf.Min(0.16f, dt * Mathf.Clamp(SpeedMultiplier, 0.25f, 3f));
                 int sub = simDt > 0.08f ? 2 : 1;
                 for (int k = 0; k < sub; k++) Sim.Tick(simDt / sub);
-                bool guns=Sim.TotalCannonSalvos>cannonBefore, ranged=Sim.TotalArrowVolleys>volleysBefore;
-                if(guns || ranged)
-                {
-                    // Counts also include torpedoes, missiles and bombs. Identify the
-                    // actual projectile and coalesce salvos in the same simulation step.
-                    for(int k=Sim.Projectiles.Count-1;k>=0;k--)
-                    {
-                        var shot=Sim.Projectiles[k];
-                        if(shot.Impacted || shot.Progress*shot.Duration>simDt+.001f || shot.BounceIndex>0)continue;
-                        (WorldCue cue,float level)=shot.Kind switch
-                        {
-                            RtsProjectileKind.Arrow when ranged=>(WorldCue.Bow,.32f),
-                            RtsProjectileKind.BulletVolley or RtsProjectileKind.MusketBall or
-                            RtsProjectileKind.HandgonneShot or RtsProjectileKind.PistolShot when ranged=>(WorldCue.Volley,.44f),
-                            RtsProjectileKind.Cannonball or RtsProjectileKind.ExplosiveShell or
-                            RtsProjectileKind.ArtilleryShell or RtsProjectileKind.CanisterShot when guns=>(WorldCue.Cannon,.68f),
-                            _=>default
-                        };
-                        if(level==0 || !nav.TryTownSurface(OffsetMetres(shot.StartX,shot.StartZ),out var muzzle,out _) ||
-                            !WorldSound.AtSurface(camera,cue,muzzle,level))continue;
-                        if(cue==WorldCue.Cannon)guns=false;else ranged=false;
-                        if(!guns && !ranged)break;
-                    }
-                }
             }
-            impacts.Tick(camera, running && !Paused ? dt : 0f);
+            float played=Sim.Elapsed-previousTime;
+            Shader.SetGlobalFloat(FieldClockId,Sim.Elapsed);
+            impacts.Tick(camera,played);
             ocean?.Draw(nav, Sim.Elapsed);
+            TownArchitecture.ApplyMapLighting(groundMat);
+            if(bannerMat!=glintMat)
+            {
+                TownArchitecture.ApplyMapLighting(bannerMat);
+                bannerMat.SetVector(ClothId,new Vector4(1,Sim.Elapsed,0,0));
+            }
+            UpdateSmokeLight(smokeMat);
+            if (gunpowderSmokeMat!=smokeMat) UpdateSmokeLight(gunpowderSmokeMat);
             if (groundGo) TownDemoView.Place(groundGo.transform, nav, center, scale);
             DrawGroundMarks(nav);
+            AssignContactFiles();
+            PrepareRanks(played);
+            StartWear();
+            BeginFootprints();
+            PrepareFleet();
 
             // 1. Place & animate every Total War regiment formation on the live 3D planet terrain!
             for (int i = 0; i < Sim.Units.Count; i++)
             {
                 var u = Sim.Units[i];
                 if (!regiments.TryGetValue(u.UnitId, out var rv)) continue;
-                rv.NextImpactAt = Mathf.Max(0f, rv.NextImpactAt - dt);
                 if (rv.UsesVehicles)
                 {
                     DrawVehicleOrShipRegiment(u, rv, nav, shadows);
@@ -347,7 +378,8 @@ namespace Orbis.Flat
 
                 if (!u.IsAlive)
                 {
-                    for (int s = 0; s < rv.Soldiers.Length; s++) rv.Soldiers[s].gameObject.SetActive(false);
+                    for (int s=0;s<rv.Soldiers.Length;s++) DrawLostFile(rv,s,nav,shadows);
+                    u.VisualModels=0;
                     HideGunpowderRegimentAttachments(rv);
                     rv.BannerGo.SetActive(false);
                     if (rv.FlashGo) rv.FlashGo.SetActive(false);
@@ -355,92 +387,36 @@ namespace Orbis.Flat
                     continue;
                 }
 
-                Vector2 fwd = new Vector2(u.FacingX, u.FacingZ);
-                if (fwd.sqrMagnitude < 1e-4f) fwd = u.Side == 0 ? Vector2.right : Vector2.left;
-                fwd.Normalize();
-                Vector2 right = new Vector2(-fwd.y, fwd.x);
-                float yaw = FieldBearing(fwd.x, fwd.y, u.Z);
-
-                // Dynamically shrink/reshape normal-human-scale phalanx based on live surviving troop count!
-                var spec = RtsFormationSpec.ForRegiment(u.SoldiersAlive, u.Arm);
-                int aliveVis = u.IsGunpowderUnit
-                    ? Mathf.Clamp(Math.Min(RtsGunpowderFormationLayout.ModelCountFor(u), u.SoldiersAlive), 1, rv.Soldiers.Length)
-                    : Mathf.Clamp(Math.Min(spec.ModelCount, u.SoldiersAlive), 1, rv.Soldiers.Length);
-                u.VisualModels = aliveVis;
+                Vector2 fwd=rv.Ahead;
+                float yaw=rv.RegimentYaw;
+                int aliveVis=u.VisualModels;
+                var spec=rv.Layout;
                 Sim.Batteries.TryGetValue(u.UnitId, out var bat);
-
-                // Formation disruption (被冲乱) scatter + shock knockback wave!
-                float disorder = u.Action == RtsUnitAction.Routing
-                    ? 1.0f
-                    : Mathf.Clamp01((1f - u.CohesionRatio) * 1.18f);
-                float shockWave = u.RecentShockAge < 0.85f
-                    ? Mathf.Sin(Mathf.Clamp01(u.RecentShockAge / 0.85f) * Mathf.PI)
-                    : 0f;
-                Vector2 shockVec = new Vector2(u.ShockDirX, u.ShockDirZ);
-                if (shockVec.sqrMagnitude < 1e-4f) shockVec = -fwd;
-                else shockVec.Normalize();
 
                 for (int s = 0; s < rv.Soldiers.Length; s++)
                 {
                     var actor = rv.Soldiers[s];
                     if (s >= aliveVis)
                     {
-                        actor.gameObject.SetActive(false);
+                        DrawLostFile(rv,s,nav,shadows);
                         if (rv.WeaponAttachments != null && s < rv.WeaponAttachments.Length && rv.WeaponAttachments[s])
                             rv.WeaponAttachments[s].SetActive(false);
                         if (rv.GunFlashes != null && s < rv.GunFlashes.Length && rv.GunFlashes[s])
                             rv.GunFlashes[s].SetActive(false);
                         continue;
                     }
-                    float lat, dep, extraYaw = 0f;
-                    int rank = 0, platoon = 0;
-                    bool isPikeSlot = false;
-                    if (u.IsGunpowderUnit)
-                    {
-                        RtsGunpowderFormationLayout.SlotOffset(u, s, aliveVis, out lat, out dep, out rank, out platoon, out isPikeSlot, out extraYaw);
-                    }
-                    else
-                    {
-                        spec.SlotOffset(s, out lat, out dep);
-                        if (u.Formation == RtsFormation.Square && u.Arm == RtsArmType.Infantry)
-                        {
-                            lat *= 0.82f;
-                            dep *= 0.82f;
-                            if (dep < -0.15f) extraYaw = lat < 0f ? -110f : (lat > 0f ? 110f : 180f);
-                            else if (Mathf.Abs(lat) > 0.65f) extraYaw = lat > 0f ? 42f : -42f;
-                        }
-                    }
-
-                    Vector2 pos = new Vector2(u.X, u.Z) + right * lat + fwd * dep;
-
-                    // Disrupted or routing soldiers scatter out of rank & stagger from cavalry/artillery shock!
-                    if ((disorder > 0.06f || shockWave > 0.01f) && !(u.Arm == RtsArmType.Artillery && (s == 0 || u.IsHeavyArtillery)))
-                    {
-                        uint h = (uint)(u.UnitId * 73856093 ^ (s + 1) * 19349663);
-                        float r1 = ((h & 0x3FFu) / 1023f) * 2f - 1f;
-                        float r2 = (((h >> 10) & 0x3FFu) / 1023f) * 2f - 1f;
-                        float r3 = ((h >> 20) & 0x3FFu) / 1023f;
-                        float weave = Mathf.Sin(Sim.Elapsed * (2.6f + r3 * 2.2f) + s * 1.9f + u.UnitId) * 0.24f;
-                        float spread = u.Action == RtsUnitAction.Routing ? 1.75f : 1.28f;
-                        float dAmt = disorder * disorder;
-                        pos += right * ((r1 * spread + weave) * dAmt)
-                             + fwd * ((r2 * spread * 0.88f - dAmt * 0.25f) * dAmt);
-                        if (shockWave > 0.01f)
-                            pos += shockVec * (shockWave * (0.48f + r3 * 0.68f));
-
-                        if (u.Action == RtsUnitAction.Routing)
-                        {
-                            extraYaw += r1 * 24f + weave * 32f;
-                        }
-                        else if (disorder > 0.14f)
-                        {
-                            extraYaw += (r1 * 48f + weave * 36f) * disorder;
-                        }
-                    }
-
+                    var file=rv.Stations[s];
+                    Vector2 pos=file.Position;
+                    float extraYaw=file.Yaw;
+                    int rank=file.Rank, platoon=file.Platoon;
+                    bool isPikeSlot=file.Pike;
+                    if(recording)StampWear(pos,u.Mounted?.78f:.60f,u.Mounted?34f:18f);
                     var loc = FormationLocation(u, pos.x, pos.y);
+                    if(rv.File[s].Lost)actor.EndFall();
+                    rv.File[s]=new SoldierPlace{Location=loc,Yaw=yaw+extraYaw,Placed=true};
                     if (!TownDemoView.Place(actor.transform, nav, loc, scale)) continue;
                     var north = actor.transform.forward;
+                    AddFootprint(actor.transform,u.Mounted,u.IsHeavyArtillery && (s&1)==0);
                     // Keep X/Z rotation strictly zero so HanPixel shader's 2.5D ground footing stays crisp & upright!
                     actor.transform.rotation *= Quaternion.Euler(0f, yaw + extraYaw, 0f);
 
@@ -448,7 +424,8 @@ namespace Orbis.Flat
                     {
                         // Multi-gun gunpowder battery crew stands slightly aside the gun carriage & animates loading/aiming!
                         bool isGunner = (s & 1) == 0;
-                        if (isGunner) actor.transform.position -= actor.transform.right * (0.68f * scale) + actor.transform.forward * (0.35f * scale);
+                        if (isGunner) actor.transform.position -= actor.transform.right * (.98f * scale) + actor.transform.forward * (.55f * scale);
+                        actor.transform.rotation *= Quaternion.Euler(0,isGunner?55f:-53f,0);
                         actor.SetArtilleryCue(bat.CrewAnimationCue());
                         UpdateGunpowderAttachment(rv, u, s, rank, platoon, isPikeSlot, actor.transform, nav, loc, yaw + extraYaw, bat);
                     }
@@ -492,8 +469,9 @@ namespace Orbis.Flat
                         bool kneelFront = u.IsFirearmInfantry && !isPikeSlot && rank == 0
                             && (u.FireDrill == RtsFireDrill.FireByRank || u.Formation == RtsFormation.Square)
                             && (u.Action is RtsUnitAction.VolleyFire or RtsUnitAction.Aiming or RtsUnitAction.Reloading or RtsUnitAction.Bracing);
-                        if (kneelFront)
-                            actor.transform.position -= actor.transform.up * (0.28f * scale);
+                        // Lower the stance through the leg rig. Translating
+                        // the whole actor would bury both boots underground.
+                        if(u.IsFirearmInfantry) actor.SetFiringStance(kneelFront,played);
 
                         float motionSpeed = u.Action switch
                         {
@@ -504,18 +482,24 @@ namespace Orbis.Flat
                             RtsUnitAction.Marching or RtsUnitAction.SortieFallback => 0.95f,
                             _ => 0f
                         };
-                        bool meleePose = u.Action is RtsUnitAction.Melee or RtsUnitAction.BayonetAssault;
-                        if (meleePose && running && !Paused && u.Arm != RtsArmType.Cavalry)
-                        {
-                            // Real melee combat swings using WallEncounterPoses (fixes idle melee bug!)
-                            string clip = (s % 4) switch { 0 => "atk1", 1 => "atk2", 2 => "atk3", _ => "guard" };
-                            float phase = Mathf.Repeat(Sim.Elapsed * 1.45f + s * 0.27f + u.UnitId * 0.13f, 1f);
-                            actor.SetHanCombatPose(clip, phase);
-                        }
+                        bool meleePose = u.Action is RtsUnitAction.Melee or RtsUnitAction.BayonetAssault or RtsUnitAction.Bracing;
+                        if (actor.GuardRole==TownGuardRole.Infantry &&
+                            (meleePose || Sim.Elapsed-u.LastStruckAt<.28f && u.Action!=RtsUnitAction.Routing))
+                            CombatPose(actor,rv,u,s);
                         else
                         {
                             bool combat = u.Action is RtsUnitAction.Melee or RtsUnitAction.Firing or RtsUnitAction.VolleyFire or RtsUnitAction.Disrupted or RtsUnitAction.Bracing;
-                            actor.SetMotion(running && !Paused ? motionSpeed : 0f, combat);
+                            actor.SetMotion(motionSpeed,combat);
+                        }
+                        if (u.EeSpec!=null && !u.HasFirearms && ResidentPattern.UsesTwoHands(u.EeSpec.Id))
+                        {
+                            float phase=Mathf.Clamp01(u.ReloadTimer/Mathf.Max(.05f,u.ReloadSeconds));
+                            float lift=u.Action is RtsUnitAction.Firing or RtsUnitAction.Reloading or RtsUnitAction.Aiming
+                                ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(.47f,.895f,phase)) : 0;
+                            float release=Sim.Elapsed-u.LastStrikeAt-(s%4)*.018f;
+                            float kick=release>=0 && release<.2f?Mathf.Sin(release*15.70796f):0;
+                            if(release>=0 && release<.34f)lift=Mathf.Max(lift,1-Mathf.SmoothStep(0,1,release/.34f));
+                            actor.ReadyPose(lift,kick);
                         }
                         if (u.IsGunpowderUnit)
                             UpdateGunpowderAttachment(rv, u, s, rank, platoon, isPikeSlot, actor.transform, nav, loc, yaw + extraYaw, bat);
@@ -534,6 +518,7 @@ namespace Orbis.Flat
                 float backDist = u.Formation == RtsFormation.Square
                     ? 0f
                     : (u.IsGunpowderUnit ? 1.85f : spec.Rows * spec.DepthSpacing * 0.5f + 0.65f);
+                if (rv.ContactDepth>0) backDist=Mathf.Max(backDist,(Mathf.CeilToInt(aliveVis/(float)rv.FrontFiles)-1)*1.13f+.86f);
                 var flagLoc = FormationLocation(u, u.X - fwd.x * backDist, u.Z - fwd.y * backDist);
                 if (rv.BannerFilter)
                 {
@@ -563,17 +548,12 @@ namespace Orbis.Flat
                 // Firearm / Musket / Rifle / ATGM Muzzle Flash & Gunsmoke for humanoid regiments!
                 if (u.Arm != RtsArmType.Artillery && rv.FlashGo)
                     UpdateRegimentMuzzleVfx(u, rv);
-                bool sparkNow = u.Action is RtsUnitAction.Melee or RtsUnitAction.Disrupted or RtsUnitAction.Pursuing || u.RecentShockAge < 0.28f;
-                if (sparkNow && rv.NextImpactAt <= 0f && camera && rv.Soldiers[0].gameObject.activeInHierarchy)
-                {
-                    rv.NextImpactAt = u.RecentShockAge < 0.28f ? 0.26f : 0.52f + (u.UnitId % 3) * 0.14f;
-                    var dir = rv.Soldiers[0].transform.forward;
-                    impacts.Play(u.Side == 0 ? TownHanImpactKind.Swing : TownHanImpactKind.Hit, rv.Soldiers[0].transform, dir, camera, u.UnitId);
-                }
             }
 
-            // 1b. Render individual sprinting 3D Deserters peeling off disrupted/routing regiments (阵型冲乱逃兵)!
-            DrawDeserters(running, nav, shadows);
+            EndFootprints();
+            UploadWear();
+            RenderBattleContacts(nav,camera,played);
+            DrawDeserters(nav, shadows);
 
             // Detect Hover over any regiment (mouse position or forced validation hover) -> show ONLY compact HP bar Tooltip!
             HoveredUnitId = ForcedHoverUnitId;
@@ -625,7 +605,36 @@ namespace Orbis.Flat
             DrawGunpowderSmokeBanks(nav);
         }
 
-        void DrawDeserters(bool running, FlatScrollNavigator nav, TownBuildingShadows shadows)
+        static EeUnitId FirearmUniform(RtsUnit u) => u.Weapon switch
+        {
+            RtsWeaponClass.DragoonCarbine or RtsWeaponClass.CaracolePistolier => EeUnitId.CuirassierDragoon,
+            RtsWeaponClass.FlintlockLine or RtsWeaponClass.FieldCannon => EeUnitId.LineMusketeer,
+            RtsWeaponClass.RifleSkirmisher => EeUnitId.BoltRifleman,
+            RtsWeaponClass.OrientalHandgonne => EeUnitId.HandCannoneer,
+            _ => EeUnitId.MatchlockPike
+        };
+
+        void DressFugitive(HanTownVillager actor,RegimentVisual source,TownGuardRole role)
+        {
+            if(source==null){actor.SetGuardRole(role);return;}
+            var unit=source.Unit;
+            if(source.UsesVehicles && unit.EeSpec!=null)
+            {
+                // A dismounted crew runs on foot in its own period kit.
+                var infantry=unit.EeSpec.EpochTier switch {
+                    >=8=>EeUnitId.ModernAssault,>=6=>EeUnitId.BoltRifleman,
+                    >=5=>EeUnitId.MatchlockPike,>=3=>EeUnitId.IronSwordsman,
+                    >=2=>EeUnitId.BronzeSpearman,_=>EeUnitId.Clubman
+                };
+                actor.SetEpochUniform(EeUnitCatalog.Get(infantry),freeHands:true);
+            }
+            else if(unit.HasFirearms)actor.SetEpochUniform(EeUnitCatalog.Get(FirearmUniform(unit)),freeHands:true);
+            else if(unit.EeSpec!=null)actor.SetEpochUniform(unit.EeSpec,freeHands:true);
+            else actor.SetGuardRole(role);
+            actor.SetLivery(RegimentalColour(unit),Sim);
+        }
+
+        void DrawDeserters(FlatScrollNavigator nav, TownBuildingShadows shadows)
         {
             activeDeserterIds.Clear();
             for (int i = 0; i < Sim.Deserters.Count; i++)
@@ -633,6 +642,7 @@ namespace Orbis.Flat
                 var d = Sim.Deserters[i];
                 if (d.Escaped) continue;
                 activeDeserterIds.Add(d.Id);
+                regiments.TryGetValue(d.SourceUnitId,out var source);
 
                 if (!deserterVisuals.TryGetValue(d.Id, out var dv))
                 {
@@ -643,13 +653,13 @@ namespace Orbis.Flat
                         RtsArmType.Cavalry => TownGuardRole.Cavalry,
                         _ => TownGuardRole.Infantry // Artillery deserters abandon the gun and flee on foot!
                     };
-                    actor.SetGuardRole(role);
+                    DressFugitive(actor,source,role);
                     actor.name = $"逃兵_{d.Id}";
                     dv = new DeserterVisual { Actor = actor };
                     deserterVisuals[d.Id] = dv;
                 }
 
-                var loc = regiments.TryGetValue(d.SourceUnitId, out var source)
+                var loc = source!=null
                     ? FormationLocation(source.Unit, d.X, d.Z) : OffsetMetres(d.X, d.Z);
                 if (!TownDemoView.Place(dv.Actor.transform, nav, loc, scale)) continue;
                 var north = dv.Actor.transform.forward;
@@ -657,7 +667,7 @@ namespace Orbis.Flat
                 float weave = Mathf.Sin(Sim.Elapsed * 9.2f + d.Id * 2.13f) * 11f;
                 // Keep X/Z rotation strictly zero so HanPixel shader footing keeps sprinting deserters crisp & upright!
                 dv.Actor.transform.rotation *= Quaternion.Euler(0f, yaw + weave, 0f);
-                dv.Actor.SetMotion(running && !Paused ? 1.85f : 0f, false);
+                dv.Actor.SetMotion(1.85f,false);
 
                 var upVec = PlanetCoordinateSystem.SurfaceNormal(loc);
                 Vector3 radial = new Vector3((float)upVec.X, (float)upVec.Y, (float)upVec.Z);
@@ -695,97 +705,76 @@ namespace Orbis.Flat
                     if (!nav.TryTownSurface(loc, out var ground, out var rot)) continue;
 
                     // Draw enhanced gunpowder & classic projectiles
-                    if (p.Kind == RtsProjectileKind.Arrow)
+                    if(DrawEarlyMissiles(p,t,ground,rot,ref projUsed))continue;
+                    if (p.Kind is RtsProjectileKind.MusketBall or RtsProjectileKind.HandgonneShot or RtsProjectileKind.PistolShot)
                     {
-                        const int spread = 5;
+                        int spread = Mathf.Clamp(p.PelletCount, 4, 10);
+                        Vector2 dir2 = new Vector2(p.TargetX - p.StartX, p.TargetZ - p.StartZ);
+                        float yaw = FieldBearing(dir2.x,dir2.y,pz);
+                        Vector3 up = rot * Vector3.up;
+                        Vector3 side = rot * Quaternion.Euler(0f, yaw + 90f, 0f) * Vector3.forward;
+                        Vector3 back = rot * Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+                        float fanWidth = p.Kind == RtsProjectileKind.PistolShot ? 2.4f : 4.6f;
                         for (int k = 0; k < spread; k++)
                         {
-                            var go = TakePooled(projectilePool, projUsed++, arrowMesh, "弹道弹丸", glintMat);
-                            float lat = (k - (spread - 1) * 0.5f) * 0.42f;
-                            float lag = ((k * 37) % 5) * 0.012f;
-                            Vector2 dir2 = new Vector2(p.TargetX - p.StartX, p.TargetZ - p.StartZ);
-                            float yaw = FieldBearing(dir2.x, dir2.y, pz);
-                            float tk = Mathf.Clamp01(t - lag);
-                            float pitch = Mathf.Lerp(-28f, 28f, tk);
-                            float arcK = 4f * tk * (1f - tk) * p.ArcHeight + 0.9f + ((k & 1) == 0 ? 0.12f : -0.08f);
-                            Vector3 up = rot * Vector3.up;
-                            Vector3 side = rot * Quaternion.Euler(0f, yaw + 90f, 0f) * Vector3.forward;
-                            Vector3 back = rot * Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
-                            go.transform.position = ground + up * (arcK * scale) + side * (lat * scale) - back * (lag * 18f * scale);
-                            go.transform.rotation = rot * Quaternion.Euler(0f, yaw, 0f) * Quaternion.Euler(pitch, 0f, 0f);
-                            go.transform.localScale = Vector3.one * (scale * 1.15f);
+                            var go = TakePooled(projectilePool, projUsed++, musketTracerMesh, "火枪弹道", glintMat);
+                            float uFrac = spread <= 1 ? 0f : (k / (float)(spread - 1) - 0.5f);
+                            float lat = uFrac * fanWidth + (((k * 29 + p.Id) % 5) - 2) * 0.14f;
+                            float lag = ((k * 17 + p.Id) % 6) * 0.032f;
+                            float hJitter = 0.92f + (((k * 13) % 5) - 2) * 0.12f;
+                            go.transform.position = ground + up * (hJitter * scale) + side * (lat * scale) - back * (lag * 9f * scale);
+                            go.transform.rotation = rot * Quaternion.Euler(0f, yaw, 0f);
+                            go.transform.localScale = Vector3.one * (scale * (p.Kind == RtsProjectileKind.HandgonneShot ? 1.45f : 1.15f));
                             go.SetActive(true);
                         }
                     }
-            else if (p.Kind is RtsProjectileKind.MusketBall or RtsProjectileKind.HandgonneShot or RtsProjectileKind.PistolShot)
-            {
-                int spread = Mathf.Clamp(p.PelletCount, 4, 10);
-                Vector2 dir2 = new Vector2(p.TargetX - p.StartX, p.TargetZ - p.StartZ);
-                float yaw = Mathf.Atan2(dir2.x, dir2.y) * Mathf.Rad2Deg;
-                Vector3 up = rot * Vector3.up;
-                Vector3 side = rot * Quaternion.Euler(0f, yaw + 90f, 0f) * Vector3.forward;
-                Vector3 back = rot * Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
-                float fanWidth = p.Kind == RtsProjectileKind.PistolShot ? 2.4f : 4.6f;
-                for (int k = 0; k < spread; k++)
-                {
-                    var go = TakePooled(projectilePool, projUsed++, musketTracerMesh, "火枪弹道", glintMat);
-                    float uFrac = spread <= 1 ? 0f : (k / (float)(spread - 1) - 0.5f);
-                    float lat = uFrac * fanWidth + (((k * 29 + p.Id) % 5) - 2) * 0.14f;
-                    float lag = ((k * 17 + p.Id) % 6) * 0.032f;
-                    float hJitter = 0.92f + (((k * 13) % 5) - 2) * 0.12f;
-                    go.transform.position = ground + up * (hJitter * scale) + side * (lat * scale) - back * (lag * 9f * scale);
-                    go.transform.rotation = rot * Quaternion.Euler(0f, yaw, 0f);
-                    go.transform.localScale = Vector3.one * (scale * (p.Kind == RtsProjectileKind.HandgonneShot ? 1.45f : 1.15f));
-                    go.SetActive(true);
-                }
-            }
-            else if (p.Kind == RtsProjectileKind.CanisterShot)
-            {
-                // Devastating close-range expanding Canister / Grapeshot cone (霰弹铁砂暴雨)!
-                int spread = Mathf.Clamp(p.PelletCount, 8, 12);
-                Vector2 dir2 = new Vector2(p.TargetX - p.StartX, p.TargetZ - p.StartZ);
-                float yaw = Mathf.Atan2(dir2.x, dir2.y) * Mathf.Rad2Deg;
-                Vector3 up = rot * Vector3.up;
-                Vector3 side = rot * Quaternion.Euler(0f, yaw + 90f, 0f) * Vector3.forward;
-                Vector3 back = rot * Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
-                float coneSpan = Mathf.Lerp(0.45f, 4.8f, t);
-                for (int k = 0; k < spread; k++)
-                {
-                    var go = TakePooled(projectilePool, projUsed++, canisterPelletMesh, "霰弹弹丸", glintMat);
-                    float uFrac = spread <= 1 ? 0f : (k / (float)(spread - 1) - 0.5f);
-                    float lat = uFrac * coneSpan;
-                    float lag = ((k * 19 + p.Id) % 5) * 0.045f;
-                    float hPellet = Mathf.Lerp(0.78f, 0.45f + ((k % 3) * 0.42f), t);
-                    go.transform.position = ground + up * (hPellet * scale) + side * (lat * scale) - back * (lag * 6.5f * scale);
-                    go.transform.rotation = rot * Quaternion.Euler(0f, yaw + uFrac * 18f, 0f);
-                    go.transform.localScale = Vector3.one * (scale * 1.25f);
-                    go.SetActive(true);
-                }
-            }
-            else if (p.Kind == RtsProjectileKind.ExplosiveShell)
-            {
-                // High-arcing Mortar Bomb with bright burning fuse spark trail!
-                var go = TakePooled(projectilePool, projUsed++, explosiveShellMesh, "开花榴弹", glintMat);
-                Vector2 dir2 = new Vector2(p.TargetX - p.StartX, p.TargetZ - p.StartZ);
-                float yaw = Mathf.Atan2(dir2.x, dir2.y) * Mathf.Rad2Deg;
-                float pitch = Mathf.Lerp(-52f, 52f, t);
-                go.transform.position = ground + rot * Vector3.up * (arcY * scale);
-                go.transform.rotation = rot * Quaternion.Euler(0f, yaw, 0f) * Quaternion.Euler(pitch, 0f, 0f);
-                go.transform.localScale = Vector3.one * (scale * Mathf.Max(1.25f, p.VisualScale));
-                go.SetActive(true);
-            }
-            else
-            {
-                // Cannonball (including Bouncing Roundshot!)
-                var go = TakePooled(projectilePool, projUsed++, cannonballMesh, "实心炮弹", glintMat);
-                Vector2 dir2 = new Vector2(p.TargetX - p.StartX, p.TargetZ - p.StartZ);
-                float yaw = Mathf.Atan2(dir2.x, dir2.y) * Mathf.Rad2Deg;
-                float pitch = Mathf.Lerp(-22f, 22f, t);
-                go.transform.position = ground + rot * Vector3.up * ((p.BounceIndex > 0 ? arcY - 0.52f : arcY) * scale);
-                go.transform.rotation = rot * Quaternion.Euler(0f, yaw, 0f) * Quaternion.Euler(pitch, 0f, 0f);
-                go.transform.localScale = Vector3.one * (scale * Mathf.Max(1.35f, p.VisualScale * 1.15f));
-                go.SetActive(true);
-            }
+                    else if (p.Kind == RtsProjectileKind.CanisterShot)
+                    {
+                        // Devastating close-range expanding Canister / Grapeshot cone (霰弹铁砂暴雨)!
+                        int spread = Mathf.Clamp(p.PelletCount, 8, 12);
+                        Vector2 dir2 = new Vector2(p.TargetX - p.StartX, p.TargetZ - p.StartZ);
+                        float yaw = FieldBearing(dir2.x,dir2.y,pz);
+                        Vector3 up = rot * Vector3.up;
+                        Vector3 side = rot * Quaternion.Euler(0f, yaw + 90f, 0f) * Vector3.forward;
+                        Vector3 back = rot * Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+                        float coneSpan = Mathf.Lerp(0.45f, 4.8f, t);
+                        for (int k = 0; k < spread; k++)
+                        {
+                            var go = TakePooled(projectilePool, projUsed++, canisterPelletMesh, "霰弹弹丸", glintMat);
+                            float uFrac = spread <= 1 ? 0f : (k / (float)(spread - 1) - 0.5f);
+                            float lat = uFrac * coneSpan;
+                            float lag = ((k * 19 + p.Id) % 5) * 0.045f;
+                            float hPellet = Mathf.Lerp(0.78f, 0.45f + ((k % 3) * 0.42f), t);
+                            go.transform.position = ground + up * (hPellet * scale) + side * (lat * scale) - back * (lag * 6.5f * scale);
+                            go.transform.rotation = rot * Quaternion.Euler(0f, yaw + uFrac * 18f, 0f);
+                            go.transform.localScale = Vector3.one * (scale * 1.25f);
+                            go.SetActive(true);
+                        }
+                    }
+                    else if (p.Kind == RtsProjectileKind.ExplosiveShell)
+                    {
+                        // High-arcing Mortar Bomb with bright burning fuse spark trail!
+                        var go = TakePooled(projectilePool, projUsed++, explosiveShellMesh, "开花榴弹", glintMat);
+                        Vector2 dir2 = new Vector2(p.TargetX - p.StartX, p.TargetZ - p.StartZ);
+                        float yaw = FieldBearing(dir2.x,dir2.y,pz);
+                        float pitch = Mathf.Lerp(-52f, 52f, t);
+                        go.transform.position = ground + rot * Vector3.up * (arcY * scale);
+                        go.transform.rotation = rot * Quaternion.Euler(0f, yaw, 0f) * Quaternion.Euler(pitch, 0f, 0f);
+                        go.transform.localScale = Vector3.one * (scale * Mathf.Max(1.25f, p.VisualScale));
+                        go.SetActive(true);
+                    }
+                    else
+                    {
+                        // Cannonball (including Bouncing Roundshot!)
+                        var go = TakePooled(projectilePool, projUsed++, cannonballMesh, "实心炮弹", glintMat);
+                        Vector2 dir2 = new Vector2(p.TargetX - p.StartX, p.TargetZ - p.StartZ);
+                        float yaw = FieldBearing(dir2.x,dir2.y,pz);
+                        float pitch = Mathf.Lerp(-22f, 22f, t);
+                        go.transform.position = ground + rot * Vector3.up * ((p.BounceIndex > 0 ? arcY - 0.52f : arcY) * scale);
+                        go.transform.rotation = rot * Quaternion.Euler(0f, yaw, 0f) * Quaternion.Euler(pitch, 0f, 0f);
+                        go.transform.localScale = Vector3.one * (scale * Mathf.Max(1.35f, p.VisualScale * 1.15f));
+                        go.SetActive(true);
+                    }
                 }
                 else if ((p.Kind == RtsProjectileKind.Cannonball || p.Kind == RtsProjectileKind.ExplosiveShell) && p.ImpactAge < 1.10f)
                 {
@@ -1056,7 +1045,7 @@ namespace Orbis.Flat
             }
 
             var m = new Mesh { name = "RegimentBanner" };
-            m.SetVertices(verts); m.SetColors(cols); m.SetTriangles(tris, 0); m.RecalculateBounds();
+            m.SetVertices(verts); m.SetColors(cols); m.SetTriangles(tris, 0); m.RecalculateNormals(); m.RecalculateBounds();
             return m;
         }
 
@@ -1092,53 +1081,7 @@ namespace Orbis.Flat
             T(new Vector3(0.84f, 1.84f, 0.11f), new Vector3(1.34f, 1.66f, 0.03f), new Vector3(0.84f, 2.30f, 0.11f), clothShade, clothHi, clothShade);
 
             var m = new Mesh { name = "RoutBanner" };
-            m.SetVertices(verts); m.SetColors(cols); m.SetTriangles(tris, 0); m.RecalculateBounds();
-            return m;
-        }
-
-        static Mesh BuildArrowMesh()
-        {
-            // 3D Cruciform War Arrow (crossed horizontal + vertical planes for shaft, feathered fletching, steel broadhead & subtle wind trail!)
-            var verts = new List<Vector3>();
-            var cols = new List<Color32>();
-            var tris = new List<int>();
-            void Q(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color32 ca, Color32 cb, Color32 cc, Color32 cd)
-            {
-                int i = verts.Count;
-                verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
-                cols.Add(ca); cols.Add(cb); cols.Add(cc); cols.Add(cd);
-                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
-                tris.Add(i); tris.Add(i + 2); tris.Add(i + 3);
-            }
-            void T(Vector3 a, Vector3 b, Vector3 c, Color32 ca, Color32 cb, Color32 cc)
-            {
-                int i = verts.Count;
-                verts.Add(a); verts.Add(b); verts.Add(c);
-                cols.Add(ca); cols.Add(cb); cols.Add(cc);
-                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
-            }
-
-            Color32 wood = new Color32(216, 178, 108, 255);
-            Color32 fletch = new Color32(252, 244, 224, 255);
-            Color32 fletchRed = new Color32(218, 86, 62, 255);
-            Color32 tip = new Color32(236, 240, 248, 255);
-            Color32 tipEdge = new Color32(168, 176, 190, 255);
-            Color32 trail = new Color32(246, 226, 168, 255);
-
-            // Crossed shaft (horizontal + vertical)
-            Q(new Vector3(-0.025f, 0f, -0.48f), new Vector3(0.025f, 0f, -0.48f), new Vector3(0.022f, 0f, 0.44f), new Vector3(-0.022f, 0f, 0.44f), wood, wood, wood, wood);
-            Q(new Vector3(0f, -0.025f, -0.48f), new Vector3(0f, 0.025f, -0.48f), new Vector3(0f, 0.022f, 0.44f), new Vector3(0f, -0.022f, 0.44f), wood, wood, wood, wood);
-            // Crossed feathered fletching
-            T(new Vector3(-0.11f, 0f, -0.50f), new Vector3(0.11f, 0f, -0.50f), new Vector3(0f, 0f, -0.18f), fletch, fletch, fletchRed);
-            T(new Vector3(0f, -0.11f, -0.50f), new Vector3(0f, 0.11f, -0.50f), new Vector3(0f, 0f, -0.18f), fletch, fletch, fletchRed);
-            // Crossed steel broadhead
-            T(new Vector3(-0.075f, 0f, 0.36f), new Vector3(0.075f, 0f, 0.36f), new Vector3(0f, 0f, 0.64f), tipEdge, tipEdge, tip);
-            T(new Vector3(0f, -0.075f, 0.36f), new Vector3(0f, 0.075f, 0.36f), new Vector3(0f, 0f, 0.64f), tipEdge, tipEdge, tip);
-            // Tapered golden motion-streak behind nock so volleys arc dramatically across the battlefield
-            T(new Vector3(-0.032f, 0f, -0.50f), new Vector3(0.032f, 0f, -0.50f), new Vector3(0f, 0f, -1.08f), trail, trail, wood);
-
-            var m = new Mesh { name = "RtsArrowVolley" };
-            m.SetVertices(verts); m.SetColors(cols); m.SetTriangles(tris, 0); m.RecalculateBounds();
+            m.SetVertices(verts); m.SetColors(cols); m.SetTriangles(tris, 0); m.RecalculateNormals(); m.RecalculateBounds();
             return m;
         }
 
@@ -1148,6 +1091,7 @@ namespace Orbis.Flat
         /// </summary>
         public void SyncBackToCk3AndCorps()
         {
+            if(Encounter.Exercise.HasValue)return;
             if (Encounter?.Ck3Sim != null)
             {
                 Encounter.Ck3Sim.ImportFromRtsSim(Sim);
@@ -1165,6 +1109,7 @@ namespace Orbis.Flat
 
         public void Dispose()
         {
+            embers?.Dispose();
             impacts?.Dispose();
             unitModels.Dispose();
             foreach (var rv in regiments.Values) if (rv.BannerMesh) UnityEngine.Object.Destroy(rv.BannerMesh);
@@ -1172,11 +1117,20 @@ namespace Orbis.Flat
             deserterVisuals.Clear();
             if (routBannerMesh) UnityEngine.Object.Destroy(routBannerMesh);
             if (arrowMesh) UnityEngine.Object.Destroy(arrowMesh);
+            if (boltMesh) UnityEngine.Object.Destroy(boltMesh);
+            if (slingMesh) UnityEngine.Object.Destroy(slingMesh);
+            if (rockMesh) UnityEngine.Object.Destroy(rockMesh);
             if (cannonballMesh) UnityEngine.Object.Destroy(cannonballMesh);
+            if (footprintMaterial) UnityEngine.Object.Destroy(footprintMaterial);
+            if (footprintMesh) UnityEngine.Object.Destroy(footprintMesh);
             if (smokeMesh) UnityEngine.Object.Destroy(smokeMesh);
             if (dustMesh) UnityEngine.Object.Destroy(dustMesh);
             if (groundMesh) UnityEngine.Object.Destroy(groundMesh);
+            if (wearPatch) UnityEngine.Object.Destroy(wearPatch);
+            if (wearMaterial) UnityEngine.Object.Destroy(wearMaterial);
+            if (wear) UnityEngine.Object.Destroy(wear);
             DisposeGunpowderAssets();
+            if (bannerMat && bannerMat != glintMat) UnityEngine.Object.Destroy(bannerMat);
             if (groundMat && groundMat != glintMat) UnityEngine.Object.Destroy(groundMat);
             if (gunpowderSmokeMat && gunpowderSmokeMat != smokeMat && gunpowderSmokeMat != glintMat) UnityEngine.Object.Destroy(gunpowderSmokeMat);
             ocean?.Dispose();

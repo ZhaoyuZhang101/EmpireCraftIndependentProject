@@ -189,6 +189,20 @@ public static partial class RulesChecks
     // Wars: sides, leaders, leaving, ending, a fallen realm, and the save.
     public static void Wars()
     {
+        // This fixture exercises the base war ledger, including same-month peace.
+        // Running a campaign first installs the ported minimum-war-duration policy.
+        // Isolate the ledger just as Alliances does, and restore the caller's mode.
+        bool enabled = PortedSystems.Enabled;
+        try
+        {
+            PortedSystems.Enabled = false;
+            CheckBaseWarLedger();
+        }
+        finally { PortedSystems.Enabled = enabled; }
+    }
+
+    static void CheckBaseWarLedger()
+    {
         checks = 0;
         var map = FlatGenerator.Generate(256, 128, "EMPIRE-WARS", TerrainPreset.Continents, default);
         var w = Start(map); w.Activate();

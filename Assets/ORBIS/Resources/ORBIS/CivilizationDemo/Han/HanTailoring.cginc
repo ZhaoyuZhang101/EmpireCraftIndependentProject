@@ -41,7 +41,7 @@ float cuffLevel(uint ticket,uint style)
 void fitHanGarment(inout HanVertex v,float4 look)
 {
     float kind=v.part.w;
-    if(kind<24) return;
+    if(kind<24 || kind>=40) return;
     uint profile=(uint)v.part.z, style=profile&31u;
     uint ticket=hanTicket(look.z);
     uint design=hanSample(ticket);
@@ -532,10 +532,54 @@ half3 hanUniform(uint garment,float kind,float3 p,half3 baseColour,uint era)
     return finish;
 }
 
+// Field dress uses the unused lining slot for a lossless RGB24 dye. The
+// pattern is sampled in the unmoving bind space, with derivative-based
+// fade to the average finish as the camera leaves the formation.
+half3 hanArmour(float kind,float dye,float3 p)
+{
+    uint k=(uint)dye;
+    half3 c=half3((k>>16u)&255u,(k>>8u)&255u,k&255u)*(1.0h/255.0h);
+    float span=max(length(ddx(p)),length(ddy(p)));
+    float fine=1-smoothstep(.0025,.018,span);
+    float broad=1-smoothstep(.012,.047,span);
+    if(kind==42 || kind==46)
+    {
+        // Overlapping lames are curved geometry. These are the splits,
+        // fasteners and interleaved links within a single course.
+        float2 scale=kind==42?float2(24,17):float2(56,77);
+        float2 a=float2(p.x+.61*p.z,p.y)*scale;
+        a.x+=.5*fmod(abs(floor(a.y)),2.0);
+        float2 q=frac(a)-.5;
+        if(kind==42)
+        {
+            float edge=smoothstep(.405,.484,abs(q.x));
+            float rivet=1-smoothstep(.057,.116,length(q-float2(0,.17)));
+            c*=1+broad*(.039-.27*edge-.095*q.y);
+            c+=fine*rivet*half3(.31,.25,.14);
+        }
+        else c*=1+fine*(.18-.37*smoothstep(.085,.165,abs(length(q)-.33)));
+    }
+    if(kind==48)
+    {
+        float3 t=floor(p*float3(20,27,22));
+        float phase=sin(1.4*t.x+.9*t.z+sin(t.y*.85))*cos(.81*t.y-.5*t.z);
+        c=lerp(c,phase>.38?c*1.22:phase<-.18?c*half3(.68,.77,.69):c,broad);
+    }
+    if(kind==44 || kind==49)
+    {
+        float grain=p.x*139+p.z*188+2*sin(31*p.y+12*p.z);
+        c*=1+fine*(.046*sin(grain)+.023*sin(grain*1.57));
+    }
+    if(kind==43 || kind==42 || kind==46)
+        c*=1+.012*fine*sin(p.y*182+p.x*56+p.z*74);
+    return c;
+}
+
 half3 hanResidentColour(float4 part,float3 p,float4 look,half3 rgb,half3 skin)
 {
     float kind=part.w;
     if(kind<24)return rgb;
+    if(kind>=40)return hanArmour(kind,part.z,p);
     uint profile=(uint)part.z,style=profile&31u;
     uint ticket=hanTicket(look.z),design=hanSample(ticket);
     uint cut=design>>2,finish=design&3u;

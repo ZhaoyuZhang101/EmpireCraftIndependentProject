@@ -12,7 +12,7 @@ namespace Orbis.Flat
         Mesh fieldCannonMesh, hongyiCannonMesh, folangjiCannonMesh, mortarMesh;
         Mesh palisadeMesh, warWagonMesh, gabionMesh;
         Mesh musketTracerMesh, canisterPelletMesh, explosiveShellMesh, explosionRingMesh;
-        Mesh craterMesh, gougeMesh, fallenCasualtyMesh;
+        Mesh craterMesh, gougeMesh;
 
         readonly List<GameObject> gpSmokePool = new List<GameObject>();
         readonly List<GameObject> groundMarkPool = new List<GameObject>();
@@ -45,7 +45,6 @@ namespace Orbis.Flat
             explosionRingMesh = TownArchitecture.ExplosionRingMesh();
             craterMesh = TownArchitecture.ShellCraterMesh();
             gougeMesh = TownArchitecture.RicochetGougeMesh();
-            fallenCasualtyMesh = TownArchitecture.FallenCasualtyMesh();
         }
 
         void SetupGunpowderRegimentVisual(RegimentVisual rv)
@@ -55,6 +54,7 @@ namespace Orbis.Flat
 
             int count = rv.Soldiers.Length;
             rv.WeaponAttachments = new GameObject[count];
+            rv.WeaponFilters = new MeshFilter[count];
             rv.GunFlashes = new GameObject[count];
 
             for (int i = 0; i < count; i++)
@@ -95,14 +95,15 @@ namespace Orbis.Flat
                 {
                     var go = new GameObject($"{u.Name}_器械_{i + 1}") { layer = root.gameObject.layer };
                     go.transform.SetParent(root, false);
-                    go.AddComponent<MeshFilter>().sharedMesh = wMesh;
+                    rv.WeaponFilters[i]=go.AddComponent<MeshFilter>();
+                    rv.WeaponFilters[i].sharedMesh = wMesh;
                     var mr = go.AddComponent<MeshRenderer>();
                     mr.sharedMaterial = groundMat; // Crisp matte lit shading for bronze/iron/walnut firearms & cannons!
                     mr.shadowCastingMode = ShadowCastingMode.Off;
                     mr.receiveShadows = false;
                     rv.WeaponAttachments[i] = go;
 
-                    bool canFlash = u.IsHeavyArtillery ? (i & 1) == 0 : wMesh != tercioPikeMesh;
+                    bool canFlash = !u.IsHeavyArtillery || (i & 1) == 0;
                     if (canFlash)
                     {
                         var fGo = new GameObject($"{u.Name}_火光_{i + 1}") { layer = root.gameObject.layer };
@@ -186,12 +187,21 @@ namespace Orbis.Flat
                 return;
             }
 
-            // Handheld firearm / 4.4m Tercio pike mounted cleanly at soldier's right shoulder!
+            // A reduced formation has fewer pike files. Resolve from the
+            // current slot as casualties and formation changes move men.
+            if(u.Weapon==RtsWeaponClass.MatchlockTercio)
+            {
+                var filter=rv.WeaponFilters[slot];
+                var selected=isPikeSlot?tercioPikeMesh:matchlockForkMesh;
+                if(filter.sharedMesh!=selected)filter.sharedMesh=selected;
+            }
             att.SetActive(true);
             bool isCav = u.Arm == RtsArmType.Cavalry;
-            Vector3 handOffset = isCav
-                ? new Vector3(0.32f, 1.58f, 0.30f)
-                : (isPikeSlot ? new Vector3(0.28f, 0.98f, 0.12f) : new Vector3(0.24f, 0.96f, 0.24f));
+            bool loading=u.Action is RtsUnitAction.Reloading or RtsUnitAction.CaracoleWheelBack;
+            bool aim=u.Action is RtsUnitAction.Aiming or RtsUnitAction.VolleyFire or RtsUnitAction.Bracing;
+            Vector3 handOffset = isCav ? new Vector3(.156f,1.598f,.172f)
+                : isPikeSlot ? new Vector3(.16f,1.08f,.14f)
+                : aim ? new Vector3(.135f,1.316f,.25f) : new Vector3(.17f,1.08f,.19f);
 
             float pitchDeg = 0f;
             bool isFiringThisSlot = false;
@@ -245,8 +255,17 @@ namespace Orbis.Flat
                 }
             }
 
+            if(isFiringThisSlot)handOffset.z-=.063f;
+            var localRotation=Quaternion.Euler(pitchDeg,0,0);
+            if(!isCav)
+            {
+                var actor=rv.Soldiers[slot];
+                var support=localRotation*new Vector3(0,.016f,loading?.285f:.218f);
+                actor.GripFieldWeapon(handOffset,handOffset+support);
+                handOffset.y-=actor.FiringDrop;
+            }
             Vector3 worldHand = soldierTransform.TransformPoint(handOffset);
-            Quaternion weaponRot = soldierTransform.rotation * Quaternion.Euler(pitchDeg, 0f, 0f);
+            Quaternion weaponRot = soldierTransform.rotation * localRotation;
             att.transform.SetPositionAndRotation(worldHand, weaponRot);
             att.transform.localScale = Vector3.one * (scale * 1.05f);
 
@@ -255,7 +274,13 @@ namespace Orbis.Flat
                 fl.SetActive(isFiringThisSlot);
                 if (isFiringThisSlot)
                 {
-                    float muzzleZ = u.Weapon == RtsWeaponClass.CaracolePistolier ? 0.84f : 1.18f;
+                    float muzzleZ = u.Weapon switch
+                    {
+                        RtsWeaponClass.CaracolePistolier => .84f,
+                        RtsWeaponClass.FlintlockLine or RtsWeaponClass.RifleSkirmisher => 1.08f,
+                        RtsWeaponClass.OrientalHandgonne => .68f,
+                        _=>1.18f
+                    };
                     Vector3 muzzlePos = att.transform.TransformPoint(new Vector3(0f, 0.055f, muzzleZ));
                     fl.transform.SetPositionAndRotation(muzzlePos, weaponRot);
                     fl.transform.localScale = Vector3.one * (scale * (u.Weapon == RtsWeaponClass.OrientalHandgonne ? 0.78f : 0.56f));
@@ -322,14 +347,12 @@ namespace Orbis.Flat
             for (int i = 0; i < Sim.GroundMarks.Count; i++)
             {
                 var m = Sim.GroundMarks[i];
+                // The simulation tracks casualty density independently. The
+                // existing occupied files own the visible bodies and gear.
+                if(m.Kind==RtsGroundMarkKind.FallenCasualty)continue;
                 var loc = OffsetMetres(m.X, m.Z);
                 if (!nav.TryTownSurface(loc, out var ground, out var rot)) continue;
-                Mesh mesh = m.Kind switch
-                {
-                    RtsGroundMarkKind.Crater => craterMesh,
-                    RtsGroundMarkKind.RicochetGouge => gougeMesh,
-                    _ => fallenCasualtyMesh
-                };
+                Mesh mesh=m.Kind==RtsGroundMarkKind.Crater?craterMesh:gougeMesh;
                 var go = TakePooled(groundMarkPool, used++, mesh, "战地痕迹", groundMat);
                 go.transform.position = ground + rot * Vector3.up * (0.015f * scale);
                 go.transform.rotation = rot * Quaternion.Euler(0f, m.YawDeg, 0f);
@@ -347,7 +370,7 @@ namespace Orbis.Flat
             Kill(ref fieldCannonMesh); Kill(ref hongyiCannonMesh); Kill(ref folangjiCannonMesh); Kill(ref mortarMesh);
             Kill(ref palisadeMesh); Kill(ref warWagonMesh); Kill(ref gabionMesh);
             Kill(ref musketTracerMesh); Kill(ref canisterPelletMesh); Kill(ref explosiveShellMesh);
-            Kill(ref explosionRingMesh); Kill(ref craterMesh); Kill(ref gougeMesh); Kill(ref fallenCasualtyMesh);
+            Kill(ref explosionRingMesh); Kill(ref craterMesh); Kill(ref gougeMesh);
         }
     }
 }

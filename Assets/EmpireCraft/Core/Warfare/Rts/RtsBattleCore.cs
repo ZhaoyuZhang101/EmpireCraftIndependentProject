@@ -265,6 +265,9 @@ namespace EmpireCraft.Core
         internal void EnterCampaignBattle(int count, float morale, float attackMultiplier)
         {
             entrySoldiers = count;
+            // The campaign may have paid earlier losses at a different location.
+            // The new scene starts with survivors and only shows fresh casualties.
+            LastCasualtyMarkCount=Math.Max(0,SoldiersMax-count)/CasualtyMarkInterval;
             Hp = entryHp = SoldiersMax > 0 ? (float)((double)MaxHp * count / SoldiersMax) : 0f;
             Morale = count > 0 ? Math.Clamp(morale, 0f, 100f) : 0f;
             Attack *= attackMultiplier;
@@ -373,8 +376,8 @@ namespace EmpireCraft.Core
 
         public static RtsUnit Create(int id, int side, RtsArmType arm, string name, string realmName, string family, uint rgb, int soldiers, float x, float z, long corpsId = -1, int realmId = -1)
         {
-            int count = Math.Max(12, soldiers);
-            float scale = Math.Max(0.55f, Math.Min(2.4f, count / 120f));
+            int count = Math.Max(0, soldiers);
+            float scale = Math.Min(2.4f, count / 120f);
             var u = new RtsUnit
             {
                 UnitId = id,
@@ -431,6 +434,8 @@ namespace EmpireCraft.Core
                     u.VisualModels = RtsFormationSpec.ForRegiment(count, arm).ModelCount;
                     break;
             }
+            u.VisualModels = Math.Min(count, u.VisualModels);
+            u.Attack *= Math.Min(1, count / 24f);
             return u;
         }
 
@@ -441,7 +446,7 @@ namespace EmpireCraft.Core
         {
             var spec = entry.Spec ?? EeUnitCatalog.Get(EeUnitId.Clubman);
             int count = Math.Max(1, entry.Count);
-            float scale = Math.Max(0.55f, Math.Min(2.6f, count / 110f));
+            float scale = Math.Min(2.6f, count / 110f);
             RtsArmType mappedArm = spec.Line switch
             {
                 EeUnitLine.RangedAntiArmor => RtsArmType.Archer,
@@ -469,7 +474,7 @@ namespace EmpireCraft.Core
                 SoldiersMax = count,
                 MaxHp = spec.BaseHp * scale,
                 Hp = spec.BaseHp * scale,
-                Attack = spec.BaseAttack,
+                Attack = spec.BaseAttack * Math.Min(1, count / 24f),
                 Defense = spec.BaseDefense,
                 Armor = spec.BaseArmor,
                 Speed = spec.Speed,
@@ -590,6 +595,7 @@ namespace EmpireCraft.Core
         public float Damage;
         public bool ArmorPiercing;
         public bool Impacted;
+        internal bool HitUnit;
         public float ImpactAge;
         // Gunpowder ballistics extensions: bouncing roundshot, explosive shells, canister cones & rank volleys!
         public int BouncesRemaining;
@@ -1168,8 +1174,8 @@ namespace EmpireCraft.Core
             {
                 ArenaHalfX = 32f;
                 ArenaHalfZ = 18f;
-                SpawnArmy(0, AttackerRealm, attackerFamily, attackerRgb, Math.Max(240, attackerTotalSoldiers), attackerCorpsId, attackerRealmId);
-                SpawnArmy(1, DefenderRealm, defenderFamily, defenderRgb, Math.Max(240, defenderTotalSoldiers), defenderCorpsId, defenderRealmId);
+                SpawnArmy(0, AttackerRealm, attackerFamily, attackerRgb, attackerTotalSoldiers, attackerCorpsId, attackerRealmId);
+                SpawnArmy(1, DefenderRealm, defenderFamily, defenderRgb, defenderTotalSoldiers, defenderCorpsId, defenderRealmId);
             }
             else
             {
@@ -1181,8 +1187,8 @@ namespace EmpireCraft.Core
                     RtsBattleEra.LineInfantry => "线列排队枪毙大决战展开！三排燧发线列、散兵线与多门加农/臼炮连已展开炮火对射",
                     _ => "东西方火器大决战展开！燧发线列·大方阵·半回旋火枪骑 对阵 明军鸟铳三段击·三眼铳·车营·红衣大炮"
                 };
-                SpawnGunpowderArmy(0, AttackerRealm, attackerFamily, attackerRgb, Math.Max(1400, attackerTotalSoldiers), attackerCorpsId, attackerRealmId, era);
-                SpawnGunpowderArmy(1, DefenderRealm, defenderFamily, defenderRgb, Math.Max(1400, defenderTotalSoldiers), defenderCorpsId, defenderRealmId, era);
+                SpawnGunpowderArmy(0, AttackerRealm, attackerFamily, attackerRgb, attackerTotalSoldiers, attackerCorpsId, attackerRealmId, era);
+                SpawnGunpowderArmy(1, DefenderRealm, defenderFamily, defenderRgb, defenderTotalSoldiers, defenderCorpsId, defenderRealmId, era);
             }
         }
 
@@ -1237,7 +1243,8 @@ namespace EmpireCraft.Core
 
         void DeployEeSide(
             EmpireWorld w, int side, Realm realm, string culture, int era, uint rgb,
-            CorpsData corps, FleetData fleet, bool isNaval, int fallbackTotal, Ck3BattleSide campaignSide)
+            CorpsData corps, FleetData fleet, bool isNaval, int fallbackTotal, Ck3BattleSide campaignSide,
+            List<EeForceRegimentEntry> exercise = null)
         {
             string rName = realm?.Name ?? (side == 0 ? "攻方" : "守方");
             string family = realm != null ? Names.PeopleOf(realm) : "Huaxia";
@@ -1249,7 +1256,7 @@ namespace EmpireCraft.Core
             else
                 sideSign = side == 0 ? -1f : 1f;
 
-            var roster = campaignSide?.DeploymentRoster() ?? (isNaval
+            var roster = exercise ?? campaignSide?.DeploymentRoster() ?? (isNaval
                 ? EeCityMilitarySystem.BuildNavalFleetRoster(realm, fleet?.warships ?? Math.Max(1, fallbackTotal / 60), includeLandingMarines: Theater == EeBattleTheater.Littoral, fleet: fleet)
                 : EeCityMilitarySystem.BuildLandForceRoster(w, realm, corps, Math.Max(0, fallbackTotal)));
 
@@ -1320,8 +1327,9 @@ namespace EmpireCraft.Core
         public void IssueMoveOrder(int unitId, float worldX, float worldZ)
         {
             var u = FindUnit(unitId);
-            if (u == null || !u.IsCombatCapable) return;
-            PlayerAiAutoControl = false;
+            if (u == null || u.Side != 0 || !u.IsCombatCapable || WinnerSide >= 0 ||
+                float.IsNaN(worldX) || float.IsNaN(worldZ)) return;
+            u.OrderOverride = null;
             u.TargetX = ClampDomainX(u, worldX);
             u.TargetZ = ClampArenaZ(worldZ);
             u.HasManualMoveOrder = true;
@@ -1333,8 +1341,12 @@ namespace EmpireCraft.Core
         {
             var u = FindUnit(unitId);
             var t = FindUnit(targetUnitId);
-            if (u == null || t == null || !u.IsCombatCapable || !t.IsAlive || u.Side == t.Side) return;
-            PlayerAiAutoControl = false;
+            if (u == null || t == null || u.Side != 0 || !u.IsCombatCapable || !t.IsCombatCapable ||
+                WinnerSide >= 0 || u.Side == t.Side) return;
+            if (u.EeSpec != null && t.EeSpec != null &&
+                (EeUnitCatalog.CounterMultiplier(u.EeSpec,t.EeSpec)<=0f ||
+                 u.EeSpec.Trajectory==EeWeaponTrajectory.Melee && t.Domain!=u.Domain)) return;
+            u.OrderOverride = null;
             u.ManualTargetUnitId = targetUnitId;
             u.HasManualMoveOrder = false;
             LastTacticalEvent = $"指令 {u.Name} 集火打击 {t.Name}！";
@@ -1348,28 +1360,57 @@ namespace EmpireCraft.Core
             return (x & 0x00FFFFFFu) / 16777216f;
         }
 
+        // Templates describe relative frontage, never additional recruits. Keep
+        // small detachments together until there are enough people to split off
+        // a file or a gun crew. Rounded prefix shares always sum to the levy.
+        static int[] Muster(int total, bool powder)
+        {
+            int[] weights = powder ? new[] { 38, 34, 34, 18, 22, 22, 11, 11 } : new[] { 28, 28, 20, 16, 8 };
+            int admitted = 0;
+            for (int i = 0; i < weights.Length; i++)
+            {
+                bool battery = powder ? i >= 6 : i == 4;
+                int minimum = battery ? 6 : 4;
+                if (i > 0 && (long)total * weights[i] < (powder ? 190 : 100) * minimum)
+                    weights[i] = 0;
+                admitted += weights[i];
+            }
+            total = Math.Max(0, total);
+            int prefix = 0, allocated = 0;
+            for (int i = 0; i < weights.Length; i++)
+            {
+                prefix += weights[i];
+                int through = (int)(((long)total * prefix + admitted / 2) / admitted);
+                weights[i] = through - allocated;
+                allocated = through;
+            }
+            return weights;
+        }
+
         void SpawnArmy(int side, string realm, string family, uint rgb, int totalSoldiers, long corpsId, int realmId)
         {
             float dir = side == 0 ? -1f : 1f;
             int idBase = side == 0 ? 10 : 20;
-            int infSize = Math.Max(40, (int)(totalSoldiers * 0.28f));
-            int arcSize = Math.Max(30, (int)(totalSoldiers * 0.20f));
-            int cavSize = Math.Max(24, (int)(totalSoldiers * 0.16f));
-            int artSize = Math.Max(18, (int)(totalSoldiers * 0.08f));
+            var sizes = Muster(totalSoldiers, false);
 
             // Frontline Left & Right Infantry Regiments
-            var infL = RtsUnit.Create(idBase + 1, side, RtsArmType.Infantry, realm + " · 左翼步兵营", realm, family, rgb, infSize, dir * 7.8f, 3.0f, corpsId, realmId);
-            var infR = RtsUnit.Create(idBase + 2, side, RtsArmType.Infantry, realm + " · 右翼步兵营", realm, family, rgb, infSize, dir * 7.8f, -3.0f, corpsId, realmId);
+            var infL = RtsUnit.Create(idBase + 1, side, RtsArmType.Infantry, realm + " · 左翼步兵营", realm, family, rgb, sizes[0], dir * 7.8f, 3.0f, corpsId, realmId);
+            var infR = RtsUnit.Create(idBase + 2, side, RtsArmType.Infantry, realm + " · 右翼步兵营", realm, family, rgb, sizes[1], dir * 7.8f, -3.0f, corpsId, realmId);
             // Mid-rear Archer Regiment
-            var arc = RtsUnit.Create(idBase + 3, side, RtsArmType.Archer, realm + " · 中军弓弩营", realm, family, rgb, arcSize, dir * 11.4f, 0.2f, corpsId, realmId);
+            var arc = RtsUnit.Create(idBase + 3, side, RtsArmType.Archer, realm + " · 中军弓弩营", realm, family, rgb, sizes[2], dir * 11.4f, 0.2f, corpsId, realmId);
             // Opposite-wing Cavalry Squadrons so both sides execute genuine asymmetric flank envelopments!
             float cavZ = side == 0 ? 7.4f : -7.4f;
-            var cav = RtsUnit.Create(idBase + 4, side, RtsArmType.Cavalry, realm + " · 铁骑突击营", realm, family, rgb, cavSize, dir * 9.2f, cavZ, corpsId, realmId);
+            var cav = RtsUnit.Create(idBase + 4, side, RtsArmType.Cavalry, realm + " · 铁骑突击营", realm, family, rgb, sizes[3], dir * 9.2f, cavZ, corpsId, realmId);
             cav.FlankWaySign = side == 0 ? 1 : -1;
             // Rear Artillery Battery (persistent reload FSM!)
-            var art = RtsUnit.Create(idBase + 5, side, RtsArmType.Artillery, realm + " · 野战火炮连", realm, family, rgb, artSize, dir * 14.2f, side == 0 ? -3.4f : 3.4f, corpsId, realmId);
+            var art = RtsUnit.Create(idBase + 5, side, RtsArmType.Artillery, realm + " · 野战火炮连", realm, family, rgb, sizes[4], dir * 14.2f, side == 0 ? -3.4f : 3.4f, corpsId, realmId);
 
-            Units.Add(infL); Units.Add(infR); Units.Add(arc); Units.Add(cav); Units.Add(art);
+            if (infL.SoldiersMax > 0) Units.Add(infL);
+            if (infR.SoldiersMax > 0) Units.Add(infR);
+            if (arc.SoldiersMax > 0) Units.Add(arc);
+            if (cav.SoldiersMax > 0) Units.Add(cav);
+            if (art.SoldiersMax == 0) return;
+            Units.Add(art);
             Batteries[art.UnitId] = new RtsArtilleryBatteryFsm(art, initialReloadFraction: side == 0 ? 0.65f : 0.42f);
         }
 
@@ -1395,6 +1436,8 @@ namespace EmpireCraft.Core
         {
             if (dt <= 0f) return;
             Elapsed += dt;
+            RefreshPlan();
+            foreach (var unit in Units) if (unit.IsAlive) unit.PrepareMotion(dt);
 
             // 1. Advance projectiles (arrows & cannonballs)
             for (int i = Projectiles.Count - 1; i >= 0; i--)
@@ -1402,13 +1445,17 @@ namespace EmpireCraft.Core
                 var p = Projectiles[i];
                 if (!p.Impacted)
                 {
+                    float before=p.Progress;
                     p.Progress += dt / Math.Max(0.15f, p.Duration);
+                    AdvanceFlight(p,before,dt);
                     if (p.Progress >= 1f)
                     {
                         p.Progress = 1f;
                         p.Impacted = true;
                         p.ImpactAge = 0f;
                         ApplyProjectileImpact(p);
+                        Emit(BattleContactKind.Impact,FindUnit(p.SourceUnitId),FindUnit(p.TargetUnitId),
+                            p.TargetX,p.TargetZ,p.Kind,hit:p.HitUnit);
                     }
                 }
                 else
@@ -1516,6 +1563,7 @@ namespace EmpireCraft.Core
                     if (u.StateAge >= 1.6f || closeEnemies > 0)
                     {
                         u.Action = RtsUnitAction.Idle;
+                        Emit(BattleContactKind.Rally,u,null,u.X,u.Z);
                         u.StateAge = 0f;
                         LastTacticalEvent = $"{u.Name} 重整旗鼓，重返战阵！";
                     }
@@ -1523,6 +1571,7 @@ namespace EmpireCraft.Core
                 }
 
                 // Side 0 obeys per-unit OrderOverride or PlayerAiAutoControl/PlayerOrder; Side 1 runs autonomous RTS Commander AI!
+                if (AdvanceIndependentOrder(u,dt)) continue;
                 RtsTacticalOrder order = u.OrderOverride ?? ((u.Side == 0 && !PlayerAiAutoControl) ? PlayerOrder : ComputeAiCommanderOrder(u));
                 if (order == RtsTacticalOrder.Recall && u.Side == 0)
                 {
@@ -1590,18 +1639,6 @@ namespace EmpireCraft.Core
         }
 
         // Dynamic Commander AI (inspired by 0 A.D. Petra & OpenRA tactical bots)
-        RtsTacticalOrder ComputeAiCommanderOrder(RtsUnit u)
-        {
-            // If friendly artillery or archers are threatened by enemy cavalry, intercept immediately!
-            if (u.Arm == RtsArmType.Infantry && FindThreatToBackline(u.Side) != null)
-                return RtsTacticalOrder.Advance;
-            if (u.Arm == RtsArmType.Cavalry)
-                return Elapsed < 14f ? RtsTacticalOrder.Flank : RtsTacticalOrder.Charge;
-            if (u.Arm == RtsArmType.Artillery)
-                return RtsTacticalOrder.Advance;
-            return RtsTacticalOrder.Advance;
-        }
-
         void TickArtillery(RtsUnit u, RtsArtilleryBatteryFsm bat, RtsTacticalOrder order, float dt)
         {
             bool engaged = HasEnemyWithin(u, 2.35f);
@@ -1624,7 +1661,7 @@ namespace EmpireCraft.Core
             {
                 TotalCannonSalvos++;
                 // Lead slightly ahead of moving formations
-                Projectiles.Add(new RtsProjectile
+                Launch(new RtsProjectile
                 {
                     Id = nextProjId++,
                     SourceUnitId = u.UnitId,
@@ -1689,7 +1726,7 @@ namespace EmpireCraft.Core
                     u.ReloadTimer = 0f;
                     u.Ammo = Math.Max(0, u.Ammo - 1);
                     TotalArrowVolleys++;
-                    Projectiles.Add(new RtsProjectile
+                    Launch(new RtsProjectile
                     {
                         Id = nextProjId++,
                         SourceUnitId = u.UnitId,
@@ -1779,10 +1816,9 @@ namespace EmpireCraft.Core
                 float cohesionHit = braced ? 8f : (28f + 16f * mom);
                 float moraleShock = braced ? 3f : (13f + 8f * mom);
                 bool wasRouting = enemy.Action == RtsUnitAction.Routing;
-                float dmg = enemy.ApplyDamage(shockDmg, !allAroundAntiCav && flank, armorPiercing: false,
+                Strike(u,enemy,shockDmg, !allAroundAntiCav && flank, armorPiercing: false,
                     cohesionShock: cohesionHit, extraMoraleShock: moraleShock, rearAttack: !allAroundAntiCav && rear,
-                    shockDirX: u.FacingX, shockDirZ: u.FacingZ);
-                RecordCasualtiesIfAny(enemy);
+                    shockDirX: u.FacingX, shockDirZ: u.FacingZ, charge:true);
 
                 // Physical knockback push along charge vector!
                 if (!braced && enemy.IsAlive)
@@ -1794,15 +1830,14 @@ namespace EmpireCraft.Core
                 TotalCharges++;
                 TotalMeleeHits++;
                 if (!allAroundAntiCav && (flank || rear)) TotalFlankHits++;
-                if (dmg > 4f) u.Kills += Math.Max(1, (int)(dmg / 8f));
+
 
                 if (braced)
                 {
                     // Braced Hollow Square / Tercio Pike core / Bamboo Palisade devastates charging cavalry!
                     float counterMul = enemy.Formation == RtsFormation.Square ? 1.85f
                         : enemy.Formation == RtsFormation.Tercio ? 1.65f : 1.45f;
-                    u.ApplyDamage(enemy.Attack * counterMul, false, false, cohesionShock: 22f, extraMoraleShock: 11f);
-                    RecordCasualtiesIfAny(u);
+                    Strike(enemy,u,enemy.Attack * counterMul, false, false, cohesionShock: 22f, extraMoraleShock: 11f);
                     string braceText = enemy.Formation == RtsFormation.Square ? "空心防骑方阵"
                         : enemy.Formation == RtsFormation.Tercio ? (enemy.IsOriental ? "车营长枪方阵" : "西班牙长枪大方阵")
                         : enemy.HasPalisade ? "竹束木栅拒马" : "圆阵拒骑";
@@ -1831,14 +1866,14 @@ namespace EmpireCraft.Core
                 u.AttackCooldown = 0.95f * (u.IsDisrupted ? 1.25f : 1f);
                 EvaluateFlankArc(u, enemy, out bool flank, out bool rear);
                 bool wasRouting = enemy.Action == RtsUnitAction.Routing;
-                float dmg = enemy.ApplyDamage(u.Attack * (enemy.Action == RtsUnitAction.Routing ? 1.45f : 1.05f),
+                Strike(u,enemy,u.Attack * (enemy.Action == RtsUnitAction.Routing ? 1.45f : 1.05f),
                     flank || enemy.Action == RtsUnitAction.Routing, false,
                     cohesionShock: 7f, extraMoraleShock: 3f, rearAttack: rear,
                     shockDirX: u.FacingX, shockDirZ: u.FacingZ);
                 TotalMeleeHits++;
                 if (flank || rear) TotalFlankHits++;
                 if (!wasRouting && enemy.Action == RtsUnitAction.Routing) OnRegimentBroken(enemy);
-                if (dmg > 4f) u.Kills += Math.Max(1, (int)(dmg / 9f));
+
             }
 
             // Smart Cycle-Charge: after 3.4s bogged down against intact infantry, pull out to charge again!
@@ -1870,7 +1905,7 @@ namespace EmpireCraft.Core
 
             // 2. Backline Interception (护翼截骑): protect friendly archers/artillery from flanking cavalry!
             RtsUnit enemy = null;
-            if (!inMeleeNow && order != RtsTacticalOrder.FocusArtillery && order != RtsTacticalOrder.Hold)
+            if (!inMeleeNow && u.BattleDuty==BattleDuty.Intercept && Autonomous(u))
             {
                 var raider = FindThreatToBackline(u.Side);
                 if (raider != null && Distance(u, raider) < 9.5f) enemy = raider;
@@ -1919,14 +1954,14 @@ namespace EmpireCraft.Core
                     u.ChargeMomentum = 0f;
 
                     bool wasRouting = enemy.Action == RtsUnitAction.Routing;
-                    float dmg = enemy.ApplyDamage(u.Attack * chargeBonus * antiCav, flank, false,
+                    Strike(u,enemy,u.Attack * chargeBonus * antiCav, flank, false,
                         cohesionShock: rear ? 14f : (flank ? 9f : 3.5f),
                         extraMoraleShock: rear ? 6f : (flank ? 3f : 0f),
                         rearAttack: rear, shockDirX: dx / Math.Max(0.01f, dist), shockDirZ: dz / Math.Max(0.01f, dist));
                     TotalMeleeHits++;
                     if (flank || rear) TotalFlankHits++;
                     if (!wasRouting && enemy.Action == RtsUnitAction.Routing) OnRegimentBroken(enemy);
-                    if (dmg > 4f) u.Kills += Math.Max(1, (int)(dmg / 9f));
+
                 }
             }
         }
@@ -1944,6 +1979,7 @@ namespace EmpireCraft.Core
         void OnRegimentBroken(RtsUnit broken)
         {
             TotalRouts++;
+            Emit(BattleContactKind.Rout,broken,null,broken.X,broken.Z);
             SpawnDesertersFrom(broken, 3, $"{broken.Name} 士气崩盘，阵型溃散，大量逃兵四散奔逃！");
 
             // Panic Contagion (连锁动摇): nearby allies witnessing a rout take morale & cohesion shock!
@@ -2088,10 +2124,11 @@ namespace EmpireCraft.Core
                     bool wasRouting = u.Action == RtsUnitAction.Routing;
                     float cohHit = heavyBlast ? 22f : 5.5f;
                     float morHit = heavyBlast ? 12f : 2.5f;
-                    float dmg = u.ApplyDamage(p.Damage * counterMul, false, p.ArmorPiercing,
+                    int before=u.SoldiersAlive;
+                    u.ApplyDamage(p.Damage * counterMul, false, p.ArmorPiercing,
                         cohesionShock: cohHit, extraMoraleShock: morHit, rearAttack: false,
                         shockDirX: dirX, shockDirZ: dirZ);
-                    if (shooter != null && dmg > 3f) shooter.Kills += Math.Max(1, (int)(dmg / 8f));
+                    PayMissileLoss(shooter,u,p,before);
 
                     if (!wasRouting && u.Action == RtsUnitAction.Routing)
                     {
@@ -2209,6 +2246,8 @@ namespace EmpireCraft.Core
         // Threat & Counter Utility Scoring (inspired by 0 A.D. / OpenRA target evaluation)
         RtsUnit PickSmartTarget(RtsUnit u, RtsTacticalOrder order)
         {
+            var ordered=ManualTarget(u);
+            if (ordered!=null) return ordered;
             RtsUnit best = null;
             float bestScore = float.PositiveInfinity;
             for (int i = 0; i < Units.Count; i++)
@@ -2244,6 +2283,7 @@ namespace EmpireCraft.Core
                         if (e.IsDisrupted) score *= 0.82f;
                         break;
                 }
+                score*=Priority(u,e,dist);
                 if (score < bestScore) { bestScore = score; best = e; }
             }
             return best;
@@ -2254,7 +2294,7 @@ namespace EmpireCraft.Core
         {
             float dx = tx - u.X, dz = tz - u.Z;
             float dist = (float)Math.Sqrt(dx * dx + dz * dz);
-            if (dist <= stopDist) return;
+            if (dist <= stopDist || u.OrderOverride==RtsTacticalOrder.Hold && u.Action!=RtsUnitAction.Routing) return;
             float dirX = dx / dist, dirZ = dz / dist;
 
             // Gentle separation from nearby allied regiments (prevents blobbing)
@@ -2263,7 +2303,7 @@ namespace EmpireCraft.Core
             for (int i = 0; i < Units.Count; i++)
             {
                 var other = Units[i];
-                if (other == u || !other.IsAlive || other.Side != u.Side) continue;
+                if (other == u || !other.IsAlive || other.Side != u.Side || other.Domain != u.Domain) continue;
                 float ox = u.X - other.X, oz = u.Z - other.Z;
                 float d2 = ox * ox + oz * oz;
                 if (d2 < minSep * minSep && d2 > 0.0004f)
@@ -2277,7 +2317,7 @@ namespace EmpireCraft.Core
             float vx = dirX + sepX, vz = dirZ + sepZ;
             Normalize(ref vx, ref vz);
             u.FacingX = vx; u.FacingZ = vz;
-            float step = Math.Min(dist - stopDist, speed * dt);
+            float step = Math.Min(dist - stopDist, speed * dt * (.77f+.23f*u.Endurance));
             u.X = ClampDomainX(u, u.X + vx * step);
             u.Z = ClampArenaZ(u.Z + vz * step);
         }

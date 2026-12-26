@@ -50,6 +50,7 @@ namespace Orbis.Flat
         float outdoorZoomUntil, crewZoomUntil;
         TownArmyMapLayer armies;
         TownBattlefieldView activeBattle;
+        Action exitFieldBattle;
         Light sunlight;
         TownSite near, showcase;
         TownDemoView detailed;
@@ -143,7 +144,8 @@ namespace Orbis.Flat
         internal TownDemoView DetailView => detailed;
         internal TownArmyMapLayer ArmyMap => armies;
         internal TownBattlefieldView ActiveFieldBattle => activeBattle;
-        internal bool SoundPaused => paused || activeBattle?.Paused==true;
+        internal bool InExercise => activeBattle?.Encounter.Exercise.HasValue==true;
+        internal bool SoundPaused => activeBattle?.Paused==true || paused && !InExercise;
         internal TownRoadNetwork Roads => roads;
         internal TownDemoHud BattleHud => hud;
 #if UNITY_EDITOR
@@ -591,22 +593,62 @@ namespace Orbis.Flat
 
         internal void OpenFieldBattle(TownArmyMapLayer.FieldBattleEncounter encounter, RtsBattleEra? eraOverride)
         {
-            if (encounter == null || !encounter.CanObserve || encounter.Ck3Sim?.IsFinished == true || !nav) return;
+            if (encounter == null || !encounter.CanObserve || encounter.Contact?.Cancelled==true ||
+                encounter.Ck3Sim?.IsFinished == true || encounter.Ck3Sim?.Phase==Ck3BattlePhase.Pursuit || !nav) return;
             CloseFieldBattle(returnToMap: false);
             suppressBattleAutoReopen = false;
+            siegeVisit=null;
             SetDetail(null);
             if (armies != null) armies.InspectedFieldBattleKey = -1;
             activeBattle = new TownBattlefieldView(transform, encounter,
                 TownBattlefieldView.NominalMetre(empire.Map, tileAngle), eraOverride);
             // Grand Battlefield camera vista: wide panoramic framing showing ALL 16 regiments & rear 3-gun batteries!
             float openPxPerTile = activeBattle.Sim.Era != RtsBattleEra.Classic ? 820f : 1580f;
+            if(encounter.Exercise.HasValue && encounter.Theater==EeBattleTheater.Land &&
+                activeBattle.Sim.Era==RtsBattleEra.Classic)openPxPerTile=1540;
             float scale = nav.TownResolutionScale;
             nav.BeginTownView(encounter.Location, openPxPerTile / scale, host.CalendarDay);
+            nav.BattlefieldVisible=true;
+            host.ShowFieldDesk(true);
             armies?.HideAll();
+            if(encounter.Exercise.HasValue)
+            {
+                activeBattle.Paused=true;
+                activeBattle.SpeedMultiplier=.5f;
+                host?.SetTownStatus("演武场 · 点开战开始。左键选军，右键移动或集火。演练不计战损。");
+                return;
+            }
             string battleTag = encounter.Ck3Sim != null
                 ? $"（接管第{encounter.Ck3Sim.BattleDay}日·{Ck3BattleSimulation.PhaseLabel(encounter.Ck3Sim.Phase)}）"
                 : "";
             host?.SetTownStatus($"已进入实时 3D AI观战：{activeBattle.Sim.EraDisplayLabel} · {encounter.AttackerRealm.Name} vs {encounter.DefenderRealm.Name}{battleTag}，退出将无缝回写大地图会战。");
+        }
+
+        TownSite siegeVisit;
+        float siegeVisitUntil;
+        CityPoint pendingWall;
+        int stableSurvey;
+
+        void FinishSiegeVisit()
+        {
+            var target=siegeVisit;
+            if(target==null)return;
+            // Yield immediately to a manual drag, wheel or another camera job.
+            if(Time.unscaledTime>siegeVisitUntil || !nav || nav.IsPointerDragging || nav.IsZoomMoving ||
+                activeBattle!=null || !host.StreetViewEnabled || !nav.TownViewActive)
+            { siegeVisit=null;return; }
+            if(streetView?.Site?.Key!=target.Key || !streetView.Visible || !streetView.Paved ||
+                streetView.StreetOpacity<.999f)return;
+            // The provisional drawing is replaced when paving is complete.
+            // Require a stable segment and read it from the displayed survey.
+            var section=streetView.SiegeTarget();
+            if(section.Length<=0)return;
+            if(!pendingWall.Equals(section.Centre)){pendingWall=section.Centre;stableSurvey=0;}
+            if(++stableSurvey<3)return;
+            siegeVisit=null;
+            var point=new Vector2((float)pendingWall.X,(float)pendingWall.Y);
+            float step=target.Scale*CityViewTerrain.TownMetresPerCityMetre;
+            nav.FocusTownView(target.Offset(point*CityViewTerrain.TownMetresPerCityMetre),22f*tileAngle/step,host.CalendarDay);
         }
 
         internal void OpenSiegeBattle(TownArmyMapLayer.SiegeBattleEncounter siege)
@@ -617,7 +659,21 @@ namespace Orbis.Flat
             var target = FindSiteForCity(siege.CityId);
             bool surveyed = target?.District != null && target.Tile == siege.Tile;
             float scale = surveyed ? nav.TownResolutionScale : 1f;
-            nav.BeginTownView(surveyed ? target.Location : siege.Location, 1080f / scale, host.CalendarDay);
+            siegeVisit=null;
+            if(FlatCityMaps && surveyed && host.StreetViewEnabled && target.Scale>0 &&
+                TownWallDefense.TryGetContact(target.City,target.Key,target.Tile,out var incident) &&
+                incident.Side>=0 && (incident.HasAssaultInfantry || TownWallDefense.Investment(target.City,target.Key,target.Tile)!=null))
+            {
+                float step=target.Scale*CityViewTerrain.TownMetresPerCityMetre;
+                cityMaps?.RefreshSiege(target.Key,SiegeMarks(target));
+                siegeVisit=target;
+                stableSurvey=0;
+                siegeVisitUntil=Time.unscaledTime+14;
+                nav.SetTownZoomAvailable(true);
+                nav.SetStreetScale(step/tileAngle);
+                nav.BeginTownView(target.Location,4.5f*tileAngle/step,host.CalendarDay);
+            }
+            else nav.BeginTownView(surveyed ? target.Location : siege.Location, 1080f / scale, host.CalendarDay);
             refreshIn = 0f;
             host?.SetTownStatus(FlatCityMaps
                 ? $"{siege.CityName}被围：{siege.AttackerRealm?.Name}约{siege.AttackerTotal:N0}人攻城，{siege.DefenderRealm?.Name}守军约{siege.DefenderTotal:N0}人。"
@@ -629,8 +685,11 @@ namespace Orbis.Flat
             if (activeBattle == null) return;
             var loc = activeBattle.Center;
             activeBattle.SyncBackToCk3AndCorps();
+            armies?.RefreshCampaignMap(empire);
             activeBattle.Dispose();
             activeBattle = null;
+            if(nav) nav.BattlefieldVisible=false;
+            if(host) host.ShowFieldDesk(false);
             suppressBattleAutoReopen = true;
             hud?.HideBattleHud();
             if (returnToMap && nav) nav.Focus(loc, host.CalendarDay);
@@ -716,6 +775,7 @@ namespace Orbis.Flat
                 }
             }
             bool advancing = animate && !paused;
+            if (activeBattle?.Encounter?.Contact?.Cancelled==true) CloseFieldBattle();
             bool local = natural && ModelsVisible;
             bool names = showHud && RegionVisible;
             ProfileTownPhase("visibility");
@@ -755,7 +815,7 @@ namespace Orbis.Flat
                         if (armies != null) armies.InspectedFieldBattleKey = -1;
                         host?.SetTownStatus($"选中军团：{r.Name} 第{Math.Max(1, c.serial)}军（{Mathf.RoundToInt(c.strength):N0}人 · 士气 {c.org:0}）");
                     });
-                armies?.TickBackgroundCk3Battles(empire, dt * rate, advancing);
+
                 gathering.EndFrame(streetView);
             sunlight.enabled = armies != null && armies.VisibleArmyCount > 0 && mapSun.sqrMagnitude > 1e-8f;
                 if (sunlight.enabled) sunlight.transform.rotation = Quaternion.LookRotation(-mapSun);
@@ -885,11 +945,11 @@ namespace Orbis.Flat
                         float nameOffset = hud.RegionalCityLabelOffset(namePoint, siteTown, nav, cityMaps) - 3f;
                         hud.PinCity(site, namePoint, nameOffset, () => OpenCityWindow(clickedSite),siteTown);
                         var marks = cityMaps?.SiegeOf(site.Key);
-                        if (marks != null && marks.UnderAttack) hud.Pin(true, SiegeLine(marks), namePoint, nameOffset + TownDemoHud.CityPinRowSpacing);
+                        if (marks != null && marks.UnderAttack) hud.Pin(true, SiegeLine(site,marks), namePoint, nameOffset + TownDemoHud.CityPinRowSpacing);
                     }
                     continue;
                 }
-                bool models = !FlatCityMaps || view == detailed;
+                bool models = activeBattle==null && (!FlatCityMaps || view == detailed);
                 if (view.Root.gameObject.activeSelf != models) view.Root.gameObject.SetActive(models);
                 if (models)
                 {
@@ -910,7 +970,7 @@ namespace Orbis.Flat
             {
                 cityMaps ??= new CityMapLayer(transform);
                 mapTown ??= s => states[s.Key];
-                mapHidden ??= s => detailed != null && detailed.Site == s;
+                mapHidden ??= s => activeBattle!=null || detailed != null && detailed.Site == s;
                 mapSiege ??= SiegeMarks;
                 ProfileTownPhase("sheets");
                 cityMaps.Draw(nav, visible, mapTown, catalog.Sites, mapHidden, mapSiege, tileAngle, Time.unscaledTime);
@@ -939,6 +999,7 @@ namespace Orbis.Flat
                 ProfileTownPhase("present");
                 cityMaps.FinishDraw(nav, tileAngle);
                 ProfileTownPhase("labels");
+                FinishSiegeVisit();
                 FinishFarmVisit();
                 FinishPersonVisit();
                 if (InStreets && names) hud.PinStreetPerson(streetView,inspected);
@@ -954,11 +1015,12 @@ namespace Orbis.Flat
             TownWatchLighting.Bind(detailed, cameraView);
             roads.StreetMaps = FlatCityMaps ? cityMaps : null;
             ProfileTownPhase("joins");
-            roads.DrawDistrictJoins(nav,visible);
+            if (activeBattle!=null) roads.Hide();
+            else roads.DrawDistrictJoins(nav,visible);
             ProfileTownPhase("roads");
-            roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, showParties, names && detailed == null && activeBattle == null,
+            if (activeBattle==null) roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, showParties, names && detailed == null && activeBattle == null,
                 empire, dt * rate, advancing);
-            roads.StreetMaps?.UpdateOutlets(roads);
+            if (activeBattle==null) roads.StreetMaps?.UpdateOutlets(roads);
             ProfileTownPhase("parties");
             if (showParties)
                 roads.DrawPioneers(empire, byKey, nav, cameraView, center, ViewRadius(), host.CalendarDay, advancing,
@@ -977,15 +1039,16 @@ namespace Orbis.Flat
                 activeBattle == null && states.TryGetValue(focus.Key, out var streetTown) && !streetTown.UsesPioneerCamp;
             bool inspectCrew = nearCrew && !overTown && !overFieldBattle && FlatCityMaps &&
                 host.StreetViewEnabled && detailed == null;
-            nav.SetStreetScale(enterStreets ? focus.Scale * CityViewTerrain.TownMetresPerCityMetre / tileAngle :
-                inspectCrew ? nav.GroundMetre : 0);
+            nav.SetStreetScale(activeBattle!=null ? activeBattle.RadiansPerMetre/tileAngle :
+                enterStreets ? focus.Scale * CityViewTerrain.TownMetresPerCityMetre / tileAngle :
+                inspectCrew ? nav.GroundMetre : 0,activeBattle!=null);
             bool overTerrain = host.TryGetGatheringPointer(out Vector2 workPointer);
             gathering.EndFrame(streetView);
             UpdateGatheringHover(workPointer, overTerrain && showHud && !IsCityWindowOpen);
             sunlight.enabled = (views.Count > 0 || gathering.VisibleCount > 0 || roads.VisiblePioneerCount > 0 || roads.VisibleHouseholds>0 ||
                 activeBattle != null || (armies != null && armies.VisibleArmyCount > 0)) && shadowDirection.sqrMagnitude > 1e-8f;
             if (sunlight.enabled) sunlight.transform.rotation = Quaternion.LookRotation(-shadowDirection);
-            roads.DrawScholars(empire, states, nav, center, ViewRadius(), host.CalendarDay, cameraView, hud, showHud && activeBattle == null);
+            if (activeBattle==null) roads.DrawScholars(empire, states, nav, center, ViewRadius(), host.CalendarDay, cameraView, hud, showHud);
 
             ProfileTownPhase("armies");
             // CK3 World/Region Map Army Tokens & 3D Representative Soldiers + Directional March Arrows
@@ -1000,14 +1063,16 @@ namespace Orbis.Flat
                     host?.SetTownStatus($"选中军团：{r.Name} 第{Math.Max(1, c.serial)}军（{Mathf.RoundToInt(c.strength):N0}人 · 士气 {c.org:0}）");
                 });
             // Non-observed battles advance strictly via numerical phase math (paused whenever ObservedInRts == true!)
-            armies?.TickBackgroundCk3Battles(empire, dt * rate, advancing);
+
 
             ProfileTownPhase("hud");
             // Live Total War 3D Field Battlefield, Siege RTS Console, CK3 Map Numerical Battle Panel, OR Selected Map Army Console!
             if (activeBattle != null)
             {
-                activeBattle.TickAndDraw(dt, advancing, nav, cameraView, buildingShadows, hud);
-                hud.UpdateFieldBattleHud(activeBattle, dt, () => CloseFieldBattle(returnToMap: true));
+                // Drills use the battle controls even on a paused campaign.
+                activeBattle.TickAndDraw(dt, advancing || InExercise,
+                    nav, cameraView, buildingShadows, hud, overTerrain);
+                hud.UpdateFieldBattleHud(activeBattle, dt, exitFieldBattle ??= () => CloseFieldBattle(returnToMap: true));
             }
             else if (detailed != null && detailed.SiegeSim != null)
             {
@@ -1355,7 +1420,8 @@ namespace Orbis.Flat
             ulong damage = TownWallDefense.DamageStages(site.City, site.Key, site.Tile);
             int captured = TownWallDefense.CapturedRingsMask(site.City, site.Key, site.Tile);
             int fallen = (captured & 1) + ((captured >> 1) & 1) + ((captured >> 2) & 1);
-            bool attacked = town.UnderSiegeBlockade;
+            var operation=TownWallDefense.Investment(site.City,site.Key,site.Tile);
+            bool attacked = town.UnderSiegeBlockade || operation!=null;
             var ledger=town.Recovery;
             CityDamageSurvey repair=null;
             if (ledger?.HasLoss==true)
@@ -1373,11 +1439,17 @@ namespace Orbis.Flat
 
         static readonly string[] WallFaces = { "南", "东", "北", "西" };
         // The line under a besieged town's name: how many walls still hold and where the wall is breached.
-        static string SiegeLine(CitySiegeMarks marks)
+        static string SiegeLine(TownSite site,CitySiegeMarks marks)
         {
             string faces = ""; int breached = 0;
             for (int face = 0; face < 4; face++) if (marks.Worst(face) == 3) { faces += WallFaces[face]; breached++; }
             string walls = marks.Remaining > 0 ? $"·余{marks.Remaining}重" : marks.FallenWalls > 0 ? "·城垣尽失" : "";
+            var siege=TownWallDefense.Investment(site.City,site.Key,site.Tile);
+            if(siege!=null && (uint)siege.side<4)
+            {
+                string progress=siege.action==SiegeOperation.Ladders?$" {siege.pressure}%":"";
+                return $"{WallFaces[siege.side]}面{siege.Label}{progress}{walls}"+(breached>0?"·有缺口":"");
+            }
             return breached == 0 ? "围城" + walls : breached > 2 ? $"围城{walls}·多面破口" : $"围城{walls}·{faces}面破口";
         }
 

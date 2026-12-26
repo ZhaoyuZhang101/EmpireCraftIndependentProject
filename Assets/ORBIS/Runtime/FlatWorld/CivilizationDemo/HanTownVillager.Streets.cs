@@ -10,10 +10,10 @@ namespace Orbis.Flat
         // and encounter animation atlases. No resident GameObjects are needed.
         internal sealed partial class StreetArt
         {
-            string wardrobeFamily, foeFamily;
+            string wardrobeFamily, foeFamily, crewFamily;
             readonly Batch[] near = new Batch[6];
             readonly IdentityLease[] clothing = new IdentityLease[6];
-            readonly Batch[] soldiers = new Batch[3]; // guard, night shift, visitors
+            readonly Batch[] soldiers = new Batch[5]; // guard, night shift, visitors, own/visiting gun crews
             bool wallPoses, detailed;
             Material street;
             Mesh torch, flame;
@@ -90,14 +90,15 @@ namespace Orbis.Flat
                 return near[look]=new Batch{ Mesh=mesh, Shape=look, Triangles=(int)mesh.GetIndexCount(0)/3 };
             }
 
-            internal void Soldier(Matrix4x4 model, string enemy, bool lit, string action, float phase, int variant)
+            internal void Soldier(Matrix4x4 model, string enemy, bool lit, string action, float phase, int variant, bool gunner=false)
             {
-                int k=enemy!=null ? 2 : lit ? 1 : 0;
+                int k=gunner ? (enemy==null?3:4) : enemy!=null ? 2 : lit ? 1 : 0;
                 var batch=soldiers[k];
-                if (batch==null || (k==2 && enemy!=foeFamily))
+                if (batch==null || (k==2 && enemy!=foeFamily) || (k==4 && enemy!=crewFamily))
                 {
                     if (k==2) foeFamily=enemy;
-                    var mesh=assets.GuardModel(enemy??wardrobeFamily,TownGuardRole.Infantry);
+                    if (k==4) crewFamily=enemy;
+                    var mesh=assets.GuardModel(enemy??wardrobeFamily,gunner?TownGuardRole.Artillery:TownGuardRole.Infantry);
                     batch=soldiers[k]=new Batch{ Mesh=mesh, Triangles=(int)mesh.GetIndexCount(0)/3 };
                     if (lit)
                     {
@@ -125,7 +126,7 @@ namespace Orbis.Flat
                 int index=batch.Count++;
                 var look=looks[0,variant%6];
                 look.w=0;
-                if (k==2) look.z=8;
+                if (k==2 || k==4) look.z=8;
                 batch.Poses[index]=pose;
                 batch.Looks[index]=look;
                 batch.Matrices[index]=model;

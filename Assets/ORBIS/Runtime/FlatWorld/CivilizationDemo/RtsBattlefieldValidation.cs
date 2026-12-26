@@ -460,6 +460,7 @@ namespace Orbis.Flat
             atkCorpsList.Add(atkSiegeInfCorps);
             atkCorpsList.Add(atkFieldCorps);
             defCorpsList.Add(defFieldCorps);
+            core.FieldBattles.Survey(core);
 
             // Ensure wall has recorded an active artillery bombardment so siege battery & breach visuals trigger immediately
             var cData = ExtensionManager<City, CityExtension.CityExtraData>.GetOrCreate(siegeCity, true);

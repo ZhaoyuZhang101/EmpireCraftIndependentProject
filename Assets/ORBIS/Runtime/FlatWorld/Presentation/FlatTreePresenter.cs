@@ -269,7 +269,9 @@ namespace Orbis.Flat
         {
             if(disposed||!nav||!camera)return;
             float pixels=nav.PixelsPerTile;
-            float sceneryWeight=nav.ParchmentSceneryWeight;
+            // The field uses its own metre-scale cover. The strategic layer's
+            // individual tufts would be as large as an entire regiment.
+            float sceneryWeight=nav.BattlefieldVisible ? 0 : nav.ParchmentSceneryWeight;
             bool wasModels=IsDrawingModels;
             float threshold=SystemInfo.supportsInstancing ? (wasModels ? KeepModelPixelsPerTile : ModelPixelsPerTile) : 152f;
             IsDrawingModels=vegetationVisible && sceneryWeight>0 && world.Facts!=null && !nav.IsGlobe && !nav.IsAtlas &&

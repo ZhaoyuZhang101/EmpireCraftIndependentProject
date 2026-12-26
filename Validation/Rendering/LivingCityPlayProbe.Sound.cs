@@ -81,7 +81,7 @@ namespace Orbis.Flat
             target.SendEvent(up);
         }
 
-        static async Task CaptureSoundPage()
+        static async Task CaptureSoundPage(string file="sound-settings")
         {
             var panel=app.GetComponentInChildren<UIDocument>().panelSettings;
             var previous=panel.targetTexture;
@@ -99,7 +99,25 @@ namespace Orbis.Flat
                 RenderTexture.active=target;
                 tex.ReadPixels(new Rect(0,0,target.width,target.height),0,0);
                 tex.Apply(false);
-                File.WriteAllBytes(Path.Combine(Folder,"sound-settings.png"),tex.EncodeToPNG());
+                if (Mode=="Battle" && view!=null && view.width==tex.width && view.height==tex.height)
+                {
+                    // The standalone probe routes the camera and the UI panel
+                    // to independent textures. Recombine premultiplied pixels.
+                    var ui=tex.GetPixels32();
+                    RenderTexture.active=view;
+                    tex.ReadPixels(new Rect(0,0,view.width,view.height),0,0);
+                    var pixels=tex.GetPixels32();
+                    for (int i=0;i<pixels.Length;i++)
+                    {
+                        int k=255-ui[i].a;
+                        pixels[i]=new Color32((byte)Math.Min(255,ui[i].r+pixels[i].r*k/255),
+                            (byte)Math.Min(255,ui[i].g+pixels[i].g*k/255),
+                            (byte)Math.Min(255,ui[i].b+pixels[i].b*k/255),255);
+                    }
+                    tex.SetPixels32(pixels);
+                    tex.Apply(false);
+                }
+                File.WriteAllBytes(Path.Combine(Folder,file+".png"),tex.EncodeToPNG());
             }
             finally
             {
@@ -166,6 +184,7 @@ namespace Orbis.Flat
                     data.Write(v);
                 }
                 length+=buffer.Length;
+                if(Mode=="Battle")CaptureBattleFrame(name,f);
                 if(done?.Invoke()==true)break;
             }
             double rms=Math.Sqrt(power/Math.Max(length,1));

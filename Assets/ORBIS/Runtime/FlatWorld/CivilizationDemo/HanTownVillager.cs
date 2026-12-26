@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Unity.Profiling;
+using EmpireCraft.Core;
 
 namespace Orbis.Flat
 {
@@ -137,7 +138,7 @@ namespace Orbis.Flat
 
             // Preserve the fractional stride across speed changes. _Time.y shares
             // the level clock. Steady idle, work and walk never upload another block.
-            float now = Time.timeSinceLevelLoad;
+            float now = fieldClock?.Elapsed ?? Time.timeSinceLevelLoad;
             Vector4 previous = clip;
             previous.w = Mathf.Repeat(previous.w + (now - clockStart) * previous.z, 1);
             if (motion == Motion.Walk) walkPhase = previous.w;
@@ -156,7 +157,7 @@ namespace Orbis.Flat
         {
             properties.SetVector(PreviousClipId, previous);
             properties.SetVector(ClipId, clip);
-            properties.SetVector(PoseId, new Vector4(clockStart, 1f / TransitionSeconds, blend ? 0 : 1, 1));
+            properties.SetVector(PoseId, new Vector4(clockStart, 1f / TransitionSeconds, blend ? 0 : 1, fieldClock==null?1:2));
             body.SetPropertyBlock(properties);
         }
 
@@ -378,6 +379,7 @@ namespace Orbis.Flat
             {
                 for(int i=0;i<pattern.Points.Length;i++)
                 {
+                    if(pattern.Parts[i].x>=283 && (pattern.Parts[i].x<=300 || pattern.FixedWeapon))continue; // rigid equipment
                     var v=new Vertex{Position=pattern.Points[i],Normal=pattern.Normals[i]};
                     ShapeVertex(ref v,appearance);
                     pattern.Points[i]=v.Position;
@@ -385,56 +387,54 @@ namespace Orbis.Flat
                 }
             }
 
-            // Guard archives contain only the equipment after a shared
-            // vertex prefix. Retain the authored weapons, armour, horses and
-            // carriages; rebase their indices onto the new fitted character.
+            // The same fitted pattern supplies campaign markers, streets,
+            // portraits and the field. The original archive still owns the
+            // animated carriage, the motion data and the wardrobe directory.
             Mesh Uniform(string family,int appearance,BinaryReader data,int vertices,int indices,
-                Vector3 lower,Vector3 upper,bool mounted,bool infantry,string name)
+                Vector3 lower,Vector3 upper,EeUnitId unit,string name,bool freeHands=false,bool carriage=false)
             {
                 using var timing=fitMesh.Auto();
-                var body=new ResidentPattern(family,appearance,true,true,mounted);
+                bool mounted=unit is EeUnitId.ScoutOutrider or EeUnitId.LightHorseman or
+                    EeUnitId.HeavyCataphract or EeUnitId.CuirassierDragoon;
+                var body=new ResidentPattern(family,appearance,true,true,mounted,unit,freeHands);
                 if(appearance!=0)Fit(body,appearance);
-                var pigment=data.ReadBytes(35);
-                if(pigment.Length!=35)throw new EndOfStreamException();
-                int start=body.Points.Length;
-                int size=checked(start+vertices);
-                var points=new Vector3[size];
-                var normals=new Vector3[size];
-                var parts=new Vector4[size];
-                var garment=new Vector4[size];
+                var bounds=new Bounds((lower+upper)*.5f,upper-lower+Vector3.one*(appearance==0?.22f:.36f));
+                bounds.Encapsulate(body.Envelope);
+                string label=$"{family} · {name} · {appearance}";
+                if(!carriage)
+                    return Upload(body.Points,body.Normals,body.Parts,body.Fabrics,body.Faces,bounds,label);
+
+                // Keep only the ground and two wheel sockets. No hidden
+                // soldier or orphaned triangles from the legacy coat.
+                if(data.ReadBytes(35).Length!=35)throw new EndOfStreamException();
+                int prefix=body.Points.Length, size=checked(prefix+vertices);
+                var points=new Vector3[size];var normals=new Vector3[size];
+                var parts=new Vector4[size];var garment=new Vector4[size];
                 body.Points.CopyTo(points,0);body.Normals.CopyTo(normals,0);
                 body.Parts.CopyTo(parts,0);body.Fabrics.CopyTo(garment,0);
-                for(int i=0;i<start;i++)
-                {
-                    int handle=(int)parts[i].x-(mounted?245:0);
-                    if((uint)handle<35 && parts[i].w is 24 or 25 or 27)
-                        parts[i].y=pigment[handle];
-                }
+                var remap=new int[vertices];
+                int count=prefix;
                 for(int i=0;i<vertices;i++)
                 {
                     Vertex v=DecodeVertex(data,i,vertices);
-                    if(appearance!=0 && v.Part.x<283)ShapeVertex(ref v,appearance);
-                    if(infantry)
-                    {
-                        if(v.Part.x==27)v.Part.x=CivilianHandles+extraGuardHandles;
-                        else if(v.Part.x==32)v.Part.x=CivilianHandles+extraGuardHandles+1;
-                    }
-                    int k=start+i;
-                    points[k]=v.Position;normals[k]=v.Normal;
-                    parts[k]=v.Part;garment[k]=v.Garment;
+                    if(v.Part.x!=283 && v.Part.x!=284)continue;
+                    remap[i]=count;
+                    points[count]=v.Position;normals[count]=v.Normal;
+                    parts[count]=v.Part;garment[count++]=v.Garment;
                 }
                 var faces=new int[checked(body.Faces.Length+indices)];
                 body.Faces.CopyTo(faces,0);
                 DecodeFaces(data,faces,body.Faces.Length,faces.Length);
-                for(int i=body.Faces.Length;i<faces.Length;i++)
+                int kept=body.Faces.Length;
+                for(int i=kept;i<faces.Length;i+=3)
                 {
-                    int local=faces[i]-kitBase;
-                    if((uint)local>=(uint)vertices)throw new InvalidDataException("Military equipment index outside kit");
-                    faces[i]=start+local;
+                    int a=remap[faces[i]-kitBase],b=remap[faces[i+1]-kitBase],c=remap[faces[i+2]-kitBase];
+                    if(a==0 || b==0 || c==0)continue;
+                    faces[kept++]=a;faces[kept++]=b;faces[kept++]=c;
                 }
-                float pad=appearance==0?.14f:.28f;
-                var bounds=new Bounds((lower+upper)*.5f,upper-lower+Vector3.one*pad);
-                return Upload(points,normals,parts,garment,faces,bounds,$"{family} · {name} · {appearance}");
+                Array.Resize(ref faces,kept);Array.Resize(ref points,count);Array.Resize(ref normals,count);
+                Array.Resize(ref garment,count);Array.Resize(ref parts,count);
+                return Upload(points,normals,parts,garment,faces,bounds,label);
             }
 
             static Mesh Upload(Vector3[] points,Vector3[] normals,Vector4[] parts,Vector4[] garment,

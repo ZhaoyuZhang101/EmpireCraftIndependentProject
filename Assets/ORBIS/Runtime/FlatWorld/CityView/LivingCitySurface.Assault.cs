@@ -81,7 +81,7 @@ namespace Orbis.Flat
         }
         internal bool ToggleExercise(int section)
         {
-            if(Exercising) { ClearAssault();return true; }
+            if(Exercising) { ClearAssault(); DisposeBattery(); return true; }
             if(marks!=null || infantry || rings==null || Town==null || Town.UnderSiegeBlockade ||
                 TownWallDefense.PresentInfantry(site.City,site.Key,site.Tile)<2)return false;
             foreach(var ring in rings)
@@ -110,10 +110,12 @@ namespace Orbis.Flat
                 // the shared paper plan, inventories, unit orders or casualty counts.
                 float age=streetTime-onset;
                 if(active!=null || Town.UnderSiegeBlockade || age>=24 ||
-                    TownWallDefense.PresentInfantry(site.City,site.Key,site.Tile)<2) ClearAssault();
+                    TownWallDefense.PresentInfantry(site.City,site.Key,site.Tile)<2) { ClearAssault(); DisposeBattery(); }
                 else
                 {
-                    exerciseStage=age>=13 ? 3 : age>=11 ? 2 : age>=9 ? 1 : 0;
+                    // With only a pair of guards the drill is ladder-only.
+                    if(operators.Count!=0)exerciseStage=age>=13 ? 3 : age>=11 ? 2 : age>=9 ? 1 : 0;
+                    else exerciseStage=Math.Max(0,exerciseStage);
                     exerciseMarks.Damage=(ulong)exerciseStage<<(2*exerciseSection);
                     return exerciseMarks;
                 }
@@ -225,7 +227,10 @@ namespace Orbis.Flat
                             new Vector3(.72f,course.Height,.92f)));
                         bool atTop=TownWallEncounter.AtParapet(age,i);
                         if(atTop && i<wallAttackers && Mathf.Repeat(TownWallEncounter.StrikePhase(age,i)-.42f,1)
-                            *TownWallEncounter.ExchangeSeconds<streetDelta)Hear(WorldCue.Clash1,pos,53,.26f);
+                            *TownWallEncounter.ExchangeSeconds<streetDelta){
+                            Hear(i%2==1?WorldCue.Parry:WorldCue.Blade,guard,53,.31f);
+                            WatchGlow(guard+Vector3.up*1.08f,.46f,0xffd080,.78f);
+                        }
                         Soldier(duty[i],Matrix4x4.TRS(guard,facing,Vector3.one),Exercising?"演练守城":"城墙防守",false,
                             arrive<1?"walk":atTop?"atk1":"guard",
                             arrive<1?elapsed:TownWallEncounter.StrikePhase(age,i));
@@ -269,7 +274,10 @@ namespace Orbis.Flat
                     if(side<-.2f) InsideCount++;
                     bool engaged=side<0 && watches>0;
                     if(engaged && after>4.6f && Mathf.Repeat(after*.65f+i*.12f-.42f,1)<streetDelta*.65f)
-                        Hear(WorldCue.Clash1,other,53,.26f);
+                        {
+                            Hear(i%2==1?WorldCue.Shield:WorldCue.Clash1,other,53,.30f);
+                            WatchGlow(other+Vector3.up*1.04f,.51f,0xffd080,.73f);
+                        }
                     Soldier(besiegers[i],Matrix4x4.TRS(other+Vector3.up*.08f,Quaternion.LookRotation(forward,Vector3.up),Vector3.one),
                         Exercising?"演练突入":"攻入缺口",false,engaged?"atk1":travel>=passage.Length?"guard":"walk",
                         Mathf.Repeat(after*.65f+i*.12f+.5f,1));

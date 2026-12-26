@@ -3,14 +3,20 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
-    // Names match Resources/ORBIS/Sound. The eight continuous beds precede the one-shots.
+    // Names match Resources/ORBIS/Sound. Continuous beds precede the one-shots.
     internal enum WorldCue
     {
         Wind, Canopy, Night, River, Shore, Rain, Market, Street,
+        BattleRanks, DistantGuns,
         Thunder, GateOpen, GateClose, Latch, Gong, Clapper, Siren, Carriage, Train,
         Step1, Step2, Step3, Step4, Step5, Step6, Hammer1, Hammer2, Hammer3, Hammer4,
         Chop1, Chop2, Chop3, Hoe, Grain, Quarry, Oar, Bow, Volley, Cannon, Rubble,
-        Clash1, Clash2, Page, Select, Confirm, Count
+        Clash1, Clash2,
+        Blade, Parry, Shield, Armor, Crossbow, ArrowPass, ArrowHit, Hooves,
+        Matchlock, Breech, Thrower, Ram, StoneHit, Breach, Rifle, Burst,
+        Launch, Detonation, Torpedo, WaterHit, Pulse, Burning,
+        Sling, PikeHit, Pistol, NavalGun, Tracks, Ricochet, Propeller, Whinny,
+        Page, Select, Confirm, Count
     }
 
     internal enum SoundBus { Master, Nature, City, Interface }
@@ -165,6 +171,26 @@ namespace Orbis.Flat
                 WorldCue.Volley=>(1,.64f,3),
                 WorldCue.Clash1=>(2,.37f,2),
                 WorldCue.Cannon=>(1,.57f,4),
+                WorldCue.Blade=>(1,.21f,1),
+                WorldCue.Parry or WorldCue.Shield or WorldCue.Armor or WorldCue.PikeHit=>(1,.20f,2),
+                WorldCue.Sling=>(1,.31f,2),
+                WorldCue.Pistol=>(1,.32f,3),
+                WorldCue.NavalGun=>(1,.82f,4),
+                WorldCue.Ricochet=>(1,.66f,2),
+                WorldCue.Tracks=>(1,3.8f,1),
+                WorldCue.Propeller=>(1,5.5f,2),
+                WorldCue.Whinny=>(1,9.2f,2),
+                WorldCue.Crossbow or WorldCue.ArrowHit=>(1,.29f,2),
+                WorldCue.ArrowPass=>(1,.86f,1),
+                WorldCue.Hooves=>(1,4.6f,2),
+                WorldCue.Breech=>(1,1.35f,2),
+                WorldCue.Rifle or WorldCue.Pulse=>(1,.25f,3),
+                WorldCue.Burst or WorldCue.Matchlock=>(1,.63f,3),
+                WorldCue.Thrower or WorldCue.Ram or WorldCue.StoneHit=>(1,.74f,3),
+                WorldCue.Launch or WorldCue.Torpedo or WorldCue.WaterHit=>(1,.85f,3),
+                WorldCue.Detonation=>(1,.64f,4),
+                WorldCue.Breach=>(1,1.75f,5),
+                WorldCue.Burning=>(1,8.9f,1),
                 WorldCue.Gong=>(1,5f,4),
                 WorldCue.Thunder=>(1,6.6f,4),
                 WorldCue.Siren=>(1,8f,3),
@@ -206,7 +232,9 @@ namespace Orbis.Flat
             ranks[slot]=rank;
             source.volume=gains[slot]*Gain(bus);
             source.Play();
-            if(!preview && cue is WorldCue.Cannon or WorldCue.Volley or WorldCue.Rubble)
+            if(!preview && cue is WorldCue.Cannon or WorldCue.Volley or WorldCue.Rubble or WorldCue.Breach or
+                WorldCue.NavalGun or WorldCue.Pistol or
+                WorldCue.Matchlock or WorldCue.Burst or WorldCue.Detonation or WorldCue.Rifle or WorldCue.StoneHit)
                 quietUntil=now+3.6f;
             return true;
         }
