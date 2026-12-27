@@ -21,7 +21,10 @@ namespace Orbis.Flat
         GameObject siegeSelectionRing;
         Mesh siegeRingMesh;
         Material siegeGlintMat;
-        float sortieImpactCooldown;
+        SortieFrame mountedFile, footFile;
+        float lastSortieClock;
+        int siegeGateSide;
+        TownHanImpactView sortieImpacts;
         int siegeSelectedUnitId = -1; // Nothing selected until clicked (hover shows compact HP bar tooltip!)
         int siegeHoveredUnitId = -1;
         int siegeForcedHoverUnitId = -1;
@@ -37,9 +40,7 @@ namespace Orbis.Flat
             EnsureSiegeSim();
             if (siegeSim == null) return;
             siegeSim.OrderSortie();
-            int sortieSide = Town.WallContactSide >= 0 ? Town.WallContactSide
-                : (volley != null ? volley.Section / TownFortifications.SectionsPerSide : 0);
-            EnforceSiegeGateLockdown(Mathf.Clamp(sortieSide, 0, TownFortifications.Sides - 1), siegeSim.SortieActive);
+            EnforceSiegeGateLockdown(siegeGateSide, siegeSim.SortieDeployed);
         }
 
         internal void TriggerManualRecall()
@@ -50,11 +51,12 @@ namespace Orbis.Flat
         void EnsureSiegeSim()
         {
             if (siegeSim != null) return;
-            if (!Town.WallContactActive && volley == null) return;
+            if (Town.WallDrillActive || !Town.WallContactActive && volley == null) return;
             var layout = Town.FortificationLayout;
             int side = Town.WallContactSide >= 0 ? Town.WallContactSide
                 : (volley != null ? volley.Section / TownFortifications.SectionsPerSide : 0);
             side = Mathf.Clamp(side, 0, TownFortifications.Sides - 1);
+            siegeGateSide = side;
             var gate = layout.Sections[TownFortifications.GateSection(side)];
             Vector2 outDir = -gate.Inward;
             Vector2 bat = volley != null ? volley.Battery : gate.Center + outDir * 5.2f + gate.Tangent * 1.4f;
@@ -99,14 +101,14 @@ namespace Orbis.Flat
         {
             if (siegeSim == null || siegeLastTickFrame == Time.frameCount) return;
             siegeLastTickFrame = Time.frameCount;
-            siegeSim.Tick(step, enemyArtilleryActive);
+            siegeSim.Tick(step, enemyArtilleryActive, Town.GatePassable(siegeGateSide));
         }
 
         void DrawSiegeSortie(FlatScrollNavigator nav, bool running, TownBuildingShadows shadows, Camera camera)
         {
             if (Town.WallContactActive && !Town.WallDrillActive && siegeSim == null) EnsureSiegeSim();
             if (siegeSim == null) return;
-            if (!Town.WallContactActive && volley == null)
+            if (Town.WallDrillActive || !Town.WallContactActive && volley == null)
             {
                 ReleaseSiegeSortie();
                 return;
@@ -114,10 +116,7 @@ namespace Orbis.Flat
             if (running) TickSiegeSimOnce(Mathf.Min(Time.deltaTime, 0.10f), volley != null);
 
             // Keep all city gates locked shut under siege, opening ONLY the sortie gate while sortie troops sally out/return!
-            int sortieSide = Town.WallContactSide >= 0 ? Town.WallContactSide
-                : (volley != null ? volley.Section / TownFortifications.SectionsPerSide : 0);
-            sortieSide = Mathf.Clamp(sortieSide, 0, TownFortifications.Sides - 1);
-            EnforceSiegeGateLockdown(sortieSide, siegeSim.SortieActive);
+            EnforceSiegeGateLockdown(siegeGateSide, siegeSim.SortieDeployed);
 
             if (!sortieRoot)
             {
@@ -127,21 +126,27 @@ namespace Orbis.Flat
                 siegeGlintMat = new Material(shader) { hideFlags = HideFlags.DontSave };
             }
 
-            sortieImpactCooldown = Mathf.Max(0f, sortieImpactCooldown - Time.deltaTime);
+            float dt = Mathf.Max(0, siegeSim.SiegeElapsed - lastSortieClock);
+            lastSortieClock = siegeSim.SiegeElapsed;
+            sortieImpacts?.Tick(camera, dt);
 
             // Render Sortie Cavalry (2 riders) & Sortie Guard Infantry (3 guards) bursting out of the city gate!
-            DrawSortieSquad(siegeSim.SortieCavalry, TownGuardRole.Cavalry, 2, nav, running, shadows, camera);
-            DrawSortieSquad(siegeSim.SortieInfantry, TownGuardRole.Infantry, 3, nav, running, shadows, camera);
+            DrawSortieSquad(siegeSim.SortieCavalry, TownGuardRole.Cavalry, 2, ref mountedFile, dt, nav, shadows, camera);
+            DrawSortieSquad(siegeSim.SortieInfantry, TownGuardRole.Infantry, 3, ref footFile, dt, nav, shadows, camera);
 
             // Draw crisp 3D ground selection ring under whichever RTS siege unit is currently selected
             DrawSiegeSelectionRing(nav);
         }
 
-        void DrawSortieSquad(RtsUnit unit, TownGuardRole role, int modelCount, FlatScrollNavigator nav, bool running, TownBuildingShadows shadows, Camera camera)
+        void DrawSortieSquad(RtsUnit unit, TownGuardRole role, int modelCount, ref SortieFrame file,
+            float dt, FlatScrollNavigator nav, TownBuildingShadows shadows, Camera camera)
         {
             if (unit == null) return;
+            int aliveModels = SortieFrame.Survivors(unit, modelCount);
+            if (aliveModels == 0) file = default;
             if (!sortieActors.TryGetValue(unit.UnitId, out var actors))
             {
+                if (aliveModels == 0) return;
                 actors = new HanTownVillager[modelCount];
                 var sh = new TownBuildingShadows.Caster[modelCount];
                 for (int i = 0; i < modelCount; i++)
@@ -155,44 +160,35 @@ namespace Orbis.Flat
             }
 
             var casterArr = sortieShadows[unit.UnitId];
-            bool visible = unit.IsAlive && (unit.Action != RtsUnitAction.Idle || siegeSim.SortieActive);
-            Vector2 fwd = new Vector2(unit.FacingX, unit.FacingZ);
-            if (fwd.sqrMagnitude < 1e-4f) fwd = Vector2.down;
-            fwd.Normalize();
-            Vector2 right = new Vector2(-fwd.y, fwd.x);
+            if (aliveModels > 0) file.Sample(unit, dt);
 
-            int aliveModels = Mathf.Clamp(Mathf.CeilToInt(modelCount * unit.HpRatio), 0, modelCount);
             for (int i = 0; i < actors.Length; i++)
             {
                 var actor = actors[i];
-                bool showThis = visible && i < aliveModels;
-                if (!showThis) { Show(actor.gameObject, false); continue; }
+                if (i >= aliveModels) { actor.ClearWallPose(); Show(actor.gameObject, false); continue; }
 
-                // Tight wedge/column formation offsets so riders & guards stream cleanly through the gate!
-                float lat = (i - (modelCount - 1) * 0.5f) * (role == TownGuardRole.Cavalry ? 0.92f : 0.62f);
-                float depth = role == TownGuardRole.Cavalry ? -Mathf.Abs(lat) * 0.45f : -((i % 2) * 0.45f);
-                Vector2 chart = new Vector2(unit.X, unit.Z) + right * lat + fwd * depth;
+                Vector2 chart = file.Position(i, modelCount);
                 var loc = Site.Offset(chart);
                 if (!Place(actor.transform, nav, loc, Site.Scale)) continue;
 
                 var north = actor.transform.forward;
-                actor.transform.rotation *= Quaternion.Euler(0f, Mathf.Atan2(fwd.x, fwd.y) * Mathf.Rad2Deg, 0f);
-                bool moving = unit.Action is RtsUnitAction.SortieAssemble or RtsUnitAction.SortieCharge or RtsUnitAction.SortieFallback or RtsUnitAction.Routing;
-                bool fighting = unit.Action == RtsUnitAction.SortieEngage;
-                actor.SetMotion(running && moving ? 1f : 0f, fighting);
+                actor.transform.rotation *= Quaternion.Euler(0f, file.Yaw, 0f);
+                if (role == TownGuardRole.Infantry && unit.Action == RtsUnitAction.SortieEngage)
+                    actor.SetHanCombatPose("atk1", Mathf.Max(0, 1.15f - unit.AttackCooldown));
+                else actor.SetMarch(file.Pace, siegeSim.SiegeElapsed);
 
                 var radial = GeographicUp(loc);
                 actor.SetMapFooting(radial, nav.IsAtlas ? north : Vector3.zero);
                 shadows.DrawResident(ref casterArr[i], actor, radial);
 
-                // Spark real HanRT clash impacts when sortie units hack into the besieging battery!
-                if (fighting && i == 0 && sortieImpactCooldown <= 0f && volley != null && volley.Crew && camera)
+                // Use the attack clock, including pause and target changes.
+                if (file.Strike && i == 0 && unit.TargetUnitId == siegeSim.SiegeBattery.Unit.UnitId &&
+                    volley != null && volley.Crew && volley.Crew.gameObject.activeInHierarchy && camera)
                 {
-                    sortieImpactCooldown = 0.52f;
-                    impacts ??= new TownHanImpactView(Root);
+                    sortieImpacts ??= new TownHanImpactView(sortieRoot);
                     Vector3 dir = volley.Crew.transform.position - actor.transform.position;
-                    impacts.Play(TownHanImpactKind.Hit, volley.Crew.transform, dir, camera, 12);
-                    impacts.Play(TownHanImpactKind.Swing, actor.transform, dir, camera, 13);
+                    sortieImpacts.Play(TownHanImpactKind.Hit, volley.Crew.transform, dir, camera, unit.UnitId);
+                    sortieImpacts.Play(TownHanImpactKind.Swing, actor.transform, dir, camera, unit.UnitId);
                 }
             }
         }
@@ -203,7 +199,7 @@ namespace Orbis.Flat
             RtsUnit sel = null;
             for (int i = 0; i < siegeSim.Units.Count; i++)
                 if (siegeSim.Units[i].UnitId == siegeSelectedUnitId && siegeSim.Units[i].IsAlive) { sel = siegeSim.Units[i]; break; }
-            if (sel == null)
+            if (sel == null || sel.IsSortieUnit && sel.Action == RtsUnitAction.Idle)
             {
                 if (siegeSelectionRing) siegeSelectionRing.SetActive(false);
                 return;
@@ -222,7 +218,8 @@ namespace Orbis.Flat
             var loc = Site.Offset(new Vector2(sel.X, sel.Z));
             if (Place(siegeSelectionRing.transform, nav, loc, Site.Scale * (sel.Arm == RtsArmType.Artillery ? 1.55f : 1.25f)))
             {
-                float selYaw = Mathf.Atan2(sel.FacingX, sel.FacingZ) * Mathf.Rad2Deg;
+                float selYaw = sel == siegeSim.SortieCavalry ? mountedFile.Yaw :
+                    sel == siegeSim.SortieInfantry ? footFile.Yaw : Mathf.Atan2(sel.FacingX, sel.FacingZ) * Mathf.Rad2Deg;
                 siegeSelectionRing.transform.rotation *= Quaternion.Euler(0f, selYaw, 0f);
                 siegeSelectionRing.SetActive(true);
             }
@@ -259,7 +256,7 @@ namespace Orbis.Flat
             {
                 var u = siegeSim.Units[i];
                 if (!u.IsAlive) continue;
-                if (u.IsSortieUnit && u.Action == RtsUnitAction.Idle && !siegeSim.SortieActive) continue;
+                if (u.IsSortieUnit && u.Action == RtsUnitAction.Idle) continue;
                 Vector3 worldTop = SiegeUnitAnchorWorld(u);
                 if (worldTop == Vector3.zero) continue;
                 Vector3 pt = camera.WorldToScreenPoint(worldTop);
@@ -284,7 +281,7 @@ namespace Orbis.Flat
             {
                 var u = siegeSim.Units[i];
                 if (u.UnitId != siegeHoveredUnitId || !u.IsAlive) continue;
-                if (u.IsSortieUnit && u.Action == RtsUnitAction.Idle && !siegeSim.SortieActive) continue;
+                if (u.IsSortieUnit && u.Action == RtsUnitAction.Idle) continue;
                 Vector3 worldTop = SiegeUnitAnchorWorld(u);
                 if (worldTop == Vector3.zero) continue;
                 Vector3 pt = camera.WorldToScreenPoint(worldTop);
@@ -372,6 +369,11 @@ namespace Orbis.Flat
 
         void ReleaseSiegeSortie()
         {
+            sortieImpacts?.Dispose();
+            sortieImpacts = null;
+            mountedFile = footFile = default;
+            lastSortieClock = 0;
+            siegeLastTickFrame = siegeSelectedUnitId = siegeHoveredUnitId = siegeForcedHoverUnitId = -1;
             if (sortieRoot)
             {
                 sortieRoot.gameObject.SetActive(false);

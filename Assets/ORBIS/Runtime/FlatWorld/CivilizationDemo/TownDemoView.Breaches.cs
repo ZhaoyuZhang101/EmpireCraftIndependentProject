@@ -5,6 +5,7 @@ namespace Orbis.Flat
     internal sealed partial class TownDemoView
     {
         HanTownVillager[] breachMen;
+        GuardStep[] breachSteps;
         TownBuildingShadows.Caster[] breachShadows;
         Transform breachRoot;
         string breachFamily;
@@ -17,7 +18,7 @@ namespace Orbis.Flat
             return actor && actor.gameObject.activeInHierarchy ? actor : null;
         }
 
-        int DrawBreachOpponents(FlatScrollNavigator nav, bool running, TownBuildingShadows shadows)
+        int DrawBreachOpponents(FlatScrollNavigator nav, float dt, float remainder, TownBuildingShadows shadows)
         {
             int panel = Town.ActiveBreachSection;
             if (!Town.WallHasAssaultInfantry || Town.WallDrillActive || (uint)panel >= TownFortifications.SectionCount ||
@@ -31,6 +32,7 @@ namespace Orbis.Flat
                     volley != null && volley.OpensBreach && volley.Section == panel && volley.Age < TownVolleyCue.Impact &&
                     Vector2.Dot(position - Town.FortificationLayout.BreachPoint(panel,0), Town.FortificationLayout.Sections[panel].Inward) >= 0)
                 {
+                    if (breachSteps != null) breachSteps[slot] = default;
                     if (breachMen != null && breachMen[slot]) { breachMen[slot].ClearWallPose(); Show(breachMen[slot].gameObject, false); }
                     continue;
                 }
@@ -40,6 +42,7 @@ namespace Orbis.Flat
                     viewedBreach = panel; breachFamily = family;
                     breachRoot = Child(Root, "缺口突入步兵");
                     breachMen = new HanTownVillager[TownBreachApproach.Slots];
+                    breachSteps = new GuardStep[breachMen.Length];
                     breachShadows = new TownBuildingShadows.Caster[breachMen.Length];
                 }
                 var soldier = breachMen[slot];
@@ -49,24 +52,28 @@ namespace Orbis.Flat
                     soldier.SetGuardRole(TownGuardRole.Infantry);
                     soldier.name = "缺口步兵 · " + soldier.CultureFamily;
                 }
-                var loc = Site.Offset(position);
-                if (!Place(soldier.transform, nav, loc, Site.Scale)) continue;
-                var north = soldier.transform.forward;
-                bool fighting = false;
+                TownSettlement.Resident defender = null;
                 if (arrived)
                     foreach (var guard in Town.People)
                         if (guard.BreachPost == slot && guard.BreachFighting && guard.DisplayGuardRole == TownGuardRole.Infantry &&
                             (guard.Position-position).sqrMagnitude <= 1.32f * 1.32f)
                         {
                             facing = guard.Position - position;
-                            DrawCombatPair(guard, soldier, slot, position, facing);
-                            fighting = true;
+                            defender = guard;
                             break;
                         }
-                if (facing.sqrMagnitude > .001f)
-                    soldier.transform.rotation *= Quaternion.Euler(0, Mathf.Atan2(facing.x, facing.y)*Mathf.Rad2Deg, 0);
-                if (fighting) close |= 1 << slot;
-                else soldier.SetMotion(!arrived && !Town.BreachAssault.OnInnerStreet(slot) && running ? 1 : 0, false);
+                ref var step = ref breachSteps[slot];
+                step.Sample(new Vector3(position.x, 0, position.y), facing, dt, remainder);
+                var loc = Site.Offset(step.Chart);
+                if (!Place(soldier.transform, nav, loc, Site.Scale)) continue;
+                var north = soldier.transform.forward;
+                soldier.transform.rotation *= Quaternion.Euler(0, step.Yaw, 0);
+                if (defender != null)
+                {
+                    DrawCombatPair(defender, soldier, slot, step.Chart, step.Yaw);
+                    close |= 1 << slot;
+                }
+                else soldier.SetMarch(step.InTransit || !arrived && !Town.BreachAssault.OnInnerStreet(slot) ? 1 : 0, combatClock);
                 var radial = GeographicUp(loc);
                 soldier.SetMapFooting(radial, nav.IsAtlas ? north : Vector3.zero);
                 shadows.DrawResident(ref breachShadows[slot], soldier, radial);
@@ -80,7 +87,7 @@ namespace Orbis.Flat
             foreach (var soldier in breachMen) if (soldier) soldier.ClearWallPose();
             Show(breachRoot.gameObject, false);
             Object.Destroy(breachRoot.gameObject);
-            breachMen = null; breachShadows = null; breachRoot = null; viewedBreach = -1; breachFamily = null;
+            breachMen = null; breachSteps = null; breachShadows = null; breachRoot = null; viewedBreach = -1; breachFamily = null;
         }
     }
 }

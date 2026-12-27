@@ -16,7 +16,8 @@ namespace Orbis.Flat
             Unit.MatchlockPike or Unit.LineMusketeer or Unit.BoltRifleman or Unit.ModernAssault or Unit.HandCannoneer or
             Unit.HeavyMachineGun or Unit.AtgmSamSquad or Unit.PulseLaserSquad;
         const int Woven=40, Facing=41, Lames=42, Metal=43, Leather=44, Enamel=45,
-            Mail=46, Felt=47, Camo=48, Timber=49;
+            Mail=46, Felt=47, Camo=48, Timber=49,
+            Fluted=51, Russet=52, Kersey=53, Shell=54, Fringe=55;
         const int Helm=242, Chest=18, Waist=19, Hips=20, LeftGrip=301, RightGrip=302;
         readonly struct Surface
         {
@@ -47,7 +48,7 @@ namespace Orbis.Flat
         bool Woodlands=>culture is Culture.Aztec or Culture.Bantu or Culture.Zulu or Culture.Ojibwe;
         bool Nordic=>culture is Culture.Viking or Culture.Germanic or Culture.Slavonic;
 
-        void FieldDress(Unit unit,bool freeHands)
+        void Commission(Unit unit)
         {
             troop=unit;
             early=unit is Unit.Clubman or Unit.StoneSlinger or Unit.ScoutOutrider;
@@ -57,10 +58,42 @@ namespace Orbis.Flat
             modern=unit is Unit.ModernAssault or Unit.HeavyMachineGun or Unit.AtgmSamSquad or Unit.PulseLaserSquad;
             heavy=unit is Unit.HeavyCataphract or Unit.SteelPikeman or Unit.IronSwordsman or Unit.HeavyCrossbow;
             ChooseLivery();
+        }
+
+        // A closed curved fist around the original palm socket. The tips,
+        // knuckle ridge and the thumb use the same handle as the weapon hand.
+        int[] FieldHand(int side,int hand,int fore,float x,int count)
+        {
+            int[] row=null;
+            void Fold(float y,float offset,float z,float width,float depth,float blend=0)
+            {
+                row=Band(count,hand,Skin,2,x+side*offset,y,z,width,depth,fore,blend,.32f,row);
+            }
+            Fold(.704f,-.006f,.018f,.021f,.026f);
+            Close(row,false);
+            Fold(.715f,.002f,.02f,.032f,.042f);
+            Fold(.728f,.003f,.023f,.035f,.046f);
+            Fold(.766f,.003f,.023f,.037f,.047f);
+            Fold(.783f,.002f,.021f,.036f,.043f,.035f);
+            Fold(.809f,0,.012f,.031f,.035f,.48f);
+            var thumb=Band(7,hand,Skin,2,x-side*.031f,.741f,.046f,.011f,.009f);
+            Close(thumb,false);
+            thumb=Band(7,hand,Skin,2,x-side*.036f,.754f,.055f,.013f,.013f,previous:thumb);
+            thumb=Band(7,hand,Skin,2,x-side*.029f,.775f,.056f,.017f,.016f,previous:thumb);
+            thumb=Band(7,hand,Skin,2,x-side*.016f,.791f,.032f,.019f,.02f,previous:thumb);
+            Close(thumb,true);
+            return row;
+        }
+
+        void FieldDress(bool freeHands)
+        {
             Envelope=new Bounds(new Vector3(0,.93f,0),new Vector3(1.55f,2.02f,1.92f));
-            var boots=early?Hide:DarkBoot;
+            var boots=(early?Hide:DarkBoot.Tint(1.3f)).Finish(Russet);
             var pants=modern?Olive.Tint(.87f):industrial?new Surface(0x77694f):
-                powder&&!Eastern?Linen.Tint(.86f):early?new Surface(0x805b43):coat.Tint(.61f).Finish(Felt);
+                powder&&!Eastern?Linen.Tint(.86f):early?new Surface(0x805b43):
+                Eastern?new Surface(culture==Culture.Japan?0x344157:0x68413b):
+                coat.Tint(.81f);
+            if(!modern)pants=pants.Finish(Kersey);
             // Reuse the one-piece sleeve/torso seams and folded knees. No
             // second shirt under the base layer and no rigid skirt plane.
             for(int i=0;i<parts.Count;i++)
@@ -71,6 +104,7 @@ namespace Orbis.Flat
                 var p=points[i];
                 var surface=kind==Shoe?boots:kind==Suit && p.y<.97f?pants:
                     modern?Olive:industrial?new Surface(0x897752):coat;
+                if(kind==Shoe&&p.y<.022f)surface=new Surface(0x261e22,Felt);
                 if(kind==Suit && p.y>1.15f && p.y<1.41f && heavy)
                     points[i]=new Vector3(Centre+(p.x-Centre)*.979f,p.y,p.z*.97f);
                 Dye(i,surface,p);
@@ -102,13 +136,14 @@ namespace Orbis.Flat
                 Culture.Emperor=>(0x733049,0xe2a53b),Culture.ElfFancy=>(0x327365,0xdadba9),
                 Culture.Corporate=>(0x364f70,0xe69e36),_=>(0x287076,0xe3c987)
             };
-            coat=new Surface(main,Facing).Tint(shape==1?.91f:shape==2?1.08f:1);
+            coat=new Surface(main,Facing).Tint(shape==1?1:shape==2?1.16f:1.085f);
             accent=new Surface(border,Enamel);
             backing=early?Buff:modern?Olive:industrial?new Surface(0x7a6c50):coat.Tint(.66f).Finish(Felt);
             panels=early?Hide:troop==Unit.BronzeSpearman?Bronze:troop==Unit.CopperAxeman?Buff:
                 light?Hide:modern?new Surface(0x555b48):industrial?new Surface(0x767558):
-                culture==Culture.Japan?new Surface(0x3b465b,Metal):Eastern?new Surface(0x475e66,Metal):
-                Woodlands?new Surface(0x8d5a33,Leather):Nordic?Iron:Steel.Tint(.87f);
+                culture==Culture.Japan?new Surface(0x424d65,Metal):Eastern?new Surface(0x526973,Metal):
+                Woodlands?new Surface(0x985d37,Leather):Nordic?Iron.Tint(1.23f):
+                culture==Culture.Roma?new Surface(0xb3b6b2,Metal):Steel.Tint(.86f);
             trim=early?Linen:modern?new Surface(0x938760):industrial?Buff:Woodlands?accent:Brass;
         }
 
@@ -116,7 +151,7 @@ namespace Orbis.Flat
         // rows carry the pre-existing surface response for the shared passes.
         void Dye(int i,Surface s,Vector3 p)
         {
-            var a=parts[i];a.y=s.Pattern is Metal or Lames?189:191;
+            var a=parts[i];a.y=s.Pattern is Metal or Lames or Fluted?189:191;
             a.z=s.Rgb;a.w=s.Pattern;parts[i]=a;
             var f=cloth[i];cloth[i]=new Vector4(p.x-Centre,p.y,p.z,f.w);
         }

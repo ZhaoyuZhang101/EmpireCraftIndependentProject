@@ -342,8 +342,12 @@ namespace Orbis.Flat
             battleTicker = new Label("");
             battleTicker.style.fontSize = 10;
             battleTicker.style.color = (Color)new Color32(228, 208, 174, 255);
-            battleTicker.style.whiteSpace = WhiteSpace.Normal;
+            battleTicker.style.whiteSpace = WhiteSpace.NoWrap;
+            battleTicker.style.overflow = Overflow.Hidden;
+            battleTicker.style.textOverflow = TextOverflow.Ellipsis;
             battleBanner.Add(battleTicker);
+            BuildPlanBar();
+            ClosePlans();
             Visible(battleBanner, false);
             Root.Add(battleBanner);
 
@@ -979,7 +983,7 @@ namespace Orbis.Flat
             const float width = 252f, height = 52f;
             bool bannerActive = battleBanner != null && battleBanner.style.display == DisplayStyle.Flex;
             float roughLeft = Mathf.Clamp(pos.x - width * 0.5f, 12f, Mathf.Max(12f, Root.layout.width - width - 12f));
-            float bannerMinTop = bannerActive && roughLeft + width > Root.layout.width * 0.5f - 305f && roughLeft < Root.layout.width * 0.5f + 305f ? 192f : 68f;
+            float bannerMinTop = bannerActive && roughLeft + width > Root.layout.width * 0.5f - 305f && roughLeft < Root.layout.width * 0.5f + 305f ? Mathf.Max(192f,battleBanner.layout.yMax+6f) : 68f;
             float top = Mathf.Clamp(pos.y - height - 10f, bannerMinTop, Mathf.Max(bannerMinTop, Root.layout.height - height - 170f));
             // Keep hover tooltip completely clear of the left-edge layer/legend sidebar!
             float minLeft = top < 455f ? 102f : (top < 668f ? 332f : 12f);
@@ -1283,9 +1287,11 @@ namespace Orbis.Flat
             battleBarB.style.width = Length.Percent(100f - aPct);
             battleBarB.style.unityBackgroundImageTintColor = RgbColor(battle.Sim.DefenderRgb);
 
+            UpdatePlanBar(battle);
+            Visible(battleTicker,battle.Sim.Elapsed>0 || battle.Sim.Theater!=EeBattleTheater.Land);
             if (battle.Sim.Era != RtsBattleEra.Classic)
             {
-                battleTicker.text = $"{battle.Sim.AttackerPlan} · {battle.Sim.DefenderPlan}   {battle.Sim.LastTacticalEvent}\n" +
+                battleTicker.text = $"{battle.Sim.LastTacticalEvent}\n" +
                     $"用时 {battle.Sim.Elapsed:0.0}s · 排枪 {battle.Sim.TotalMusketVolleys} · 三眼铳 {battle.Sim.TotalHandgonneBursts} · 半回旋 {battle.Sim.TotalCaracoleVolleys} · 方阵拒骑 {battle.Sim.TotalSquareBraces} · 炮击 {battle.Sim.TotalCannonSalvos}（跳弹 {battle.Sim.TotalRicochetBounces} / 霰弹 {battle.Sim.TotalCanisterBlasts} / 榴弹 {battle.Sim.TotalShellExplosions}）· 逃兵 {battle.Sim.TotalDeserters}人";
             }
             else if (battle.Sim.Theater!=EeBattleTheater.Land)
@@ -1295,7 +1301,7 @@ namespace Orbis.Flat
             }
             else
             {
-                battleTicker.text = $"{battle.Sim.AttackerPlan} · {battle.Sim.DefenderPlan}   {battle.Sim.LastTacticalEvent}\n用时 {battle.Sim.Elapsed:0.0}s · 冲锋 {battle.Sim.TotalCharges} · 侧背 {battle.Sim.TotalFlankHits} · 格挡 {battle.Sim.Parries} · 破防 {battle.Sim.GuardsBroken} · 溃营 {battle.Sim.TotalRouts} · 箭雨 {battle.Sim.TotalArrowVolleys} · 炮击 {battle.Sim.TotalCannonSalvos}";
+                battleTicker.text = $"{battle.Sim.LastTacticalEvent}\n用时 {battle.Sim.Elapsed:0.0}s · 冲锋 {battle.Sim.TotalCharges} · 侧背 {battle.Sim.TotalFlankHits} · 格挡 {battle.Sim.Parries} · 破防 {battle.Sim.GuardsBroken} · 溃营 {battle.Sim.TotalRouts} · 箭雨 {battle.Sim.TotalArrowVolleys} · 炮击 {battle.Sim.TotalCannonSalvos}";
             }
             Visible(battleBanner, true);
 
@@ -1411,6 +1417,7 @@ namespace Orbis.Flat
         internal void UpdateSiegeBattleHud(TownDemoView detailView, float dt, Action onExit)
         {
             EnsureBattleHud();
+            ClosePlans();
             Visible(ck3Panel, false);
             Visible(battleRosterBar, false);
             var sim = detailView?.SiegeSim;
@@ -1447,6 +1454,7 @@ namespace Orbis.Flat
             string batStatus = sim.SiegeBattery != null && sim.SiegeBattery.Unit.IsAlive
                 ? $"敌炮：{RtsUnit.ActionLabel(sim.SiegeBattery.Unit.Action, sim.SiegeBattery.Unit.ReloadProgress)}（已射 {sim.SiegeBattery.SalvosFired} 发）"
                 : "敌炮已摧毁";
+            Visible(battleTicker,true);
             battleTicker.text = $"{sim.TacticalBanner} · 封城断道（外部通道已封锁）· {batStatus} · 突围 {sim.SortiesLaunched} 次";
             Visible(battleBanner, true);
 
@@ -1471,6 +1479,7 @@ namespace Orbis.Flat
         internal void UpdateCk3MapBattleHud(TownArmyMapLayer.FieldBattleEncounter encounter, Action onZoomRts, Action onClose)
         {
             EnsureBattleHud();
+            ClosePlans();
             Visible(battleBanner, false);
             Visible(battleRosterBar, false);
             Visible(rtsConsole, false);
@@ -1592,6 +1601,7 @@ namespace Orbis.Flat
             // the HUD on first use. An existing console still needs dismissal.
             if(!battleHudInitialized && (armyMap==null || armyMap.SelectedCorpsId<0))return;
             EnsureBattleHud();
+            ClosePlans();
             Visible(battleBanner, false);
             Visible(battleRosterBar, false);
             Visible(ck3Panel, false);
@@ -1612,6 +1622,7 @@ namespace Orbis.Flat
             onCk3ZoomRtsCallback = onCk3CloseCallback = null;
             onDeselectCallback = onExitBattleCallback = onToggleAiCallback = null;
             onToggleBattlePauseCallback = onCycleBattleSpeedCallback = null;
+            ClosePlans();
             Visible(battleBanner, false);
             Visible(battleRosterBar, false);
             Visible(rtsConsole, false);

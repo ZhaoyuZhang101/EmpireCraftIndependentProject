@@ -794,6 +794,10 @@ namespace EmpireCraft.Core
         public bool ManualSortieForced { get; private set; }
         public bool ManualRecallForced { get; private set; }
         public bool SortieActive { get; private set; }
+        // A recall ends the attack immediately. The gate must stay open until
+        // the last surviving formation has actually crossed back inside.
+        public bool SortieDeployed => Deployed(SortieCavalry) || Deployed(SortieInfantry);
+        static bool Deployed(RtsUnit u) => u.IsAlive && u.Action != RtsUnitAction.Idle;
         public float SiegeElapsed { get; private set; }
         public float SortieCooldown { get; private set; }
         public int SortiesLaunched { get; private set; }
@@ -878,9 +882,27 @@ namespace EmpireCraft.Core
         void StartUnitSortie(RtsUnit u)
         {
             if (!u.IsCombatCapable) return;
-            u.Action = RtsUnitAction.SortieAssemble;
+            // A renewed order outside the gate can resume the charge in place.
+            bool outside = u.Action == RtsUnitAction.SortieFallback && (u.TargetX != u.HomeX || u.TargetZ != u.HomeZ);
+            u.Action = outside ? RtsUnitAction.SortieCharge : RtsUnitAction.SortieAssemble;
             u.TargetX = GateOutX;
             u.TargetZ = GateOutZ;
+            u.FacingX = u.TargetX - u.X;
+            u.FacingZ = u.TargetZ - u.Z;
+            Normalize(ref u.FacingX, ref u.FacingZ);
+            u.StateAge = 0f;
+        }
+
+        void RecallUnit(RtsUnit u)
+        {
+            if (!u.IsCombatCapable || u.Action is RtsUnitAction.Idle or RtsUnitAction.SortieFallback) return;
+            // Only units still in the passage can reverse directly. Others
+            // retrace the two legs of the approach, even after a flank attack.
+            bool inPassage = u.Action == RtsUnitAction.SortieAssemble;
+            u.TargetX = inPassage ? u.HomeX : GateOutX;
+            u.TargetZ = inPassage ? u.HomeZ : GateOutZ;
+            u.TargetUnitId = -1;
+            u.Action = RtsUnitAction.SortieFallback;
             u.StateAge = 0f;
         }
 
@@ -889,17 +911,11 @@ namespace EmpireCraft.Core
             SortieActive = false;
             SortieCooldown = 7.5f;
             TacticalBanner = "守军鸣金收兵，退回城门休整";
-            foreach (var u in new[] { SortieCavalry, SortieInfantry })
-            {
-                if (!u.IsAlive) continue;
-                u.Action = RtsUnitAction.SortieFallback;
-                u.TargetX = u.HomeX;
-                u.TargetZ = u.HomeZ;
-                u.StateAge = 0f;
-            }
+            RecallUnit(SortieCavalry);
+            RecallUnit(SortieInfantry);
         }
 
-        public void Tick(float dt, bool enemyArtilleryActive)
+        public void Tick(float dt, bool enemyArtilleryActive, bool gatePassable = true)
         {
             if (dt <= 0f) return;
             SiegeElapsed += dt;
@@ -911,7 +927,7 @@ namespace EmpireCraft.Core
             bool sortieHealthy = (SortieCavalry.IsCombatCapable && SortieCavalry.HpRatio >= 0.42f && SortieCavalry.MoraleRatio >= 0.45f)
                               || (SortieInfantry.IsCombatCapable && SortieInfantry.HpRatio >= 0.42f && SortieInfantry.MoraleRatio >= 0.45f);
 
-            if (!SortieActive && !ManualRecallForced && SortieCooldown <= 0f && sortieHealthy)
+            if (!SortieDeployed && !ManualRecallForced && SortieCooldown <= 0f && sortieHealthy)
             {
                 // Auto-trigger sortie after 2.4s if enemy artillery is bombarding or reloading unchecked,
                 // OR after 4.0s to flank the assaulting infantry!
@@ -924,11 +940,13 @@ namespace EmpireCraft.Core
 
             // 2. Step Sortie Cavalry & Infantry through Assemble -> Charge -> Engage -> Fallback
             bool batteryEngagedInMelee = false;
-            RtsUnit primaryTarget = batteryAlive ? SiegeBattery.Unit : (assaultAlive ? AssaultUnit : null);
-
-            foreach (var s in new[] { SortieCavalry, SortieInfantry })
+            for (int i = 0; i < 2; i++)
             {
+                var s = i == 0 ? SortieCavalry : SortieInfantry;
                 if (!s.IsAlive) continue;
+                // The first formation may have just routed or destroyed the battery.
+                RtsUnit primaryTarget = SiegeBattery.Unit.IsCombatCapable ? SiegeBattery.Unit :
+                    AssaultUnit.IsCombatCapable ? AssaultUnit : null;
                 s.AttackCooldown = Math.Max(0f, s.AttackCooldown - dt);
                 s.StateAge += dt;
 
@@ -937,23 +955,21 @@ namespace EmpireCraft.Core
                 {
                     if (!ManualSortieForced && (s.HpRatio < 0.28f || s.MoraleRatio < 0.24f || primaryTarget == null))
                     {
-                        s.Action = RtsUnitAction.SortieFallback;
-                        s.TargetX = s.HomeX;
-                        s.TargetZ = s.HomeZ;
-                        s.StateAge = 0f;
+                        RecallUnit(s);
                     }
                 }
 
                 switch (s.Action)
                 {
                     case RtsUnitAction.Idle:
-                        // Inside gate recovering morale & stamina
-                        s.ModifyMorale(dt * 4.5f);
+                        // Sheltered survivors recover here. A morale check below
+                        // the rout threshold would keep sending them outside.
+                        s.Morale = Math.Min(s.MaxMorale, s.Morale + dt * 4.5f);
                         s.Stamina = Math.Min(s.MaxStamina, s.Stamina + dt * 8f);
                         break;
 
                     case RtsUnitAction.SortieAssemble:
-                        if (MoveToward(s, GateOutX, GateOutZ, s.Speed * 1.05f, dt, 0.35f))
+                        if (gatePassable && MoveToward(s, GateOutX, GateOutZ, s.Speed * 1.05f, dt, 0.35f))
                         {
                             s.Action = RtsUnitAction.SortieCharge;
                             s.StateAge = 0f;
@@ -964,8 +980,7 @@ namespace EmpireCraft.Core
                     case RtsUnitAction.SortieEngage:
                         if (primaryTarget == null || !primaryTarget.IsAlive)
                         {
-                            s.Action = RtsUnitAction.SortieFallback;
-                            s.TargetX = s.HomeX; s.TargetZ = s.HomeZ;
+                            RecallUnit(s);
                             break;
                         }
                         s.TargetUnitId = primaryTarget.UnitId;
@@ -1002,6 +1017,17 @@ namespace EmpireCraft.Core
 
                     case RtsUnitAction.SortieFallback:
                     case RtsUnitAction.Routing:
+                        s.TargetUnitId = -1;
+                        if (s.TargetX != s.HomeX || s.TargetZ != s.HomeZ)
+                        {
+                            // Align on the arch before turning down its narrow passage.
+                            if (MoveToward(s, GateOutX, GateOutZ, s.Speed * 1.15f, dt, .01f))
+                            {
+                                s.TargetX = s.HomeX;
+                                s.TargetZ = s.HomeZ;
+                            }
+                            break;
+                        }
                         if (MoveToward(s, s.HomeX, s.HomeZ, s.Speed * 1.15f, dt, 0.35f))
                         {
                             s.Action = RtsUnitAction.Idle;
@@ -1012,8 +1038,8 @@ namespace EmpireCraft.Core
             }
 
             if (SortieActive &&
-                SortieCavalry.Action is RtsUnitAction.Idle or RtsUnitAction.Destroyed or RtsUnitAction.SortieFallback &&
-                SortieInfantry.Action is RtsUnitAction.Idle or RtsUnitAction.Destroyed or RtsUnitAction.SortieFallback)
+                SortieCavalry.Action is RtsUnitAction.Idle or RtsUnitAction.Destroyed or RtsUnitAction.SortieFallback or RtsUnitAction.Routing &&
+                SortieInfantry.Action is RtsUnitAction.Idle or RtsUnitAction.Destroyed or RtsUnitAction.SortieFallback or RtsUnitAction.Routing)
             {
                 SortieActive = false;
                 if (!batteryAlive) TacticalBanner = "守军成功摧毁敌军攻城火炮！";
@@ -1330,6 +1356,7 @@ namespace EmpireCraft.Core
             if (u == null || u.Side != 0 || !u.IsCombatCapable || WinnerSide >= 0 ||
                 float.IsNaN(worldX) || float.IsNaN(worldZ)) return;
             u.OrderOverride = null;
+            ClearMission(u);
             u.TargetX = ClampDomainX(u, worldX);
             u.TargetZ = ClampArenaZ(worldZ);
             u.HasManualMoveOrder = true;
@@ -1347,6 +1374,7 @@ namespace EmpireCraft.Core
                 (EeUnitCatalog.CounterMultiplier(u.EeSpec,t.EeSpec)<=0f ||
                  u.EeSpec.Trajectory==EeWeaponTrajectory.Melee && t.Domain!=u.Domain)) return;
             u.OrderOverride = null;
+            ClearMission(u);
             u.ManualTargetUnitId = targetUnitId;
             u.HasManualMoveOrder = false;
             LastTacticalEvent = $"指令 {u.Name} 集火打击 {t.Name}！";
@@ -1580,6 +1608,8 @@ namespace EmpireCraft.Core
                     StepMoveSteered(u, u.HomeX, u.HomeZ, u.Speed, dt, 0.35f);
                     continue;
                 }
+
+                if (ExecuteMission(u,dt,ref order)) continue;
 
                 // Empire Earth Multi-Epoch / Multi-Domain (Land, Sea, Air & Littoral) Unit Execution!
                 if (u.EeSpec != null)
@@ -2143,7 +2173,7 @@ namespace EmpireCraft.Core
             }
         }
 
-        RtsUnit FindUnit(int id)
+        public RtsUnit FindUnit(int id)
         {
             for (int i = 0; i < Units.Count; i++) if (Units[i].UnitId == id) return Units[i];
             return null;
@@ -2294,7 +2324,9 @@ namespace EmpireCraft.Core
         {
             float dx = tx - u.X, dz = tz - u.Z;
             float dist = (float)Math.Sqrt(dx * dx + dz * dz);
-            if (dist <= stopDist || u.OrderOverride==RtsTacticalOrder.Hold && u.Action!=RtsUnitAction.Routing) return;
+            if (dist <= stopDist || u.Action!=RtsUnitAction.Routing &&
+                (u.OrderOverride==RtsTacticalOrder.Hold || u.HasObjective && Autonomous(u) &&
+                    u.Mission is FieldTask.Brace or FieldTask.Reserve && !HasEnemyWithin(u,2.12f))) return;
             float dirX = dx / dist, dirZ = dz / dist;
 
             // Gentle separation from nearby allied regiments (prevents blobbing)

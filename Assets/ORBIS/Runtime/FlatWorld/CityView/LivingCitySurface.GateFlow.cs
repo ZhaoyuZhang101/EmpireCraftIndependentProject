@@ -7,7 +7,6 @@ namespace Orbis.Flat
     {
         readonly List<GatePassage> reservationsAtGates=new(16);
         readonly CityPoint[] patrolPositions=new CityPoint[5];
-        readonly float[] patrolHolds=new float[5];
         readonly List<(LivingCitySurface owner,GatePassage gate)> adjacentDoors=new(4);
         int patrolMask;
 

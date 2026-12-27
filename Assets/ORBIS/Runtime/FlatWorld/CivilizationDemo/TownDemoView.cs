@@ -163,10 +163,23 @@ namespace Orbis.Flat
 
         void CreateResidents()
         {
-            people = Child(Root, "居民");
-            Actors = new HanTownVillager[Town.People.Length];
-            residentShadows = new TownBuildingShadows.Caster[Actors.Length];
-            for (int i = 0; i < Actors.Length; i++)
+            // Census changes append or park the tail of the roster. Keep the
+            // surviving actors, their strides and the ongoing siege intact.
+            if (!people) people = Child(Root, "居民");
+            var actors = Actors;
+            int oldCount = actors?.Length ?? 0, count = Town.People.Length;
+            for (int i = count; i < oldCount; i++)
+            {
+                actors[i].ClearWallPose();
+                Show(actors[i].gameObject, false);
+                Object.Destroy(actors[i].gameObject);
+            }
+            System.Array.Resize(ref actors, count);
+            Actors = actors;
+            System.Array.Resize(ref residentShadows, count);
+            System.Array.Resize(ref guardSteps, count);
+            worksite?.Dispose(); worksite = null;
+            for (int i = oldCount; i < count; i++)
             {
                 Actors[i] = HanTownVillager.Create(people, Town.People[i].Index, Site.Family, Site.Key);
                 Actors[i].gameObject.name = Town.People[i].Name;
@@ -193,7 +206,7 @@ namespace Orbis.Flat
                 people.gameObject.SetActive(false);
                 Object.Destroy(people.gameObject);
             }
-            people = null; Actors = null; residentShadows = null;
+            people = null; Actors = null; residentShadows = null; guardSteps = null;
             worksite?.Dispose(); worksite = null;
         }
 
@@ -218,7 +231,8 @@ namespace Orbis.Flat
         public void Refresh(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows, Camera camera, float tickRemainder,
             float crowdDelta = 0)
         {
-            if (Actors != null && (!detailed || Actors.Length != Town.People.Length)) ReleaseResidents(detailed);
+            if (Actors != null && (!detailed || observedResident != null && Town.People.Length > 0 &&
+                observedResident != Town.People[0])) ReleaseResidents(detailed);
             InDetail = detailed;
             // The district advances A* at 20 Hz. Its fractional clock keeps HanRT's 60 Hz
             // poses and the cannon flight in phase between district updates, including pause.
@@ -228,7 +242,7 @@ namespace Orbis.Flat
             expansion.Refresh(nav, detailed, shadows);
             bool civicLife = !Town.PioneerFounded || Town.HasCompletedTownHall;
             nightLife.Refresh(nav, detailed && civicLife, running, shadows, crowdDelta);
-            if (detailed && Actors == null) CreateResidents();
+            if (detailed && (Actors == null || Actors.Length != Town.People.Length)) CreateResidents();
             if (people && people.gameObject.activeSelf != detailed) people.gameObject.SetActive(detailed);
             float pixelsPerMetre = nav.PixelsPerTile * tilesPerMetre;
             float compactBlend = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(1.55f, 2.35f, pixelsPerMetre));
@@ -322,39 +336,63 @@ namespace Orbis.Flat
             worksite?.SetVisible(detailed);
             if (!detailed) return;
             if (running) labourClock += crowdDelta;
+            float guardDelta = running ? Mathf.Min(.2f, crowdDelta) : 0;
+            guardClock += guardDelta;
+            for (int i = 0; i < Actors.Length; i++)
+            {
+                var p = Town.People[i];
+                if (Actors[i].GuardRole != p.DisplayGuardRole) Actors[i].SetGuardRole(p.DisplayGuardRole);
+                if (p.HiddenInside || p.DisplayGuardRole == TownGuardRole.Civilian) { guardSteps[i] = default; continue; }
+                guardSteps[i].Sample(new Vector3(p.Position.x, p.WallHeight, p.Position.y), p.Facing, guardDelta, tickRemainder);
+            }
             ResolveCrewDisplayPositions();
             if (civicLife) DrawCrowd(nav, camera, running ? crowdDelta : 0);
             worksite.Draw(nav);
             DrawVolley(nav, shadows, camera);
             DrawSiegeSortie(nav, running, shadows, camera);
-            int atBreach = DrawBreachOpponents(nav, running, shadows);
-            int atParapet = DrawWallOpponents(nav, running, shadows);
+            int atBreach = DrawBreachOpponents(nav, guardDelta, tickRemainder, shadows);
+            int atParapet = DrawWallOpponents(nav, shadows);
             for (int i = 0; i < Actors.Length; i++)
             {
                 var person = Town.People[i];
                 var actor = Actors[i];
                 if (person.HiddenInside) { actor.ClearWallPose(); Show(actor.gameObject, false); continue; }
-                var location = Site.Offset(person.WallGuardSection < 0 && i < crewDisplayActive.Length && crewDisplayActive[i] ? crewDisplayPos[i] : person.Position);
+                bool guard = actor.GuardRole != TownGuardRole.Civilian;
                 bool raised = person.WallGuardSection >= 0;
+                Vector2 chart = guard ? guardSteps[i].Chart : !raised && crewDisplayActive[i] ? crewDisplayPos[i] : person.Position;
+                var location = Site.Offset(chart);
+                Vector3 ground = default;
+                Quaternion survey = default;
+                bool surveyed = raised && nav.TryTownSurface(location, out ground, out survey);
                 if (raised)
                 {
-                    if (!fortifications.TryWallPoint(person.WallGuardSection, person.Position, person.WallHeight, out var feet, out var wallFrame))
+                    float height = guard ? guardSteps[i].Foot.y : person.WallHeight;
+                    if (!fortifications.TryWallPoint(person.WallGuardSection, chart, height, out var feet, out var wallFrame))
                     {
                         actor.ClearWallPose(); Show(actor.gameObject, false); continue;
+                    }
+                    // The street follows terrain triangles while the stair
+                    // uses the wall's foundation. Join both at the first tread.
+                    if (surveyed && height < .38f)
+                    {
+                        float rise = Mathf.SmoothStep(0, 1, height / .38f);
+                        var street = ground + survey * Vector3.up * ((.025f + height) * Site.Scale);
+                        feet = Vector3.Lerp(street, feet, rise);
+                        wallFrame = Quaternion.Slerp(survey, wallFrame, rise);
                     }
                     SetFooting(actor.transform, feet, wallFrame);
                 }
                 else if (!Place(actor.transform, nav, location, Site.Scale)) continue;
-                if (actor.GuardRole != person.DisplayGuardRole) actor.SetGuardRole(person.DisplayGuardRole);
                 var frameNorth = actor.transform.forward;
-                if (person.Facing.sqrMagnitude > .0001f)
-                    actor.transform.rotation *= Quaternion.Euler(0, Mathf.Atan2(person.Facing.x, person.Facing.y) * Mathf.Rad2Deg, 0);
+                if (guard || person.Facing.sqrMagnitude > .0001f)
+                    actor.transform.rotation *= Quaternion.Euler(0, guard ? guardSteps[i].Yaw : Bearing(person.Facing), 0);
                 bool contact = person.WallFighting && person.WallSide == Town.WallContactSide &&
                     (uint)person.WallSlot < TownWallWalk.SlotsPerSide && (atParapet & 1 << person.WallSlot) != 0;
                 bool breach = person.BreachFighting && (uint)person.BreachPost < TownBreachApproach.Slots && (atBreach & 1 << person.BreachPost) != 0;
                 if (!breach && !contact)
                 {
-                    if (person.Working && !person.Walking && actor.GuardRole==TownGuardRole.Civilian && person.Age>=16)
+                    if (guard) actor.SetMarch(person.Walking || guardSteps[i].InTransit ? 1f : 0f, guardClock);
+                    else if (person.Working && !person.Walking && person.Age>=16)
                         actor.SetLabour(TaskAt(person),labourClock+i*.379f);
                     else actor.SetMotion(running && person.Walking ? 1f : 0f, false);
                 }
@@ -362,7 +400,7 @@ namespace Orbis.Flat
                     person.Task == TownSettlement.Activity.Guard && person.AtPost && !person.WallFighting && !person.BreachFighting);
                 var radial = GeographicUp(location);
                 actor.SetMapFooting(raised || nav.IsAtlas ? radial : Vector3.zero, nav.IsAtlas ? frameNorth : Vector3.zero);
-                if (raised && nav.TryTownSurface(location, out var ground, out var survey))
+                if (surveyed)
                     shadows.DrawResident(ref residentShadows[i], actor, radial, TownBuildingShadows.TerrainPlane(actor.transform, ground, survey * Vector3.up, Site.Scale));
                 else if (!raised) shadows.DrawResident(ref residentShadows[i], actor, radial);
             }

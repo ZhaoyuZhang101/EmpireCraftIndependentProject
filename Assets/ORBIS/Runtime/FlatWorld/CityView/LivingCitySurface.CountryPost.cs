@@ -6,7 +6,6 @@ namespace Orbis.Flat
     internal sealed partial class LivingCitySurface
     {
         readonly Mesh[] postModels=new Mesh[2];
-        readonly TownCrowdResident[] postOfficers=new TownCrowdResident[4];
         internal int PostUniforms {get;private set;}
         Mesh postLantern;
         internal int PostAttendants {get;private set;}
@@ -17,7 +16,6 @@ namespace Orbis.Flat
         void ReleaseCountryPost()
         {
             for(int i=0;i<postModels.Length;i++){ReleaseModel(postModels[i]);postModels[i]=null;}
-            Array.Clear(postOfficers,0,postOfficers.Length);
             ReleaseModel(postLantern);postLantern=null;
             PostAttendants=0;
             PostVisible=PostLampOn=false;
@@ -89,7 +87,10 @@ namespace Orbis.Flat
                 // A relief needs its own recorded soldier. A lone guard
                 // cannot meet another copy of himself on the stairs.
                 if(shift!=PostShift && (shift%posts)==(PostShift%posts))return;
-                var member=duty[nextGuard+shift%posts];
+                var member=ClaimWatch(WatchDuty.Country,post.Centre,shift%posts);
+                var watch=WatchTrack(member,WatchDuty.Country,centre);
+                if(watch.Placed)travel=Mathf.MoveTowards(watch.Travel,travel,streetDelta*.12f);
+                watch.Travel=travel;
                 const float climb=.84f;
                 var a=new Vector3(-.97f,.069f,-9.56f);
                 var b=new Vector3(-1.38f,.16f,-2.62f);
@@ -111,14 +112,14 @@ namespace Orbis.Flat
                 dir.y=0;
                 var facing=moving?Quaternion.LookRotation(departing?-dir:dir):
                     Quaternion.Euler(0,176+Mathf.Sin(t*.61f+shift)*28,0);
-                var model=transform*Matrix4x4.TRS(pos,facing,Vector3.one);
+                if(electric)watch.Crew??=new TownCrowdResident("巡查员",TownCrowdResident.Hash((uint)Uniform(member)),
+                    TownProfession.Scholar,false,true);
+                var model=PlaceWatch(member,ref watch,transform.MultiplyPoint3x4(pos),rot*facing*Vector3.forward,3.2f);
+                moving=watch.Moving;
                 bool torch=dark && !electric;
                 if(electric)
                 {
-                    uint id=TownCrowdResident.Hash((uint)Uniform(member));
-                    if(postOfficers[shift]?.Appearance!=id)
-                        postOfficers[shift]=new TownCrowdResident("巡查员",id,TownProfession.Scholar,false,true);
-                    var officer=postOfficers[shift];
+                    var officer=watch.Crew;
                     militaryFigures.Add((member,model.MultiplyPoint3x4(Vector3.zero),"郊外哨所"));
                     officer.Motion=moving?TownStreetMotion.Walk:TownStreetMotion.Idle;
                     officer.AtNight=dark;
@@ -127,7 +128,7 @@ namespace Orbis.Flat
                 }
                 else
                 {
-                    Soldier(member,model,"郊外哨所",torch,moving?"walk":null,t+shift*.73f);
+                    Soldier(member,model,"郊外哨所",torch,moving?"walk":null,moving?watch.Walk:t+shift*.73f);
                     actors.SentryRain(model,torch,site.Key*4+shift);
                 }
                 if(torch)
@@ -138,10 +139,12 @@ namespace Orbis.Flat
                 }
                 PostAttendants++;
             }
-            const double period=.25;
+            // The 19 m stair and approach used to fit in 1.25 seconds.
+            // Leave ten normal-speed seconds for the relief to walk them.
+            const double period=2;
             // During the brief overlap the old watch yields the landing to
             // the new one instead of placing both figures on the same spot.
-            Guard(PostShift,age<period*.18f?.87f+.13f*(float)(age/(period*.18)):1,false);
+            Guard(PostShift,posts>1 && age<period*.18f?.87f+.13f*(float)(age/(period*.18)):1,false);
             if(age<period)Guard((PostShift+3)&3,1-(float)(age/period),true);
             else if(age>6-period)Guard((PostShift+1)&3,.87f*(float)((age+period-6)/period),false);
         }

@@ -87,9 +87,10 @@ namespace Orbis.Flat
                 float phase=Mathf.Repeat(t+.24f*i+12,2f)/2f;
                 float load=Mathf.Sin(Mathf.PI*Mathf.Clamp01((phase-.26f)/.70f));
                 var feet=at+heading*new Vector3(side*(1.66f-.34f*load),.045f,i==0?-.72f:.28f);
-                var pose=heading*Quaternion.Euler(13*load,-side*(66+12*i),0);
-                var model=Matrix4x4.TRS(feet,pose,Vector3.one);
-                militaryFigures.Add((who,feet,Exercising?"操机演练":powder?"火炮装填":"投石机绞盘"));
+                var facing=heading*Quaternion.Euler(0,-side*(66+12*i),0);
+                var watch=WatchTrack(who,WatchDuty.Battery,at);
+                var model=PlaceWatch(who,ref watch,feet,facing*Vector3.forward,1.2f,13*load);
+                militaryFigures.Add((who,watch.Feet,Exercising?"操机演练":powder?"火炮装填":"投石机绞盘"));
                 actors.Soldier(model,who.Attacking?artilleryFamily:null,false,load>.02f?"atk1":"guard",
                     Mathf.Clamp01((phase-.26f)/.70f),Uniform(who),true);
                 BatteryCrewCount++;
@@ -130,8 +131,17 @@ namespace Orbis.Flat
 
         void ReadBattery()
         {
-            if(Exercising || districtOwner!=null || site.City==null || streetTime<nextSiegeRead)return;
+            if(Exercising || districtOwner!=null || site.City==null)return;
             float now=streetTime;
+            if(now<nextSiegeRead)
+            {
+                // Shots may be polled. Live crew must leave immediately if
+                // their company is destroyed, withdrawn or no longer hostile.
+                if(operators.Count>0 && batterySection>=0 && now-shotStart<13f)
+                    TownWallDefense.BatteryRoll(site.City,site.Key,site.Tile,batteryRealm,batterySection/5,
+                        operators,2,company);
+                return;
+            }
             nextSiegeRead=now+.24f;
             var world=site.City.World;
             if(world!=batteryWorld || witnessedMonth!=world.Month)

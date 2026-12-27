@@ -85,6 +85,12 @@ namespace Orbis.Flat
             public bool OnScreen;
             public Realm LastRealm;
             public CorpsData LastCorps;
+            public MapMotion Motion;
+            public int LastTile;
+            public int ViaTile;
+            public CampaignRetreat Route;
+            public float RouteDistance;
+            public float Gait;
         }
 
         const int MaxPhalanxModels = 15;
@@ -100,7 +106,7 @@ namespace Orbis.Flat
         readonly List<GameObject> clashVfxPool = new List<GameObject>();
         int clashVfxCursor;
         readonly Dictionary<long, ArmyVisual> visuals = new Dictionary<long, ArmyVisual>();
-        readonly List<long> staleIds = new List<long>();
+        float animationTime;
         readonly List<(Realm realm, CorpsData corps, int tile)> activeCorps = new List<(Realm, CorpsData, int)>();
         readonly Dictionary<int, int> tileSlotCounts = new Dictionary<int, int>();
         readonly Dictionary<int, int> tileSlotCursor = new Dictionary<int, int>();
@@ -182,16 +188,13 @@ namespace Orbis.Flat
                 {
                     var sim=contact.Simulation;
                     if (InspectedFieldBattleKey==sim.Key) encountersByKey[sim.Key]=Project(contact);
-                    var r=contact.Retreat;
-                    if (r==null) continue;
-                    activeRouts[r.Corps.id]=new MapRoutState
-                    {
-                        CorpsId=r.Corps.id, BattleKey=sim.Key, Battle=sim, Route=r, LoserCorps=r.Corps,
-                        LoserRealm=r.Realm, StartTile=r.Path[0], TargetTile=r.Destination,
-                        TargetCity=r.Refuge, Duration=r.DurationDays, StartLoc=TileLocation(r.Path[0]),
-                        TargetLoc=TileLocation(r.Destination)
-                    };
+                    if (contact.Retreat != null) ProjectRetreat(contact.Retreat, sim);
                 }
+                // Saves restore the active withdrawals, not the transient list
+                // of recent battle reports. The report list can also roll over.
+                foreach (var route in book.Retreats)
+                    if (!activeRouts.TryGetValue(route.Corps.id, out var old) || old.Route != route)
+                        ProjectRetreat(route, null);
                 foreach (var contact in book.Active)
                 {
                     var projected=Project(contact);
@@ -210,6 +213,17 @@ namespace Orbis.Flat
                 r.Completed=r.Route.Complete;
                 r.EnteredCity=r.Route.Sheltered;
             }
+        }
+
+        void ProjectRetreat(CampaignRetreat route, Ck3BattleSimulation battle)
+        {
+            activeRouts[route.Corps.id] = new MapRoutState
+            {
+                CorpsId=route.Corps.id, BattleKey=battle?.Key ?? -1, Battle=battle, Route=route,
+                LoserCorps=route.Corps, LoserRealm=route.Realm, StartTile=route.Path[0],
+                TargetTile=route.Destination, TargetCity=route.Refuge, Duration=route.DurationDays,
+                StartLoc=TileLocation(route.Path[0]), TargetLoc=TileLocation(route.Destination)
+            };
         }
 
         public static void SyncCk3ToEncounterAndCorps(FieldBattleEncounter b)
@@ -234,7 +248,8 @@ namespace Orbis.Flat
             unit = null;
             formationName = "";
             taskLabel = "";
-            if (SelectedCorpsId < 0 || !visuals.TryGetValue(SelectedCorpsId, out var vis) || vis.LastCorps == null || vis.LastRealm == null || !vis.LastRealm.Alive)
+            if (SelectedCorpsId < 0 || !visuals.TryGetValue(SelectedCorpsId, out var vis) || vis.LastCorps == null ||
+                vis.LastCorps.embarked || vis.LastCorps.strength < 1 || vis.LastRealm == null || !vis.LastRealm.Alive)
                 return false;
             var corps = vis.LastCorps;
             var realm = vis.LastRealm;
@@ -327,7 +342,8 @@ namespace Orbis.Flat
             TownBuildingShadows shadows,
             PlanetLocation center,
             float visibleRadius,
-            float time,
+            double mapMonth,
+            float motionDt,
             bool suppressForCloseView,
             bool showLabels,
             Action<FieldBattleEncounter> onOpenFieldBattle,
@@ -339,6 +355,10 @@ namespace Orbis.Flat
             VisibleArmyCount = 0;
             ActiveMapClashCount = 0;
             clashVfxCursor = 0;
+            // The wide strategic pass can run for hours without advancing the
+            // town animation clock. Give both map passes the same pausable time.
+            animationTime += motionDt;
+            float time = animationTime;
 
             if (empire == null || !nav || !camera || suppressForCloseView)
             {
@@ -388,8 +408,30 @@ namespace Orbis.Flat
 
                 // Determine battle clash or active post-battle rout state!
                 bool inFieldBattle = TryGetFieldBattleForCorps(corps.id, out var clashEnc, out bool isClashAttacker);
-                bool isRouting = activeRouts.TryGetValue(corps.id, out var rout) && !rout.Completed;
+                bool isRouting = activeRouts.TryGetValue(corps.id, out var rout) && !rout.Completed &&
+                    rout.LoserCorps == corps && !inFieldBattle;
                 bool shelteredInCity = rout != null && rout.Completed && rout.EnteredCity && corps.zone_id == rout.TargetTile;
+                bool continuous = visuals.TryGetValue(corps.id, out var prior) && prior.Motion.Ready &&
+                    ReferenceEquals(prior.LastCorps, corps) && ReferenceEquals(prior.LastRealm, realm);
+                bool settling = continuous && !inFieldBattle && !hasTarget && prior.Route != null &&
+                    prior.Route.Complete && prior.Route.Destination == tile && prior.RouteDistance < prior.Route.Path.Length - 1;
+                int via = continuous && !inFieldBattle && !isRouting && !settling ? prior.ViaTile : -1;
+                if (continuous && !settling && !isRouting && tile != prior.LastTile)
+                {
+                    // The simulation keeps its last cell even when a deferred
+                    // path consumes multiple steps at once. Follow the bend if
+                    // connected. Never sweep an old marker across a landing.
+                    via = -1;
+                    int previous = corps.previous_zone_id;
+                    if (previous != prior.LastTile)
+                    {
+                        if (corps.landing_zone_id == tile || (uint)previous >= (uint)map.Count ||
+                            !NearbyTiles(prior.LastTile, previous) || !NearbyTiles(previous, tile)) continuous = false;
+                        else if (!inFieldBattle && TownRoadNetwork.Separation(prior.Motion.Position, baseLoc) > tileAngle * .75)
+                            via = previous;
+                    }
+                    else if (!NearbyTiles(prior.LastTile, tile)) continuous = false;
+                }
 
                 // Normal human scale matching real town residents, with readability floor when far out
                 float ppt = Mathf.Max(8f, nav.PixelsPerTile);
@@ -405,19 +447,30 @@ namespace Orbis.Flat
 
                 var loc = baseLoc;
                 float headingDeg = 0f;
+                float along = 0;
                 bool activeClashMelee = false;
 
-                if (isRouting)
+                var withdrawal = isRouting ? rout.Route : settling ? prior.Route : null;
+                if (withdrawal != null)
                 {
                     // Follow the same connected land path as the simulation, including bends.
-                    var path=rout.Route.Path;
-                    float along=rout.Progress*(path.Length-1);
+                    var path=withdrawal.Path;
+                    // Retreat progress already includes committed fractional days.
+                    // Fill only the short interval until the next economy update.
+                    double pending = Math.Clamp(mapMonth * EmpireRunner.DaysPerMonth - currentBook.CurrentDay, 0, .25);
+                    along = Mathf.Clamp01(withdrawal.Progress + (float)(pending / withdrawal.DurationDays)) * (path.Length-1);
+                    if (continuous && prior.Route == withdrawal)
+                        along = Mathf.MoveTowards(prior.RouteDistance, along, motionDt * 1.1f);
+                    else if (continuous && isRouting && along > 1)
+                        along = 0;
                     int leg=Math.Min((int)along,path.Length-1);
                     var next=TileLocation(path[Math.Min(leg+1,path.Length-1)]);
                     loc=LerpLoc(TileLocation(path[leg]),next,along-leg);
                     targetLoc=next;
                     hasTarget=leg<path.Length-1;
-                    if (hasTarget) headingDeg=BearingDeg(loc,next);
+                    if (hasTarget) headingDeg=BearingDeg(TileLocation(path[leg]),next);
+                    else if (leg > 0) headingDeg=BearingDeg(TileLocation(path[leg-1]),next);
+                    else if (continuous) headingDeg=prior.Motion.Heading;
                 }
                 else if (inFieldBattle)
                 {
@@ -450,12 +503,22 @@ namespace Orbis.Flat
                 }
                 else
                 {
-                    // Interpolate slight progress toward target tile while marching
-                    if (hasTarget && corps.march_progress > 0.02f && (corps.task == "march" || corps.task == "attack" || corps.task == "retreat"))
+                    // Follow a confirmed edge. Never scale a per-edge fraction by
+                    // the distance to the final order (possibly across an ocean).
+                    if (hasTarget && CorpsSystem.TryMapMarchLeg(corps, mapMonth, out int from, out int to, out float fraction))
                     {
-                        float frac = Mathf.Clamp(corps.march_progress * 0.42f, 0f, 0.42f);
-                        loc = LerpLoc(baseLoc, targetLoc, frac);
+                        var legStart = TileLocation(from);
+                        targetLoc = TileLocation(to);
+                        loc = LerpLoc(legStart, targetLoc, fraction);
+                        headingDeg = BearingDeg(legStart, targetLoc);
+                        along = from == tile ? fraction : 1f;
                     }
+                    else if (hasTarget)
+                        headingDeg = BearingDeg(baseLoc, targetLoc);
+                    else if ((uint)corps.previous_zone_id < (uint)map.Count && corps.previous_zone_id != tile &&
+                        NearbyTiles(corps.previous_zone_id, tile))
+                        headingDeg = BearingDeg(TileLocation(corps.previous_zone_id), baseLoc);
+                    else if (continuous) headingDeg = prior.Motion.Heading;
 
                     // Separate stacked armies slightly on the same tile
                     int totalOnTile = tileSlotCounts[tile];
@@ -464,18 +527,31 @@ namespace Orbis.Flat
                     if (totalOnTile > 1)
                     {
                         float angleOff = (slotIdx / (float)totalOnTile) * Mathf.PI * 2f + 0.35f;
-                        double radOff = tileAngle * 0.24;
+                        double radOff = tileAngle * 0.24 * (1 - along);
                         loc = new PlanetLocation(
                             loc.Longitude + Math.Cos(angleOff) * radOff / Math.Max(0.25, Math.Cos(loc.Latitude)),
-                            Math.Max(-1.45, Math.Min(1.45, loc.Latitude + Math.Sin(angleOff) * radOff)));
+                            Math.Clamp(loc.Latitude + Math.Sin(angleOff) * radOff, -Math.PI * .5, Math.PI * .5));
                     }
-
-                    if (hasTarget)
-                        headingDeg = BearingDeg(loc, targetLoc);
-                    else if (corps.previous_zone_id >= 0 && corps.previous_zone_id != tile && (uint)corps.previous_zone_id < (uint)map.Count)
-                        headingDeg = BearingDeg(TileLocation(corps.previous_zone_id), loc);
+                    if (via >= 0)
+                    {
+                        var waypoint = TileLocation(via);
+                        if (TownRoadNetwork.Separation(prior.Motion.Position, waypoint) < tileAngle * 1e-6)
+                        {
+                            via = via == tile ? -1 : tile;
+                            waypoint = baseLoc;
+                        }
+                        if (via >= 0)
+                        {
+                            loc = targetLoc = waypoint;
+                            headingDeg = BearingDeg(prior.Motion.Position, waypoint);
+                        }
+                    }
                 }
 
+                var motion = continuous ? prior.Motion : default;
+                motion.Sample(loc, headingDeg, motionDt, tileAngle);
+                loc = motion.Position;
+                headingDeg = motion.Heading;
                 if (TownRoadNetwork.Separation(center, loc) > visibleRadius + tileAngle * 6f) continue;
 
                 // Position on planet surface (supports both Local Surface & Globe!)
@@ -489,6 +565,11 @@ namespace Orbis.Flat
                 vis.SeenThisFrame = true;
                 vis.LastRealm = realm;
                 vis.LastCorps = corps;
+                vis.Motion = motion;
+                vis.LastTile = tile;
+                vis.ViaTile = via;
+                vis.Route = withdrawal;
+                vis.RouteDistance = along;
 
                 Quaternion facingRot = surfaceRot * Quaternion.Euler(0f, headingDeg, 0f);
                 if (!vis.Root.gameObject.activeSelf) vis.Root.gameObject.SetActive(true);
@@ -500,7 +581,9 @@ namespace Orbis.Flat
                 vis.ActivePhalanxCount = showModels;
                 vis.LastTier = phalanx.Tier;
 
-                bool marching = !inFieldBattle && (isRouting || (hasTarget && (corps.task == "march" || corps.task == "attack" || corps.task == "retreat")));
+                if (!continuous || motionDt > 0)
+                    vis.Gait = inFieldBattle ? (activeClashMelee ? 1.38f : .95f)
+                        : !motion.Moving ? 0f : isRouting ? 1.85f : 1f;
                 var geographic = PlanetCoordinateSystem.SurfaceNormal(loc);
                 var geoUp = new Vector3((float)geographic.X, (float)geographic.Y, (float)geographic.Z);
                 for (int s = 0; s < vis.Figures.Length; s++)
@@ -511,6 +594,7 @@ namespace Orbis.Flat
                         if (figure.activeSelf) figure.SetActive(false);
                         continue;
                     }
+                    bool keepSlot = continuous && figure.activeSelf;
                     if (!figure.activeSelf) figure.SetActive(true);
                     int slot = showModels < phalanx.ModelCount && showModels > 1
                         ? Mathf.RoundToInt(s * (phalanx.ModelCount - 1f) / (showModels - 1)) : s;
@@ -539,7 +623,16 @@ namespace Orbis.Flat
                         dep += lungeFwd;
                     }
                     float flightHeight = vis.Order.Domain == EeDomain.Air ? 1.42f : 0f;
-                    figure.transform.SetLocalPositionAndRotation(new Vector3(lat, flightHeight, dep), Quaternion.Euler(0f, extraYaw, 0f));
+                    var slotPosition = new Vector3(lat, flightHeight, dep);
+                    var slotRotation = Quaternion.Euler(0f, extraYaw, 0f);
+                    if (keepSlot)
+                    {
+                        // Surviving models retain their slots through strength
+                        // thresholds, rout and regrouping instead of popping rows.
+                        slotPosition = Vector3.MoveTowards(figure.transform.localPosition, slotPosition, 5f * motionDt);
+                        slotRotation = Quaternion.RotateTowards(figure.transform.localRotation, slotRotation, 200f * motionDt);
+                    }
+                    figure.transform.SetLocalPositionAndRotation(slotPosition, slotRotation);
                     if (vis.Soldiers == null)
                     {
                         TownArchitecture.SetBuildProgress(figure, 1f, geoUp);
@@ -553,14 +646,14 @@ namespace Orbis.Flat
                         vis.Order.Trajectory == EeWeaponTrajectory.Melee)
                         soldier.SetWallPose(false, Mathf.Repeat(time * 1.25f + s * 0.27f, 1f));
                     else
-                        soldier.SetMotion(isRouting ? 1.85f : inFieldBattle ? (activeClashMelee ? 1.38f : .95f) : marching ? 1f : 0f,
-                            !isRouting && inFieldBattle && activeClashMelee);
+                        soldier.SetMarch(vis.Gait, time);
                     if (shadows != null && !nav.IsGlobe)
                         shadows.DrawResident(ref vis.Shadows[s], soldier, geoUp);
                 }
 
                 // Swap standard banner to tattered drooping white rout flag when fleeing!
                 float bannerBack = -(phalanx.Rows * phalanx.DepthSpacing * 0.5f + 0.55f);
+                if (continuous) bannerBack = Mathf.MoveTowards(vis.BannerGo.transform.localPosition.z, bannerBack, 5f * motionDt);
                 vis.BannerGo.transform.localPosition = new Vector3(0f, 0f, bannerBack);
                 if (vis.BannerFilter)
                 {
@@ -713,13 +806,20 @@ namespace Orbis.Flat
             }
 
             // Retire unseen visuals
-            staleIds.Clear();
             foreach (var pair in visuals)
                 if (!pair.Value.SeenThisFrame)
-                    pair.Value.Root.gameObject.SetActive(false);
+                {
+                    var v = pair.Value;
+                    v.Motion = default;
+                    v.Route = null;
+                    v.OnScreen = false;
+                    if (v.Root.gameObject.activeSelf) v.Root.gameObject.SetActive(false);
+                    // Arrows use world vertices and are siblings of the phalanx.
+                    if (v.ArrowGo.activeSelf) v.ArrowGo.SetActive(false);
+                }
 
             // Draw 3D Naval Fleets on Ocean Tiles + Fleet Shields
-            DrawFleets(empire, nav, camera, hud, center, visibleRadius, time, showLabels);
+            DrawFleets(empire, nav, camera, hud, center, visibleRadius, time, motionDt, showLabels);
 
             // 6. Pin clickable CK3 Battle & Siege Map Badges (clicking zooms straight into live Total War 3D battle!)
             if (showLabels && hud != null)
@@ -818,11 +918,17 @@ namespace Orbis.Flat
             return false;
         }
 
+        bool NearbyTiles(int a, int b)
+        {
+            int dx = Math.Abs(a % map.Width - b % map.Width);
+            return Math.Min(dx, map.Width - dx) <= 1 && Math.Abs(a / map.Width - b / map.Width) <= 1;
+        }
+
         static float BearingDeg(PlanetLocation from, PlanetLocation to)
         {
             var lf = PlanetCoordinateSystem.LocalFrame(from, default, 1);
             var dir = lf.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(to));
-            if (dir.X * dir.X + dir.Y * dir.Y <= 1e-10) return 90f;
+            if (dir.X * dir.X + dir.Y * dir.Y <= 1e-20) return 90f;
             return (float)Math.Atan2(dir.X, dir.Y) * Mathf.Rad2Deg;
         }
 
@@ -834,7 +940,7 @@ namespace Orbis.Flat
             double cosLat = Math.Max(0.25, Math.Cos(origin.Latitude));
             return new PlanetLocation(
                 origin.Longitude + dEast / cosLat,
-                Math.Max(-1.45, Math.Min(1.45, origin.Latitude + dNorth)));
+                Math.Clamp(origin.Latitude + dNorth, -Math.PI * .5, Math.PI * .5));
         }
 
         void EmitClashVfx(Mesh mesh, Material mat, Vector3 pos, Quaternion rot, float scale)
@@ -993,6 +1099,14 @@ namespace Orbis.Flat
             v.RealmRgb = rgb;
         }
 
+        // Mesh.Set* copies each ribbon, so all marching armies can share these buffers.
+        const int ArrowSegments = 12;
+        readonly Vector3[] arrowPoints = new Vector3[ArrowSegments + 1];
+        readonly Vector3[] arrowNormals = new Vector3[ArrowSegments + 1];
+        readonly List<Vector3> arrowVertices = new List<Vector3>(192);
+        readonly List<Color32> arrowColors = new List<Color32>(192);
+        readonly List<int> arrowTriangles = new List<int>(960);
+
         void UpdateDirectionArrow(ArmyVisual vis, FlatScrollNavigator nav, PlanetLocation from, PlanetLocation to, string task, float scale, float time)
         {
             double sep = TownRoadNetwork.Separation(from, to);
@@ -1005,14 +1119,15 @@ namespace Orbis.Flat
             double cap = tileAngle * 3.2;
             PlanetLocation endLoc = sep > cap ? LerpLoc(from, to, (float)(cap / sep)) : to;
 
-            const int segs = 12;
-            var pts = new Vector3[segs + 1];
-            var ups = new Vector3[segs + 1];
+            const int segs = ArrowSegments;
+            var pts = arrowPoints;
+            var ups = arrowNormals;
             for (int i = 0; i <= segs; i++)
             {
                 float t = i / (float)segs;
                 var sample = LerpLoc(from, endLoc, Mathf.Lerp(0.08f, 0.94f, t));
-                if (!TryPlaceOnMap(nav, sample, out pts[i], out _, out ups[i]))
+                if (!TryPlaceOnMap(nav, sample, out pts[i], out _, out ups[i]) ||
+                    i > 0 && nav.IsAtlas && (pts[i] - pts[i - 1]).sqrMagnitude > tileAngle * tileAngle * 9)
                 {
                     if (vis.ArrowGo.activeSelf) vis.ArrowGo.SetActive(false);
                     return;
@@ -1038,9 +1153,12 @@ namespace Orbis.Flat
             float headOutW = scale * 1.12f;
             float pulse = Mathf.Repeat(time * 0.92f, 1f);
 
-            var verts = new List<Vector3>(segs * 8 + 20);
-            var cols = new List<Color32>(segs * 8 + 20);
-            var tris = new List<int>(segs * 24 + 24);
+            var verts = arrowVertices;
+            var cols = arrowColors;
+            var tris = arrowTriangles;
+            verts.Clear();
+            cols.Clear();
+            tris.Clear();
 
             int shaftEnd = segs - 2;
             float yOut = scale * 0.14f;
@@ -1335,10 +1453,14 @@ namespace Orbis.Flat
 
         static bool TryPlaceOnMap(FlatScrollNavigator nav, PlanetLocation loc, out Vector3 position, out Quaternion rotation, out Vector3 radialUp)
         {
-            var n = PlanetCoordinateSystem.SurfaceNormal(loc);
-            radialUp = new Vector3((float)n.X, (float)n.Y, (float)n.Z);
+            radialUp = default;
             if (!nav.IsGlobe && nav.TryTownSurface(loc, out position, out rotation))
+            {
+                // Geographic up is for lighting. Lifts and ribbon widths must
+                // follow the actual tilted terrain in the current projection.
+                radialUp = rotation * Vector3.up;
                 return true;
+            }
             // Globe fallback: place right on the visible side of the sphere!
             if (nav.IsGlobe && nav.TryProjectLocationToScreen(loc, out _))
             {
@@ -1356,14 +1478,6 @@ namespace Orbis.Flat
             return false;
         }
 
-        static PlanetLocation LerpLoc(PlanetLocation a, PlanetLocation b, float t)
-        {
-            double dLon = b.Longitude - a.Longitude;
-            if (dLon > Math.PI) dLon -= Math.PI * 2.0;
-            if (dLon < -Math.PI) dLon += Math.PI * 2.0;
-            return new PlanetLocation(a.Longitude + dLon * t, a.Latitude + (b.Latitude - a.Latitude) * t);
-        }
-
         internal static uint RealmRgbOf(Realm realm)
         {
             if (realm == null) return 0xC94B38u;
@@ -1374,8 +1488,18 @@ namespace Orbis.Flat
         public void HideAll()
         {
             if (root && root.gameObject.activeSelf) root.gameObject.SetActive(false);
-            foreach (var v in visuals.Values) { v.SeenThisFrame = false; v.OnScreen = false; }
-            foreach (var fv in fleetVisuals.Values) fv.SeenThisFrame = false;
+            foreach (var v in visuals.Values)
+            {
+                v.SeenThisFrame = false;
+                v.OnScreen = false;
+                v.Motion = default;
+                v.Route = null;
+            }
+            foreach (var fv in fleetVisuals.Values)
+            {
+                fv.SeenThisFrame = false;
+                fv.Motion = default;
+            }
             VisibleArmyCount = 0;
             VisibleFleetCount = 0;
             HoveredCorpsId = -1;

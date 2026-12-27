@@ -214,6 +214,7 @@ namespace Orbis.Flat
                 DrawAssault();
                 DrawMunicipalLights();
                 DrawCountryPost();
+                ObserveWatch();
             }
             ProfileStreetPhase("wall-scene");
         }
@@ -260,9 +261,9 @@ namespace Orbis.Flat
             ClearAssault();
             DisposeBattery();
             ClearGarrison();
+            ClearWatchFrame();
             reservationsAtGates.Clear();
             patrolMask=0;
-            Array.Clear(patrolHolds,0,patrolHolds.Length);
             Array.Clear(wallOpenings,0,wallOpenings.Length);
             wallsLost=0;
             rings=entranceWalls=null;

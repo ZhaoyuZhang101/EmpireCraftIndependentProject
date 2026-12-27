@@ -112,7 +112,7 @@ namespace Orbis.Flat
                 if (action=="walk" || action==null)
                 {
                     var clip=assets.Clips[(int)(action=="walk"?Motion.Walk:Motion.Idle)].Playback(1,phase);
-                    pose=TownCrowdResident.SampleClip(clip,detailed && !lit);
+                    pose=TownCrowdResident.SampleClip(clip,true);
                 }
                 else
                 {

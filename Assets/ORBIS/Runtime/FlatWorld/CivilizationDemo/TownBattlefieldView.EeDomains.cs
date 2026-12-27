@@ -77,7 +77,7 @@ namespace Orbis.Flat
                 filters[i] = vehicles[i].GetComponent<MeshFilter>();
             }
 
-            var bMesh = BuildRegimentBannerMesh(u.TeamRgb, u.Side == 0);
+            var bMesh = BuildRegimentBannerMesh(u);
             var bGo = new GameObject($"{u.Name}_军旗") { layer = root.gameObject.layer };
             bGo.transform.SetParent(root, false);
             var bFilter = bGo.AddComponent<MeshFilter>();
@@ -111,6 +111,7 @@ namespace Orbis.Flat
                 UsesVehicles = true,
                 Soldiers = Array.Empty<HanTownVillager>(),
                 Vehicles = vehicles,
+                Engines = u.Domain==EeDomain.Land ? new GroundTrack[maxModels] : null,
                 VehicleFilters = filters,
                 CompactVehicles = true,
                 Sinking = u.Domain==EeDomain.Sea ? new HullLoss[maxModels] : null,
@@ -124,7 +125,7 @@ namespace Orbis.Flat
             };
         }
 
-        void DrawVehicleOrShipRegiment(RtsUnit u, RegimentVisual rv, FlatScrollNavigator nav, TownBuildingShadows shadows)
+        void DrawVehicleOrShipRegiment(RtsUnit u, RegimentVisual rv, FlatScrollNavigator nav, TownBuildingShadows shadows,float played)
         {
             int aliveVis=VisibleEquipment(u,rv);
             u.VisualModels=aliveVis;
@@ -142,6 +143,7 @@ namespace Orbis.Flat
             Vector2 fwd = new Vector2(u.FacingX, u.FacingZ);
             if (fwd.sqrMagnitude < 1e-4f) fwd = u.Side == 0 ? Vector2.right : Vector2.left;
             fwd.Normalize();
+            if(rv.Engines!=null)rv.Ahead=fwd=Wheel(rv.Ahead,fwd,95f,played);
             Vector2 right = new Vector2(-fwd.y, fwd.x);
             float yaw = FieldBearing(fwd.x, fwd.y, u.Z);
 
@@ -182,6 +184,8 @@ namespace Orbis.Flat
 
                 Vector2 pos = rv.Places!=null ? rv.Places[i].Centre :
                     new Vector2(u.X, u.Z) + right * lat + fwd * dep;
+                if(rv.Engines!=null)
+                    pos=rv.Engines[i].Follow(pos,played,Mathf.Clamp(u.Speed*1.55f,3.3f,9.45f));
                 if(recording && u.Domain==EeDomain.Land)
                 {
                     StampWear(pos+right*.55f,.71f,41);
@@ -204,7 +208,7 @@ namespace Orbis.Flat
                     : u.Domain == EeDomain.Air
                         ? Mathf.Sin(Sim.Elapsed * 1.4f + u.UnitId) * 18f
                         : 0f;
-                float recoil = u.MuzzleFlashTimer > 0.08f ? Mathf.Sin((u.MuzzleFlashTimer / 0.30f) * Mathf.PI) * 0.16f : 0f;
+                float recoil = u.MuzzleFlashTimer > 0 ? Mathf.Sin(Mathf.Clamp01(u.MuzzleFlashTimer / .30f) * Mathf.PI) * .16f : 0f;
 
                 Quaternion worldRot = surfRot * Quaternion.Euler(0f, yaw, roll);
                 Vector3 fwdW = worldRot * Vector3.forward;
@@ -218,7 +222,9 @@ namespace Orbis.Flat
 
             // Place standard / flagship pennant (above deck or at formation center)
             Vector2 flagship=rv.Places!=null ? rv.Places[0].Centre : new Vector2(u.X,u.Z);
-            var flagLoc = FormationLocation(u, flagship.x - fwd.x * 0.8f, flagship.y - fwd.y * 0.8f);
+            Vector2 pole=flagship-fwd*.8f;
+            if(rv.Engines!=null)pole=rv.Pennant.Follow(pole,played,9.45f);
+            var flagLoc = FormationLocation(u,pole.x,pole.y);
             if (nav.TryTownSurface(flagLoc, out var fSurf, out var fRot))
             {
                 rv.BannerGo.SetActive(true);

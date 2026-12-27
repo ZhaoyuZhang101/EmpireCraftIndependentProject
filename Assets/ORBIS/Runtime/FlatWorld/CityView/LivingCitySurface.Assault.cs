@@ -204,83 +204,171 @@ namespace Orbis.Flat
             var facing=Quaternion.LookRotation(outwards,Vector3.up);
             float age=streetTime-onset;
             int watches=wallDefenders;
-            int pairs=Mathf.Max(wallAttackers,watches);
-            if(pairs==0)return;
+            if(wallAttackers==0 && watches==0)return;
+            MatchWallFiles(duty,watches,WatchDuty.Wall,at,stairFiles,AssaultWidth);
+            MatchWallFiles(besiegers,wallAttackers,WatchDuty.Storm,at,ladderFiles,AssaultWidth);
             float after=streetTime-breachedAt;
-            for(int i=0;i<pairs;i++)
+            // Match WallPart.Steps (14 treads at .49 m, scaled to .92).
+            // The final stretch on the wall walk must be level. The old
+            // diagonal from ground to parapet cut through the masonry.
+            float footDepth=width*.5f+3.12f+(3.51f+.245f)*.92f;
+            float stairRun=14*.49f*.92f;
+            float stairLength=Mathf.Sqrt(stairRun*stairRun+height*height);
+            float landing=footDepth-stairRun-.27f;
+            float ascent=stairLength+landing;
+            float climbHeight=(height+1.2f)*.91f;
+            float climbTime=Mathf.Max(TownWallEncounter.ClimbSeconds,climbHeight/3.1f);
+            float entry=HasPassage?passage.OutsideDistance(width*.5f+1):0;
+            const float stairSpeed=3.1f,rushSpeed=2.45f,withdrawSpeed=3.9f;
+            Vector3 Stairs(Vector3 pos,float step)
             {
+                Enqueue(Part(WallPart.Steps,tier),Matrix4x4.TRS(
+                    pos-outwards*(width*.5f+3.12f),Quaternion.LookRotation(-outwards,Vector3.up),
+                    new Vector3(.72f,course.Height,.92f)));
+                float rise=Mathf.Min(1,step/stairLength);
+                float depth=footDepth-stairRun*rise-Mathf.Max(0,step-stairLength);
+                return pos-outwards*depth+Vector3.up*(height*rise+.07f);
+            }
+            Vector3 Ladder(Vector3 pos,float fraction)
+            {
+                if(!ladder)ladder=TownArchitecture.WallEncounterLadder();
+                var start=pos+outwards*(width*.5f+1.35f);
+                var end=pos+outwards*(width*.5f+.14f)+Vector3.up*(height+1.2f);
+                var shaft=end-start;
+                var rotation=Quaternion.FromToRotation(Vector3.up,shaft.normalized)*facing;
+                Enqueue(ladder,Matrix4x4.TRS(start,rotation,new Vector3(1,shaft.magnitude/TownArchitecture.LadderLength,1)));
+                return Vector3.Lerp(start,end,fraction*.91f)+outwards*.22f;
+            }
+            for(int i=0;i<AssaultWidth;i++)
+            {
+                int defender=stairFiles[i],attacker=ladderFiles[i];
+                if(defender<0 && attacker<0)continue;
                 float elapsed=TownWallEncounter.LocalSeconds(age,i);
-                var along=edge*((i-(pairs-1)*.5f)*1.42f);
-                var pos=at+along;
+                // Centre-out files keep surviving ladders fixed after losses.
+                float file=(AssaultWidth&1)==0 ? i/2+.5f : (i+1)/2;
+                if((i&1)==0)file=-file;
+                var pos=at+edge*(file*1.42f);
                 if (lastStage<3)
                 {
-                    // The stairs terminate on the actual wall walk. Height, width
-                    // and both landings follow the measured curtain.
-                    var inside=pos-outwards*(width*.5f+3.3f);
-                    float arrive=Mathf.Clamp01((elapsed+.2f)/3.2f);
-                    var guard=Vector3.Lerp(inside,pos-outwards*.27f,arrive);
-                    guard.y=height*arrive+.07f;
-                    if(i<watches)
+                    float step=Mathf.Clamp((elapsed+.2f)*stairSpeed,0,ascent);
+                    float t=Mathf.Clamp01((elapsed-TownWallEncounter.ApproachSeconds)/climbTime);
+                    bool exchange=step>=ascent && t>=1 && attacker>=0 && defender>=0;
+                    if(defender>=0)
                     {
-                        Enqueue(Part(WallPart.Steps,tier),Matrix4x4.TRS(
-                            pos-outwards*(width*.5f+3.12f),Quaternion.LookRotation(-outwards,Vector3.up),
-                            new Vector3(.72f,course.Height,.92f)));
-                        bool atTop=TownWallEncounter.AtParapet(age,i);
-                        if(atTop && i<wallAttackers && Mathf.Repeat(TownWallEncounter.StrikePhase(age,i)-.42f,1)
-                            *TownWallEncounter.ExchangeSeconds<streetDelta){
-                            Hear(i%2==1?WorldCue.Parry:WorldCue.Blade,guard,53,.31f);
-                            WatchGlow(guard+Vector3.up*1.08f,.46f,0xffd080,.78f);
+                        var member=duty[defender];
+                        var watch=WatchTrack(member,WatchDuty.Wall,at);
+                        watch.File=i;
+                        if(watch.Placed)step=Mathf.Clamp(step,watch.Travel,watch.Travel+streetDelta*stairSpeed);
+                        watch.Travel=step;
+                        var guard=Stairs(pos,step);
+                        var model=PlaceWatch(member,ref watch,guard,outwards,stairSpeed);
+                        bool arrived=step>=ascent && (watch.Feet-guard).sqrMagnitude<.0001f;
+                        if(arrived && exchange && Mathf.Repeat(TownWallEncounter.StrikePhase(age,i)-.42f,1)
+                            *TownWallEncounter.ExchangeSeconds<streetDelta)
+                        {
+                            Hear(i%2==1?WorldCue.Parry:WorldCue.Blade,watch.Feet,53,.31f);
+                            WatchGlow(watch.Feet+Vector3.up*1.08f,.46f,0xffd080,.78f);
                         }
-                        Soldier(duty[i],Matrix4x4.TRS(guard,facing,Vector3.one),Exercising?"演练守城":"城墙防守",false,
-                            arrive<1?"walk":atTop?"atk1":"guard",
-                            arrive<1?elapsed:TownWallEncounter.StrikePhase(age,i));
+                        bool walking=!arrived && watch.Moving;
+                        Soldier(member,model,Exercising?"演练守城":"城墙防守",false,
+                            walking?"walk":arrived && exchange?"atk1":"guard",
+                            walking?watch.Walk:TownWallEncounter.StrikePhase(age,i));
                         WallGuardCount++;
                     }
-                    if(i>=wallAttackers || elapsed<0)continue;
-                    if(!ladder) ladder=TownArchitecture.WallEncounterLadder();
-                    var start=pos+outwards*(width*.5f+1.35f);
-                    var end=pos+outwards*(width*.5f+.14f)+Vector3.up*(height+1.2f);
-                    var shaft=end-start;
-                    var rotation=Quaternion.FromToRotation(Vector3.up,shaft.normalized)*facing;
-                    Enqueue(ladder,Matrix4x4.TRS(start,rotation,new Vector3(1,shaft.magnitude/TownArchitecture.LadderLength,1)));
-                    float t=Mathf.Clamp01((elapsed-TownWallEncounter.ApproachSeconds)/TownWallEncounter.ClimbSeconds);
-                    var other=Vector3.Lerp(start,end,t*.91f)+outwards*(.22f+1.8f*Mathf.Clamp01(1-elapsed/TownWallEncounter.ApproachSeconds));
-                    Soldier(besiegers[i],Matrix4x4.TRS(other,Quaternion.LookRotation(-outwards,Vector3.up),Vector3.one),
-                        Exercising?"演练攻城":"登城",false,t<1?t==0?"walk":"climb":"atk1",
-                        t<1?t:Mathf.Repeat(TownWallEncounter.StrikePhase(age,i)+.5f,1));
+                    if(attacker<0)continue;
+                    var who=besiegers[attacker];
+                    var climb=WatchTrack(who,WatchDuty.Storm,at);
+                    climb.File=i;
+                    if(!climb.Placed && elapsed<0)continue;
+                    if(climb.Placed)elapsed=Mathf.Clamp(elapsed,climb.Travel,climb.Travel+streetDelta);
+                    climb.Travel=elapsed;
+                    t=Mathf.Clamp01((elapsed-TownWallEncounter.ApproachSeconds)/climbTime);
+                    var other=Ladder(pos,t)+outwards*(1.8f*Mathf.Clamp01(1-elapsed/TownWallEncounter.ApproachSeconds));
+                    var body=PlaceWatch(who,ref climb,other,-outwards,3.3f);
+                    bool top=t>=1 && (climb.Feet-other).sqrMagnitude<.0001f;
+                    bool approaching=elapsed<TownWallEncounter.ApproachSeconds;
+                    Soldier(who,body,Exercising?"演练攻城":"登城",false,
+                        approaching?"walk":!top?"climb":exchange?"atk1":"guard",
+                        approaching?climb.Walk:!top?Mathf.Clamp01(climb.Feet.y/climbHeight):
+                        Mathf.Repeat(TownWallEncounter.StrikePhase(age,i)+.5f,1));
                     WallOpponents++;
                 }
                 else
                 {
-                    // Defenders fall back from the damaged walk first, then hold
-                    // just inside the hole. An attacker needs a complete A* path.
-                    float approach=Mathf.Clamp01(after*.48f);
-                    if(i<watches)
+                    // Keep the same individuals through the collapse. Retreat
+                    // from the walk and dismount on opposite sides of the gap.
+                    if(defender>=0)
                     {
-                        var guard=pos-outwards*(2.5f+4*(1-approach));
-                        guard.y=.08f;
-                        Soldier(duty[i],Matrix4x4.TRS(guard,facing,Vector3.one),Exercising?"演练守缺口":"守缺口",false,
-                            approach<1?"walk":after>4.6f?"atk1":"guard",Mathf.Repeat(after*.65f+i*.12f,1));
+                        var member=duty[defender];
+                        var watch=WatchTrack(member,WatchDuty.Wall,at);
+                        watch.File=i;
+                        bool descending=watch.Travel>0;
+                        watch.Travel=Mathf.Max(0,watch.Travel-withdrawSpeed*streetDelta);
+                        float depth=2.5f+4*(1-Mathf.Clamp01(after*.48f));
+                        var guard=descending?Stairs(pos,watch.Travel):pos-outwards*depth+Vector3.up*.08f;
+                        var model=PlaceWatch(member,ref watch,guard,descending?-outwards:outwards,
+                            descending?withdrawSpeed:rushSpeed);
+                        bool walking=watch.Moving;
+                        Soldier(member,model,Exercising?"演练守缺口":"守缺口",false,
+                            walking?"walk":after>4.6f?"atk1":"guard",
+                            walking?watch.Walk:Mathf.Repeat(after*.65f+i*.12f,1));
                         WallGuardCount++;
                     }
-                    if(i>=wallAttackers || !HasPassage || after<i*.5f)continue;
-                    float travel=Mathf.Min(passage.Length,Mathf.Max(0,after-i*.5f)*2.45f);
-                    // A courtyard can shorten only the inside leg of the path.
-                    // Stop at the measured threshold, not a fraction of the route.
-                    if(watches>0) travel=Mathf.Min(travel,passage.Threshold+1.22f-i*.24f);
-                    var other=passage.Position(travel,out var forward,out float side);
-                    // The centre lane is always clear. A second file needs a wide aperture.
-                    if(contact.Length>4) other+=edge*((i%2==0?1:-1)*.38f);
-                    if(side<-.2f) InsideCount++;
-                    bool engaged=side<0 && watches>0;
-                    if(engaged && after>4.6f && Mathf.Repeat(after*.65f+i*.12f-.42f,1)<streetDelta*.65f)
+                    if(attacker<0)continue;
+                    var who=besiegers[attacker];
+                    var rush=WatchTrack(who,WatchDuty.Storm,at);
+                    rush.File=i;
+                    float delay=i*.5f;
+                    if(!rush.Placed && after<delay)continue;
+                    if(rush.Placed && !rush.InPassage && rush.Feet.y>.12f)
+                    {
+                        var foot=Ladder(pos,0);
+                        var retreat=PlaceWatch(who,ref rush,foot,-outwards,withdrawSpeed);
+                        Soldier(who,retreat,Exercising?"演练攻城":"登城",false,"climb",
+                            Mathf.Clamp01(rush.Feet.y/climbHeight));
+                        WallOpponents++;
+                        continue;
+                    }
+                    var lane=contact.Length>4 ? edge*((i%2==0?-1:1)*.38f) : Vector3.zero;
+                    var other=pos+outwards*(width*.5f+1)+Vector3.up*.08f;
+                    var forward=-outwards;
+                    if(HasPassage)
+                    {
+                        float stop=watches>0?Mathf.Min(passage.Length,passage.Threshold+1.22f-i*.24f):passage.Length;
+                        if(!rush.Placed)
                         {
-                            Hear(i%2==1?WorldCue.Shield:WorldCue.Clash1,other,53,.30f);
-                            WatchGlow(other+Vector3.up*1.04f,.51f,0xffd080,.73f);
+                            // First observation of an already open breach.
+                            rush.Travel=Mathf.Min(stop,Mathf.Max(0,after-delay)*rushSpeed);
+                            rush.InPassage=true;
                         }
-                    Soldier(besiegers[i],Matrix4x4.TRS(other+Vector3.up*.08f,Quaternion.LookRotation(forward,Vector3.up),Vector3.one),
-                        Exercising?"演练突入":"攻入缺口",false,engaged?"atk1":travel>=passage.Length?"guard":"walk",
-                        Mathf.Repeat(after*.65f+i*.12f+.5f,1));
+                        if(!rush.InPassage)
+                        {
+                            other=passage.Position(entry,out _,out _)+lane+Vector3.up*.08f;
+                            if((other-rush.Feet).sqrMagnitude<.00001f)
+                            {
+                                rush.Travel=entry;
+                                rush.InPassage=true;
+                            }
+                        }
+                        if(rush.InPassage)
+                        {
+                            if(after>=delay)rush.Travel=Mathf.MoveTowards(rush.Travel,stop,rushSpeed*streetDelta);
+                            other=passage.Position(rush.Travel,out forward,out _)+lane+Vector3.up*.08f;
+                        }
+                    }
+                    var body=PlaceWatch(who,ref rush,other,forward,rushSpeed);
+                    float side=Vector3.Dot(rush.Feet-at,outwards);
+                    if(rush.InPassage && side<-.2f)InsideCount++;
+                    bool engaged=rush.InPassage && side<0 && watches>0 && !rush.Moving;
+                    if(engaged && after>4.6f && Mathf.Repeat(after*.65f+i*.12f-.42f,1)<streetDelta*.65f)
+                    {
+                        Hear(i%2==1?WorldCue.Shield:WorldCue.Clash1,rush.Feet,53,.30f);
+                        WatchGlow(rush.Feet+Vector3.up*1.04f,.51f,0xffd080,.73f);
+                    }
+                    bool onFoot=rush.Moving && rush.Feet.y<.22f;
+                    Soldier(who,body,Exercising?"演练突入":"攻入缺口",false,
+                        onFoot?"walk":engaged?"atk1":"guard",
+                        onFoot?rush.Walk:Mathf.Repeat(after*.65f+i*.12f+.5f,1));
                     WallOpponents++;
                 }
             }

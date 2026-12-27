@@ -110,6 +110,23 @@ namespace Orbis.Flat
         readonly System.Collections.Generic.List<CityBuilding> obstacles=new();
         static Vector3 At(CityPoint p)=>new Vector3((float)p.X,0,(float)p.Y);
 
+        // A climber is already at the wall when it gives way. Join the
+        // surveyed approach at its first exterior crossing instead of sending
+        // him back to the far end of the incoming column.
+        internal float OutsideDistance(float clearance)
+        {
+            float distance=0;
+            for(int i=1;i<Path.Length;i++)
+            {
+                float a=Vector3.Dot(Path[i-1]-origin,outside);
+                float b=Vector3.Dot(Path[i]-origin,outside);
+                float length=Vector3.Distance(Path[i-1],Path[i]);
+                if(b<=clearance)return distance+length*Mathf.InverseLerp(a,b,clearance);
+                distance+=length;
+            }
+            return 0;
+        }
+
         public Vector3 Position(float metres,out Vector3 direction,out float side)
         {
             direction=-outside;

@@ -283,6 +283,35 @@ namespace Orbis.Flat
                 float pixels=Mathf.PI*2/app.World.Width/battle.RadiansPerMetre;
                 await CentreOn(battle.Center,pixels*(sim.Theater==EeBattleTheater.Land?
                     sim.Era==RtsBattleEra.Classic?23f:15f:14f));
+                if(sim.Theater==EeBattleTheater.Land)
+                {
+                    var bar=root.Q("field-doctrine");
+                    Check(bar!=null && bar.resolvedStyle.display==DisplayStyle.Flex,"missing tactic bar");
+                    Check(root.Q("battle-routes").resolvedStyle.display==DisplayStyle.Flex,"missing plan preview");
+                    if(lesson==RtsFieldExercise.Combined)
+                    {
+                        var initial=sim.Units.Select(u=>(u.X,u.Z,u.Hp)).ToArray();
+                        foreach(var choice in new[]{FieldPlan.LeftHook,FieldPlan.CentrePush,FieldPlan.Counter,FieldPlan.RightHook,FieldPlan.Automatic})
+                        {
+                            var option=root.Q<Button>("field-plan-"+choice);
+                            Check(option!=null && option.enabledInHierarchy && option.worldBound.width>40 && option.worldBound.height>=18,"hidden "+choice);
+                            PressSound(option);
+                            await Frames(4);
+                            Check(sim.RequestedPlan==choice && sim.Elapsed==0 &&
+                                initial.SequenceEqual(sim.Units.Select(u=>(u.X,u.Z,u.Hp))),"control changed deployment "+choice);
+                            Check(sim.Units.Any(u=>u.Side==0 && u.HasObjective),"empty order");
+                            Report($"PLAN {choice} role={sim.Plan(0)} tasks={string.Join(",",sim.Units.Where(u=>u.Side==0).Select(u=>u.Mission))}");
+                            await CaptureSoundPage("plan-"+choice);
+                        }
+                        foreach(bool show in new[]{true,false,true})
+                        {
+                            PressSound(root.Q<Button>("field-route-toggle"));
+                            await Frames(4);
+                            Check((root.Q("battle-routes").resolvedStyle.display==DisplayStyle.Flex)==show,"route toggle");
+                        }
+                    }
+                }
+                else Check(root.Q("field-doctrine").resolvedStyle.display==DisplayStyle.None,"land toolbar on water");
                 Heard.Clear();
                 var ammunition=new HashSet<string>();
                 float clashBed=0, windAtClash=0, wildlifeAtClash=0;
@@ -321,7 +350,17 @@ namespace Orbis.Flat
                     Check(battle.Paused && sim.Elapsed==stopped && Mathf.Approximately(
                         Shader.GetGlobalFloat("_HanBattleClock"),stopped),"motion advanced during tactical pause");
                     PressSound(root.Q<Button>("field-pause"));
-                    await RecordSound("practice-"+lesson+"-close",168,CountPairs);
+                    // A holding line and an outside hook may not meet at the old fixed
+                    // capture time. Observe an actual exchange before judging its mix.
+                    int observed=0;
+                    await RecordSound("practice-"+lesson+"-close",480,()=>
+                    {
+                        CountPairs();
+                        int impacts=sim.TotalMeleeHits+sim.TotalCharges;
+                        if(impacts>0)observed++;
+                        return observed>=52 && sim.Elapsed>=5.6f;
+                    });
+                    Check(observed>0,"no physical contact in "+lesson);
                     Shot("practice-"+lesson+"-close");
                 }
                 Report($"SPACING {lesson} congested={crowdFrames} summed={pairs} worst={worst} planned={planned} peakPlan={peakPlan}");
@@ -423,6 +462,9 @@ namespace Orbis.Flat
                 app.World.Day+=noon-Math.Floor(noon);
                 app.SetFieldSaveTestPause(false);
                 await Frames(6);
+                if(Array.IndexOf(arguments,"-battleArmyMotion")>=0) { await CheckArmyMotion(peer); return; }
+                if(Array.IndexOf(arguments,"-battleGuardMotion")>=0) { await CheckSiegePlay(); return; }
+                if(Array.IndexOf(arguments,"-battleMotion")>=0) { await CheckFormationMotion(peer); return; }
                 if(Array.IndexOf(arguments,"-battleDrills")>=0)
                 {
                     await CheckDrillControls();
@@ -743,7 +785,24 @@ namespace Orbis.Flat
                 var outer=town.Rings.First(w=>w.Rank==0);
                 var opening=Enumerable.Range(0,20).Select(outer.HitSpan).Where(town.CanPractice)
                     .OrderByDescending(e=>e.Length).First();
+                Report(TownDemoView.CheckSortieMotion());
                 ulong initial=TownWallDefense.DamageStages(city,site.Key,site.Tile);
+                BeginGuardMotion(town);
+                if(Array.IndexOf(Environment.GetCommandLineArgs(),"-battleGuardMotion")>=0)
+                {
+                    foreach(var gate in town.WatchPosts.ToArray())
+                    {
+                        var point=new Vector2((float)gate.X,(float)gate.Y);
+                        await CentreOn(site.Offset(point*CityViewTerrain.TownMetresPerCityMetre),unit*30);
+                        await Frames(8);
+                        if(town.WatchDrawn<1)continue;
+                        await RecordSound("gate-watch",60);
+                        Shot("gate-watch");
+                        break;
+                    }
+                    Report($"WATCH stationary={town.WatchProbe.Gate} posts={town.WatchPosts.Count()} visible={town.WatchDrawn}");
+                    Check(town.WatchProbe.Gate>=30,"did not observe the gate guard");
+                }
                 Check(town.ToggleExercise(opening.Section),"could not open wall drill");
                 var contact=town.Contact;
                 var aim=new Vector3((float)contact.Centre.X,0,(float)contact.Centre.Y);
@@ -777,6 +836,7 @@ namespace Orbis.Flat
                 await Frames(8);
                 Shot("wall-restored");
                 await CheckCampaignSiege(town);
+                EndGuardMotion(town);
             }
             finally
             {

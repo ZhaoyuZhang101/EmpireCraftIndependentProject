@@ -200,7 +200,10 @@ namespace EmpireCraft.Core
             else
             {
                 u.Action = u.IsDisrupted ? RtsUnitAction.Disrupted : RtsUnitAction.Melee;
-                u.FacingX = dx; u.FacingZ = dz; Normalize(ref u.FacingX, ref u.FacingZ);
+                if (CountEnemiesWithin(u,2.3f)<=1)
+                {
+                    u.FacingX = dx; u.FacingZ = dz; Normalize(ref u.FacingX, ref u.FacingZ);
+                }
                 if (u.AttackCooldown <= 0f)
                 {
                     u.AttackCooldown = Math.Max(0.75f, u.ReloadSeconds) * (u.IsDisrupted ? 1.25f : 1f);

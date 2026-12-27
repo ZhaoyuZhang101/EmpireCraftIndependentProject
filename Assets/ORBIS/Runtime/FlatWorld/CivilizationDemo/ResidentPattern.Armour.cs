@@ -13,10 +13,14 @@ namespace Orbis.Flat
         {
             bool cuirass=heavy || troop is Unit.BronzeSpearman or Unit.CuirassierDragoon;
             bool lined=early || light || industrial || modern;
-            // The sloping upper edge follows the clavicles. Thin cloth is
-            // already sewn into the body; only its standing collar is extra.
-            Cuff(Chest,backing,Mid(1.418f,-.004f),.106f,.085f,.071f,.73f);
-            Cuff(Chest,early?Buff:accent,Mid(1.45f,-.003f),.084f,.071f,.013f,.95f);
+            if(!cuirass && !light)
+            {
+                var edging=early?Buff:modern?Olive:industrial?Hide:accent;
+                var collar=Hoop(16,Chest,backing,Mid(1.377f,-.008f),.133f,.113f);
+                collar=Hoop(16,Chest,backing,Mid(1.408f,-.008f),.091f,.082f,collar);
+                Hoop(16,Chest,backing,Mid(1.436f,-.009f),.073f,.066f,collar);
+                Cuff(Chest,edging,Mid(1.433f,-.008f),.082f,.073f,.014f,.887f,16);
+            }
             if(!mounted && !modern&&!industrial)
             {
                 var face=early?Buff:heavy?panels:coat;
@@ -53,48 +57,65 @@ namespace Orbis.Flat
                 bottom=Hoop(16,Waist,finish,Mid(1.115f,-.006f),.158f,.123f,bottom,Chest,.24f);
                 bottom=Hoop(16,Chest,finish,Mid(1.266f,-.006f),.181f,.141f,bottom);
                 bottom=Hoop(16,Chest,finish,Mid(1.332f,-.008f),.172f,.134f,bottom);
-                bottom=Hoop(16,Chest,finish,Mid(1.383f,-.008f),.151f,.111f,bottom);
-                Hoop(16,Chest,finish,Mid(1.416f,-.006f),.091f,.084f,bottom);
+                // A continuous sloped gorget finishes the chest. Its hem
+                // dips below the throat and sweeps up over the shoulders.
+                // Use a single boundary between the plate and cloth so the
+                // three-quarter view cannot expose competing collar layers.
+                Hoop(16,Chest,finish,Mid(1.368f,-.006f),.159f,.122f,bottom);
+                Gorget(finish);
                 if(stepped)
                 {
-                    int rows=culture==Culture.Roma?4:5;
+                    bool rome=culture==Culture.Roma;
+                    int rows=rome?5:6;
+                    // Shrink at the natural waist and roll the upper courses
+                    // under the yoke. The old constant radius read as a drum.
                     for(int i=0;i<rows;i++)
                     {
-                        float f=(i+.5f)/rows;
-                        float y=1.045f+f*.283f,d=Mathf.Sin(f*2.16f);
-                        float x=.161f+.024f*d;
-                        var row=Hoop(16,i==0?Waist:Chest,finish,Mid(y,-.006f),x+.006f,.132f+.021f*d,
-                            null,i==0?Chest:Waist,i==0?.24f:i==1?.52f:i==2?.16f:0);
-                        Hoop(16,i==0?Waist:Chest,finish,Mid(y+.279f/rows,-.006f),x,.122f+.02f*d,row,
-                            i==0?Chest:Waist,i==0?.48f:i==1?.19f:0);
+                        float f=(float)i/rows;
+                        float y=1.023f+f*.318f,d=Mathf.Sin(f*2.15f);
+                        float x=.157f+.031f*d;
+                        var plate=finish.Tint(.93f+.073f*d);
+                        var row=Hoop(16,i==0?Waist:Chest,plate,Mid(y,-.006f),x+.009f,.131f+.026f*d,
+                            null,i==0?Chest:Waist,i==0?.14f:i==1?.54f:i==2?.22f:0);
+                        Hoop(16,i==0?Waist:Chest,plate,Mid(y+.312f/rows,-.006f),x,.121f+.024f*d,row,
+                            i==0?Chest:Waist,i==0?.46f:i==1?.22f:0);
                     }
                     for(int side=-1;side<=1;side+=2)
                     {
-                        float x=Centre+.104f*side;
-                        RibbonStrip(Chest,culture==Culture.Japan?accent:Strap,new Vector3(.013f,0,-side*.006f),
-                            new Vector3(x,1.243f,.13f),new Vector3(x,1.323f,.127f),
-                            new Vector3(x,1.396f,.078f),new Vector3(x,1.413f,0),new Vector3(x,1.385f,-.103f));
-                        Rod(Chest,Brass,new Vector3(x,1.286f,.124f),new Vector3(x,1.286f,.141f),.014f);
+                        float x=Centre+.092f*side;
+                        RibbonStrip(Chest,rome?Strap:coat,new Vector3(.016f,0,-side*.006f),
+                            new Vector3(x,1.236f,.139f),new Vector3(x,1.299f,.139f),
+                            new Vector3(x,1.359f,.121f));
+                        var tab=new Vector3(x,1.272f,.138f);
+                        Rod(Chest,trim,tab,tab+Vector3.forward*.012f,.015f,.012f,8);
+                        if(rome)
+                        {
+                            for(int k=0;k<3;k++)
+                            {
+                                var link=Mid(1.123f+.064f*k,.151f)+Vector3.right*(side*.032f);
+                                Case(Chest,Bronze,link,new Vector3(.057f,.018f,.009f));
+                            }
+                        }
                     }
                 }
                 else
                 {
-                    Cuff(Chest,trim,Mid(1.366f,-.006f),.17f,.13f,.019f,.964f);
                     Cuff(Waist,Strap,Mid(1.072f,-.006f),.172f,.137f,.038f,.961f);
-                    if(!Nordic&&!light)
+                    if(!Nordic && !light)
                     {
-                        var ankle=Mid(1.077f,.119f);
+                        var basePoint=Mid(1.077f,.119f);
                         for(int side=-1;side<=1;side+=2)
                             RibbonStrip(Chest,Steel,new Vector3(.007f,0,0),
-                                ankle,Mid(1.26f,.14f)+Vector3.right*side*.033f,Mid(1.359f,.115f)+Vector3.right*side*.097f);
+                                basePoint,Mid(1.26f,.14f)+Vector3.right*side*.033f,Mid(1.359f,.115f)+Vector3.right*side*.097f);
                     }
                 }
+                if(!light && troop!=Unit.HeavyCrossbow)Mantle();
                 if(light || mounted || Nordic)CrossBelt(-1,Hide,.021f,.024f);
                 if(heavy || mounted)
                 {
-                    var j=Mid(1.329f,.13f);
-                    Rod(Chest,Bronze,j,j+Vector3.forward*.016f,.035f,.034f,10);
-                    Rod(Chest,trim,j+Vector3.forward*.016f,j+Vector3.forward*.024f,.025f,.009f,8);
+                    var j=Mid(1.343f,.153f);
+                    Rod(Chest,trim,j,j+Vector3.forward*.01f,.034f,.029f,Eastern?4:8);
+                    Rod(Chest,coat.Tint(.76f),j+Vector3.forward*.01f,j+Vector3.forward*.014f,.02f,.018f,Eastern?4:8);
                 }
             }
             else
@@ -118,6 +139,7 @@ namespace Orbis.Flat
                     Rod(Chest,Linen,at,at-Vector3.up*(.055f-.011f*Mathf.Abs(i)),.011f,.002f);
                 }
             }
+            if(mounted&&!modern)RidingCoat();
             float w=lined?.166f:.178f;
             Cuff(Hips,coat,Mid(.968f,-.006f),w+.01f,.143f,.09f,.96f,16,Waist,.44f);
             Cuff(Hips,Strap,Mid(.982f,-.006f),w+.012f,.148f,.055f,.987f,16,Waist,.44f);
@@ -126,46 +148,178 @@ namespace Orbis.Flat
             if(!modern)
             {
                 Pouch(Hips,new Vector3(Centre+.13f,.934f,.107f),.099f,.108f,Hide,41);
-                if(!mounted)Pouch(Hips,new Vector3(Centre-.119f,.947f,-.126f),.123f,.122f,Strap,-145);
+                if(!mounted && (!cuirass||Eastern||Steppe))
+                    Pouch(Hips,new Vector3(Centre-.119f,.947f,-.126f),.123f,.122f,Strap,-145);
+            }
+        }
+
+        void Gorget(Surface plate)
+        {
+            const int n=20;
+            void Course(Surface finish,float w,float d,float y,float dip,
+                float topW,float topD,float topY,float topDip)
+            {
+                var edge=new int[n];
+                var upper=new int[n];
+                for(int j=0;j<n;j++)
+                {
+                    float a=j*Tau/n,s=Mathf.Sin(a),c=Mathf.Cos(a);
+                    float v=Mathf.Max(0,c)*(1-.52f*Mathf.Abs(s));
+                    Vector3 At(float x,float z,float h,float drop)=>new(
+                        Centre+x*Ease(s,.159f),h-v*drop,-.006f+z*Ease(c,.16f));
+                    edge[j]=KitPoint(At(w,d,y,dip),Chest,finish);
+                    upper[j]=KitPoint(At(topW,topD,topY,topDip),Chest,finish);
+                }
+                Join(edge,upper);
+            }
+            Course(plate,.18f,.146f,1.342f,.032f,.185f,.156f,1.369f,.049f);
+            Course(trim,.185f,.156f,1.369f,.049f,.183f,.157f,1.379f,.049f);
+            Course(coat,.183f,.157f,1.379f,.049f,.131f,.119f,1.407f,.023f);
+            Course(coat,.131f,.119f,1.407f,.023f,.093f,.088f,1.427f,.005f);
+            Course(backing,.093f,.088f,1.427f,.005f,.076f,.071f,1.451f,.007f);
+            Course(trim,.076f,.071f,1.451f,.007f,.066f,.064f,1.454f,.007f);
+        }
+
+        // A fitted shoulder mantle for the melee lines. Long, split and
+        // swept panels clear both thighs. Mounted backs end above the saddle.
+        void Mantle()
+        {
+            bool slit=Eastern||Steppe;
+            bool cloak=Nordic||culture==Culture.Roma||Desert;
+            float drop=mounted?.388f:slit?.336f:cloak?.647f:.521f;
+            float halfWidth=slit?.149f:cloak?.198f:.169f;
+            const int n=12;
+            int[] last=null;
+            for(int j=0;j<=6;j++)
+            {
+                float f=j switch{0=>0,1=>.075f,2=>.234f,3=>.436f,4=>.72f,5=>.94f,_=>1};
+                var row=new int[n+1];
+                for(int i=0;i<=n;i++)
+                {
+                    float u=2f*i/n-1;
+                    float a=Mathf.Abs(u);
+                    float fold=Mathf.Cos(3*Mathf.PI*u+f*.85f+shape*.36f);
+                    float hem=slit?.11f*a:cloak?.009f*a:.049f*a;
+                    float cut=slit?.09f*Mathf.Clamp01(1-3*a):0;
+                    float w=j==0?.064f:j==1?.122f:j==2?.173f:halfWidth+f*.018f;
+                    float d=j==0?.065f:j==1?.116f:.182f+.042f*f;
+                    float y=1.413f-f*drop-.026f*a+(hem+cut)*f*f;
+                    var at=Mid(y,-d+.067f*a*a-.013f*fold*(.52f+f))+
+                        Vector3.right*(w*u-(cloak?.053f:.011f)*f*f);
+                    row[i]=KitPoint(at,Chest,coat,Waist,Mathf.Clamp01((1.235f-y)*3.8f)*.89f);
+                }
+                if(last!=null)
+                {
+                    for(int i=0;i<n;i++)Panel(row[i+1],row[i],last[i],last[i+1]);
+                    if(j==6)
+                    {
+                        for(int i=0;i<n;i++)
+                        {
+                            var a=points[row[i]];var b=points[row[i+1]];
+                            var up=Vector3.up*.015f;
+                            var back=Vector3.back*.003f;
+                            float blend=Mathf.Clamp01((1.235f-a.y)*3.8f)*.89f;
+                            int P(Vector3 v)=>KitPoint(v+back,Chest,accent,Waist,blend);
+                            Panel(P(b),P(a),P(a+up),P(b+up));
+                        }
+                    }
+                }
+                last=row;
+            }
+            // Broad chevrons remain legible above the shield wall and on
+            // both sides of a crease in the regimental cloth.
+            for(int side=-1;side<=1;side+=2)
+            {
+                var at=Mid(slit?1.207f:1.263f,slit?-.23f:-.219f);
+                RibbonStrip(Chest,trim,Vector3.up*.012f,at,at+new Vector3(side*.065f,.029f,.013f),
+                    at+new Vector3(side*(slit?.104f:.139f),.083f,.041f));
+            }
+        }
+
+        void RidingCoat()
+        {
+            // Trace the actual trouser sections on the outside of each
+            // thigh. The skirt wraps round the leg from the seated waist.
+            for(int side=-1;side<=1;side+=2)
+            {
+                int leg=side>0?9:0;
+                Surface panel=heavy?panels.Finish(Lames):light?Hide:coat;
+                const int n=7;
+                Vector3 At(int k,float t)
+                {
+                    float a=((float)k/n-.5f)*2.35f;
+                    float reach=Mathf.Cos(a),front=Mathf.Sin(a);
+                    float y=.886f-.245f*t+.026f*t*Mathf.Abs(front);
+                    float centreX=.019f+side*(.088f+.017f*t);
+                    float centreZ=.011f+.083f*t;
+                    return new Vector3(centreX+side*(.106f*reach+.013f*(1-t)),y,centreZ+.119f*front);
+                }
+                int[] last=null;
+                for(int j=0;j<5;j++)
+                {
+                    float t=j==4?1:j*.306f;
+                    var row=new int[n+1];
+                    for(int i=0;i<=n;i++)
+                        row[i]=KitPoint(At(i,t),leg,panel,Hips,Mathf.Clamp01(.711f-1.23f*t));
+                    if(last!=null)for(int k=0;k<n;k++)
+                        Panel(row[k],row[k+1],last[k+1],last[k]);
+                    last=row;
+                }
             }
         }
 
         void Faulds(Surface s)
         {
-            int n=early?10:culture==Culture.Roma?18:12;
-            float hem=early?.739f:powder?.69f:light?.75f:.707f;
+            bool roman=culture==Culture.Roma;
+            bool split=Eastern||Steppe;
+            bool skirt=heavy||troop==Unit.BronzeSpearman;
+            int n=early?10:roman?18:split?12:10;
+            float hem=early?.721f:powder?.644f:light?.747f:split?.661f:roman?.702f:.687f;
             for(int i=0;i<n;i++)
             {
                 float t=Tau/n,a=t*(i+.5f),c=Mathf.Cos(a);
-                bool right=Mathf.Sin(a)>0;
-                int leg=right?9:0;
-                float height=hem+(early?.048f*Mathf.Sin(11*i):.021f*Mathf.Abs(c))+
-                    (powder&&c>.46f?.081f:0);
-                float gap=early?.024f:culture==Culture.Roma?.017f:.011f;
-                var panel=s;
-                if(i%3==1 && !powder && !early)panel=panel.Tint(.89f);
-                Vector3 At(float angle,float f)
+                int leg=Mathf.Sin(a)>0?9:0;
+                float height=hem+(early?.047f*Mathf.Sin(11*i):roman?.012f*(i%2):
+                    powder?.158f*Mathf.Max(0,c):split?.042f*Mathf.Abs(Mathf.Sin(2*a)):.061f*Mathf.Abs(Mathf.Sin(a)));
+                float gap=early?.042f:roman?.031f:.019f;
+                Vector3 At(float u,float f,float pad)
                 {
-                    float w=.173f+.046f*f;
-                    float d=.131f+.073f*f;
-                    return new Vector3(.019f+w*Ease(Mathf.Sin(angle),.21f),Mathf.Lerp(.978f,height,f),
-                        .004f+.027f*f+Ease(Mathf.Cos(angle),.19f)*d);
+                    float w=.17f+.047f*f+pad;
+                    float d=.134f+.072f*f+pad;
+                    float theta=a+u*(.5f*t-gap*f);
+                    float pinch=Mathf.Abs(u);
+                    float arc=(roman?.014f:early?.031f:.018f)*pinch;
+                    return new Vector3(.019f+w*Ease(Mathf.Sin(theta),.223f),Mathf.Lerp(.976f,height+arc,f),
+                        .005f+.034f*f+Ease(Mathf.Cos(theta),.192f)*d);
                 }
-                int l=-1,r=-1;
-                for(int j=0;j<3;j++)
+                void Leaf(Surface surface,float start,float end,float pad,int strips)
                 {
-                    float f=.5f*j;
-                    float influence=.12f+f*.79f;
-                    int u=KitPoint(At(a-.5f*t+gap*f,f),Hips,panel,leg,influence);
-                    int b=KitPoint(At(a+.5f*t-gap*f,f),Hips,panel,leg,influence);
-                    if(j>0)Panel(u,b,r,l);
-                    l=u;r=b;
+                    int[] last=null;
+                    for(int j=0;j<=strips;j++)
+                    {
+                        float f=Mathf.Lerp(start,end,(float)j/strips);
+                        var row=new int[3];
+                        for(int k=0;k<3;k++)
+                        {
+                            float offset=pad+(k==1?.005f:-.003f)*f;
+                            row[k]=KitPoint(At(k-1,f,offset),Hips,surface,leg,.122f+f*.765f);
+                        }
+                        if(last!=null)for(int k=0;k<2;k++)Panel(row[k],row[k+1],last[k+1],last[k]);
+                        last=row;
+                    }
                 }
-                var hemline=heavy?trim:accent;
-                int left=KitPoint(At(a-.5f*t+gap,1),Hips,hemline,leg,.91f);
-                int opposite=KitPoint(At(a+.5f*t-gap,1),Hips,hemline,leg,.91f);
-                Panel(KitPoint(points[left]-Vector3.up*.015f,Hips,hemline,leg,.91f),
-                    KitPoint(points[opposite]-Vector3.up*.015f,Hips,hemline,leg,.91f),opposite,left);
+                var under=early?Buff:coat;
+                Leaf(under,0,1,0,3);
+                Leaf(early?accent:trim,.95f,1,.0024f,1);
+                if(skirt)
+                {
+                    bool tabard=!roman&&!split&&Mathf.Abs(c)>.857f;
+                    if(tabard)continue;
+                    var panel=roman?Hide:split?s.Finish(Lames):Nordic?panels.Finish(Mail):s.Finish(Fluted);
+                    float length=roman?.787f:split?.848f:.736f;
+                    Leaf(i%3==1?panel.Tint(.884f):panel,.04f,length,.015f,3);
+                    Leaf(roman?Brass:accent,length-.047f,length,.018f,1);
+                }
             }
         }
 

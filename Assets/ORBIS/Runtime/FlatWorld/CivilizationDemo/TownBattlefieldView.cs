@@ -29,6 +29,8 @@ namespace Orbis.Flat
             public SoldierPlace[] File;
             public RankStation[] Stations;
             public Vector2 Ahead;
+            public GroundTrack Pennant;
+            public GroundTrack[] Engines;
             public float RegimentYaw;
             public RtsFormationSpec Layout;
             public int LastStrength,LastFiles,LastFugitives;
@@ -59,6 +61,8 @@ namespace Orbis.Flat
         {
             public HanTownVillager Actor;
             public TownBuildingShadows.Caster Shadow;
+            public float Yaw,Time;
+            public bool Placed;
         }
 
         readonly Transform root;
@@ -176,6 +180,7 @@ namespace Orbis.Flat
                     encounter.DefenderRealm, dRgb, encounter.DefenderCorps, encounter.DefenderFleet, dInit, encounter.Ck3Sim);
             }
             encounter.Ck3Sim?.ApplyCk3StateToRtsSim(Sim);
+            Sim.PreparePlans();
             SelectedUnitId = -1; // Nothing selected until clicked (hover shows compact HP tooltip!)
 
             for (int i = 0; i < Sim.Units.Count; i++)
@@ -250,7 +255,7 @@ namespace Orbis.Flat
                 soldiers[i].name = $"{u.Name}_{i + 1}";
             }
 
-            var bMesh = BuildRegimentBannerMesh(u.TeamRgb, u.Side == 0);
+            var bMesh = BuildRegimentBannerMesh(u);
             var bGo = new GameObject($"{u.Name}_军旗") { layer = root.gameObject.layer };
             bGo.transform.SetParent(root, false);
             var bFilter = bGo.AddComponent<MeshFilter>();
@@ -335,13 +340,46 @@ namespace Orbis.Flat
 
         internal float RadiansPerMetre => scale;
 
+        // Keep a long rendering frame from consuming several visible strides
+        // at once. Only isolated spikes are spread over subsequent frames.
+        // Steady rates (including intentional fast forward) pass unchanged.
+        internal struct BattleTimeline
+        {
+            float typical,carry;
+            internal float Advance(float dt,float multiplier,bool advancing)
+            {
+                if(!advancing)
+                {
+                    carry=0;
+                    return 0;
+                }
+                if(dt<=0)return 0;
+                if(typical<=0)typical=Math.Min(1f/30f,dt);
+                float rate=Math.Clamp(multiplier,.25f,3f);
+                float due=Math.Min(.16f,dt*rate);
+                float limit=Math.Min(.16f,1.35f*typical*rate);
+                float step=Math.Min(limit,due+Math.Min(carry,due*.18f));
+                carry=Math.Clamp(carry+due-step,0,.16f);
+                // Limit the influence of a single stall on the estimator.
+                float sample=Math.Clamp(dt,typical*.55f,typical*1.55f);
+                typical+=(sample-typical)*Math.Min(.35f,dt*8);
+                return step;
+            }
+        }
+        BattleTimeline timeline;
+
+        // Only implemented by the standalone replay probe. Production builds
+        // use the caller's actual frame duration without an extra dispatch.
+        partial void SampleReviewClock(ref float seconds);
+
         public void TickAndDraw(float dt, bool running, FlatScrollNavigator nav, Camera camera, TownBuildingShadows shadows, TownDemoHud hud, bool overTerrain=true)
         {
+            SampleReviewClock(ref dt);
             if (overTerrain) HandleRtsPointerOrders(camera, nav);
             float previousTime=Sim.Elapsed;
-            if (running && !Paused)
+            float simDt=timeline.Advance(dt,SpeedMultiplier,running && !Paused);
+            if (simDt>0)
             {
-                float simDt = Mathf.Min(0.16f, dt * Mathf.Clamp(SpeedMultiplier, 0.25f, 3f));
                 int sub = simDt > 0.08f ? 2 : 1;
                 for (int k = 0; k < sub; k++) Sim.Tick(simDt / sub);
             }
@@ -372,7 +410,7 @@ namespace Orbis.Flat
                 if (!regiments.TryGetValue(u.UnitId, out var rv)) continue;
                 if (rv.UsesVehicles)
                 {
-                    DrawVehicleOrShipRegiment(u, rv, nav, shadows);
+                    DrawVehicleOrShipRegiment(u, rv, nav, shadows,played);
                     continue;
                 }
 
@@ -416,9 +454,9 @@ namespace Orbis.Flat
                     rv.File[s]=new SoldierPlace{Location=loc,Yaw=yaw+extraYaw,Placed=true};
                     if (!TownDemoView.Place(actor.transform, nav, loc, scale)) continue;
                     var north = actor.transform.forward;
-                    AddFootprint(actor.transform,u.Mounted,u.IsHeavyArtillery && (s&1)==0);
                     // Keep X/Z rotation strictly zero so HanPixel shader's 2.5D ground footing stays crisp & upright!
                     actor.transform.rotation *= Quaternion.Euler(0f, yaw + extraYaw, 0f);
+                    AddFootprint(actor.transform,u.Mounted,u.IsHeavyArtillery && (s&1)==0);
 
                     if (u.IsHeavyArtillery && bat != null)
                     {
@@ -473,24 +511,18 @@ namespace Orbis.Flat
                         // the whole actor would bury both boots underground.
                         if(u.IsFirearmInfantry) actor.SetFiringStance(kneelFront,played);
 
-                        float motionSpeed = u.Action switch
-                        {
-                            RtsUnitAction.Routing => 1.75f,
-                            RtsUnitAction.Charging or RtsUnitAction.BayonetAssault or RtsUnitAction.Flanking or RtsUnitAction.Pursuing => 1.48f,
-                            RtsUnitAction.CaracoleAdvance or RtsUnitAction.CaracoleWheelBack => 1.38f,
-                            RtsUnitAction.Skirmishing => 1.20f,
-                            RtsUnitAction.Marching or RtsUnitAction.SortieFallback => 0.95f,
-                            _ => 0f
-                        };
-                        bool meleePose = u.Action is RtsUnitAction.Melee or RtsUnitAction.BayonetAssault or RtsUnitAction.Bracing;
-                        if (actor.GuardRole==TownGuardRole.Infantry &&
-                            (meleePose || Sim.Elapsed-u.LastStruckAt<.28f && u.Action!=RtsUnitAction.Routing))
+                        // A tactical state is not a speed. A rear file can be
+                        // catching up to a stationary front, or waiting while
+                        // its regiment is still marked as charging.
+                        bool fight=u.Action is RtsUnitAction.Melee or RtsUnitAction.Bracing ||
+                            u.Action==RtsUnitAction.BayonetAssault && rv.ContactDepth>.5f;
+                        bool hit=s==rv.HitSlot && Sim.Elapsed-u.LastStruckAt<.28f &&
+                            u.Action!=RtsUnitAction.Routing;
+                        file.InGuard=actor.GuardRole==TownGuardRole.Infantry &&
+                            (fight && file.Pace<(file.InGuard?.83f:.49f) || hit);
+                        if(file.InGuard)
                             CombatPose(actor,rv,u,s);
-                        else
-                        {
-                            bool combat = u.Action is RtsUnitAction.Melee or RtsUnitAction.Firing or RtsUnitAction.VolleyFire or RtsUnitAction.Disrupted or RtsUnitAction.Bracing;
-                            actor.SetMotion(motionSpeed,combat);
-                        }
+                        else actor.SetMarch(file.Pace,Sim.Elapsed);
                         if (u.EeSpec!=null && !u.HasFirearms && ResidentPattern.UsesTwoHands(u.EeSpec.Id))
                         {
                             float phase=Mathf.Clamp01(u.ReloadTimer/Mathf.Max(.05f,u.ReloadSeconds));
@@ -519,7 +551,8 @@ namespace Orbis.Flat
                     ? 0f
                     : (u.IsGunpowderUnit ? 1.85f : spec.Rows * spec.DepthSpacing * 0.5f + 0.65f);
                 if (rv.ContactDepth>0) backDist=Mathf.Max(backDist,(Mathf.CeilToInt(aliveVis/(float)rv.FrontFiles)-1)*1.13f+.86f);
-                var flagLoc = FormationLocation(u, u.X - fwd.x * backDist, u.Z - fwd.y * backDist);
+                Vector2 pole=rv.Pennant.Follow(new Vector2(u.X,u.Z)-fwd*backDist,played,u.Mounted?9.45f:6.25f);
+                var flagLoc = FormationLocation(u, pole.x, pole.y);
                 if (rv.BannerFilter)
                 {
                     var wantMesh = u.Action == RtsUnitAction.Routing ? routBannerMesh : rv.BannerMesh;
@@ -536,12 +569,12 @@ namespace Orbis.Flat
                     {
                         float tremble = Mathf.Sin(Sim.Elapsed * 11f + u.UnitId * 1.9f) * 5.5f;
                         float tilt = 12f + (1f - u.CohesionRatio) * 10f;
-                        rv.BannerGo.transform.rotation *= Quaternion.Euler(tilt * 0.35f, yaw + tremble, tilt);
+                        rv.BannerGo.transform.rotation *= Quaternion.Euler(tilt * 0.35f, ClothBearing(yaw) + tremble, tilt);
                     }
                     else
                     {
                         float sway = Mathf.Sin(Sim.Elapsed * 3.6f + u.UnitId * 1.37f) * (u.Action == RtsUnitAction.Bracing ? 2.8f : 6.5f);
-                        rv.BannerGo.transform.rotation *= Quaternion.Euler(0f, yaw + sway, Mathf.Sin(Sim.Elapsed * 2.4f + u.UnitId) * 2.2f);
+                        rv.BannerGo.transform.rotation *= Quaternion.Euler(0f, ClothBearing(yaw) + sway, Mathf.Sin(Sim.Elapsed * 2.4f + u.UnitId) * 2.2f);
                     }
                 }
 
@@ -554,6 +587,7 @@ namespace Orbis.Flat
             UploadWear();
             RenderBattleContacts(nav,camera,played);
             DrawDeserters(nav, shadows);
+            hud?.ProjectOrders(this,nav,camera);
 
             // Detect Hover over any regiment (mouse position or forced validation hover) -> show ONLY compact HP bar Tooltip!
             HoveredUnitId = ForcedHoverUnitId;
@@ -664,10 +698,12 @@ namespace Orbis.Flat
                 if (!TownDemoView.Place(dv.Actor.transform, nav, loc, scale)) continue;
                 var north = dv.Actor.transform.forward;
                 float yaw = FieldBearing(d.FacingX, d.FacingZ, d.Z);
-                float weave = Mathf.Sin(Sim.Elapsed * 9.2f + d.Id * 2.13f) * 11f;
-                // Keep X/Z rotation strictly zero so HanPixel shader footing keeps sprinting deserters crisp & upright!
-                dv.Actor.transform.rotation *= Quaternion.Euler(0f, yaw + weave, 0f);
-                dv.Actor.SetMotion(1.85f,false);
+                dv.Yaw=dv.Placed?Mathf.MoveTowardsAngle(dv.Yaw,yaw,(Sim.Elapsed-dv.Time)*300):yaw;
+                dv.Placed=true;
+                dv.Time=Sim.Elapsed;
+                dv.Actor.transform.rotation *= Quaternion.Euler(0f,dv.Yaw,0f);
+                float pace=Mathf.Sqrt(d.VelX*d.VelX+d.VelZ*d.VelZ)/(d.Arm==RtsArmType.Cavalry?3.35f:1.96f);
+                dv.Actor.SetMarch(pace,Sim.Elapsed);
 
                 var upVec = PlanetCoordinateSystem.SurfaceNormal(loc);
                 Vector3 radial = new Vector3((float)upVec.X, (float)upVec.Y, (float)upVec.Z);
@@ -961,92 +997,6 @@ namespace Orbis.Flat
                     return new Vector2((col - (colCount - 1) * 0.5f) * 0.88f, row == 0 ? 0.42f : -0.46f);
                 }
             }
-        }
-
-        static Mesh BuildRegimentBannerMesh(uint rgb, bool side0)
-        {
-            byte tr = (byte)((rgb >> 16) & 0xff), tg = (byte)((rgb >> 8) & 0xff), tb = (byte)(rgb & 0xff);
-            Color32 team = new Color32(tr, tg, tb, 255);
-            Color32 teamHi = new Color32((byte)Mathf.Min(255, tr + 30), (byte)Mathf.Min(255, tg + 26), (byte)Mathf.Min(255, tb + 22), 255);
-            Color32 teamDark = new Color32((byte)(tr * 0.58f), (byte)(tg * 0.58f), (byte)(tb * 0.58f), 255);
-            Color32 gold = new Color32(238, 198, 98, 255);
-            Color32 goldDark = new Color32(166, 126, 52, 255);
-            Color32 pole = new Color32(86, 60, 40, 255);
-            Color32 tassel = new Color32(204, 48, 38, 255);
-
-            var verts = new List<Vector3>();
-            var cols = new List<Color32>();
-            var tris = new List<int>();
-            void Q(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color32 ca, Color32 cb, Color32 cc, Color32 cd)
-            {
-                int i = verts.Count;
-                verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
-                cols.Add(ca); cols.Add(cb); cols.Add(cc); cols.Add(cd);
-                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
-                tris.Add(i); tris.Add(i + 2); tris.Add(i + 3);
-            }
-            void T(Vector3 a, Vector3 b, Vector3 c, Color32 ca, Color32 cb, Color32 cc)
-            {
-                int i = verts.Count;
-                verts.Add(a); verts.Add(b); verts.Add(c);
-                cols.Add(ca); cols.Add(cb); cols.Add(cc);
-                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
-            }
-
-            float s = side0 ? 1f : -1f;
-            // Solid crossed-plane timber warpole + bronze butt cap + gilded finial spearhead + crimson tassel
-            Q(new Vector3(-0.04f, 0f, 0f), new Vector3(0.04f, 0f, 0f), new Vector3(0.032f, 2.92f, 0f), new Vector3(-0.032f, 2.92f, 0f), pole, pole, pole, pole);
-            Q(new Vector3(0f, 0f, -0.04f), new Vector3(0f, 0f, 0.04f), new Vector3(0f, 2.92f, 0.032f), new Vector3(0f, 2.92f, -0.032f), pole, pole, pole, pole);
-            Q(new Vector3(-0.08f, 2.86f, 0f), new Vector3(0.08f, 2.86f, 0f), new Vector3(0.08f, 2.94f, 0f), new Vector3(-0.08f, 2.94f, 0f), goldDark, gold, gold, goldDark);
-            T(new Vector3(-0.075f, 2.94f, 0f), new Vector3(0.075f, 2.94f, 0f), new Vector3(0f, 3.26f, 0f), gold, goldDark, new Color32(255, 246, 204, 255));
-            T(new Vector3(-0.09f, 2.66f, 0.01f), new Vector3(0.09f, 2.66f, 0.01f), new Vector3(0f, 2.88f, 0.01f), tassel, tassel, gold);
-
-            // Multi-segment billowing swallowtail battle standard (燕尾战旗) with gold trim & diamond crest
-            const int segs = 4;
-            float flagLen = 1.32f;
-            float yTop = 2.82f, yBot = 1.82f;
-            for (int i = 0; i < segs; i++)
-            {
-                float u0 = i / (float)segs;
-                float u1 = (i + 1) / (float)segs;
-                float x0 = s * (0.03f + u0 * flagLen);
-                float x1 = s * (0.03f + u1 * flagLen);
-                float z0 = Mathf.Sin(u0 * Mathf.PI * 1.75f) * 0.11f;
-                float z1 = Mathf.Sin(u1 * Mathf.PI * 1.75f) * 0.11f;
-                float d0 = u0 * 0.09f, d1 = u1 * 0.09f;
-                Color32 c0 = (i & 1) == 0 ? teamHi : teamDark;
-                Color32 c1 = (i & 1) == 0 ? teamDark : teamHi;
-                if (i < segs - 1)
-                {
-                    Q(new Vector3(x0, yBot + d0, z0), new Vector3(x1, yBot + d1, z1),
-                        new Vector3(x1, yTop - d1, z1), new Vector3(x0, yTop - d0, z0), c0, c1, c1, c0);
-                    Q(new Vector3(x0, yTop - d0 - 0.09f, z0 + 0.01f), new Vector3(x1, yTop - d1 - 0.09f, z1 + 0.01f),
-                        new Vector3(x1, yTop - d1, z1 + 0.01f), new Vector3(x0, yTop - d0, z0 + 0.01f), gold, goldDark, goldDark, gold);
-                    Q(new Vector3(x0, yBot + d0, z0 + 0.01f), new Vector3(x1, yBot + d1, z1 + 0.01f),
-                        new Vector3(x1, yBot + d1 + 0.08f, z1 + 0.01f), new Vector3(x0, yBot + d0 + 0.08f, z0 + 0.01f), goldDark, gold, gold, goldDark);
-                }
-                else
-                {
-                    float yMid = (yTop + yBot) * 0.5f;
-                    Vector3 notch = new Vector3(Mathf.Lerp(x0, x1, 0.32f), yMid, Mathf.Lerp(z0, z1, 0.32f));
-                    T(new Vector3(x0, yMid, z0), notch, new Vector3(x0, yTop - d0, z0), c0, c1, c0);
-                    T(notch, new Vector3(x1, yTop - d1 + 0.05f, z1), new Vector3(x0, yTop - d0, z0), c1, gold, c0);
-                    T(new Vector3(x0, yBot + d0, z0), notch, new Vector3(x0, yMid, z0), c0, c1, c0);
-                    T(new Vector3(x0, yBot + d0, z0), new Vector3(x1, yBot + d1 - 0.05f, z1), notch, c0, gold, c1);
-                }
-            }
-            // Central gilded battle emblem on both faces
-            float emX = s * 0.52f, emY = 2.34f, emZ = 0.095f;
-            for (int side = -1; side <= 1; side += 2)
-            {
-                float ez = emZ + side * 0.026f;
-                T(new Vector3(emX, emY + 0.24f, ez), new Vector3(emX + 0.20f, emY, ez), new Vector3(emX, emY - 0.24f, ez), gold, goldDark, gold);
-                T(new Vector3(emX, emY + 0.24f, ez), new Vector3(emX, emY - 0.24f, ez), new Vector3(emX - 0.20f, emY, ez), gold, gold, goldDark);
-            }
-
-            var m = new Mesh { name = "RegimentBanner" };
-            m.SetVertices(verts); m.SetColors(cols); m.SetTriangles(tris, 0); m.RecalculateNormals(); m.RecalculateBounds();
-            return m;
         }
 
         static Mesh BuildRoutBannerMesh()

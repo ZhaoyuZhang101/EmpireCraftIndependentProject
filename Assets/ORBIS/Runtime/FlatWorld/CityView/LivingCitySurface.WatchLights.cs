@@ -27,7 +27,6 @@ namespace Orbis.Flat
         CityLightRail lightingRail;
         readonly CityStreetPaving.StreetMeasure lightSpacing=new();
         readonly Dictionary<ulong,TownCrowdResident> lampCrew=new();
-        readonly TownCrowdResident[] watchCrew=new TownCrowdResident[5];
         internal int LampFittings {get;private set;}
         internal int LampsOn {get;private set;}
         internal int LampLighters {get;private set;}
@@ -47,7 +46,6 @@ namespace Orbis.Flat
             lightingBed=null;lightingRail=null;lightSpacing.Clear();
             lightingEra=-1;
             lampCrew.Clear();
-            Array.Clear(watchCrew,0,watchCrew.Length);
             NightWalkers=LampFittings=LampsOn=LampLighters=ShopLights=AviationBeacons=0;
         }
 
@@ -227,11 +225,10 @@ namespace Orbis.Flat
             LampFittings=LampsOn=LampLighters=NightWalkers=0;
             StreetBenches=StreetBins=ModernLampFittings=0;
             FirstStreetBench=FirstStreetBin=default;
-            int priorPatrol=patrolMask;
             patrolMask=0;
             if (Town==null || districtOwner!=null || frame.PixelsPerMetre<2.1f || site.Population<1)return;
             double hour=FortificationGateController.Hour(Town.GameDay,site.Location.Longitude);
-            if (Town.IsNight && plan.Era<5 && !martialLaw) DrawNightRound(hour,priorPatrol);
+            if (Town.IsNight && plan.Era<5 && !martialLaw) DrawNightRound(hour);
             if (plan.Era<2 || plan.Era<4 && !Town.HasStreetLamps)return;
             var access=Roads?.StreetMaps?.Access(site.Key);
             if(access==null)return;
@@ -296,49 +293,88 @@ namespace Orbis.Flat
             Enqueue(WatchModel(WatchPiece.Lighter),grip*Matrix4x4.Rotate(Quaternion.Euler(angle,0,0)));
         }
 
-        float patrolSeconds;
-        void DrawNightRound(double hour,int previous)
+        // Commit only the accepted part of the route clock. A closed
+        // threshold is never crossed by catching up after a wait. At the
+        // end of a round the guard turns in place before walking back.
+        bool PatrolStep(ref GuardTrack watch,bool strike,out Vector3 goal,out Vector3 direction)
         {
-            if (actors==null || routes==null || !routes.Ready || routes.Routes.Count==0 || frame.PixelsPerMetre<3.2f)return;
-            int count=Mathf.Min(watchCrew.Length,Mathf.Min(routes.Routes.Count,duty.Count-nextGuard));
-            int start=nextGuard;
-            nextGuard+=count;
+            var path=watch.Route;
+            float travel=Mathf.Repeat(watch.Travel+(strike?0:streetDelta*1.15f),2*path.Length);
+            goal=watch.Feet;
+            var from=new Vector2(watch.Feet.x,watch.Feet.z);
+            float distance;
+            Vector2 feet;
+            for(int k=0;;k++)
+            {
+                bool returning=travel>path.Length;
+                distance=returning?2*path.Length-travel:travel;
+                path.SampleLocal(distance,.47f,out feet,out var facing,out _);
+                if(returning)facing=-facing;
+                direction=new Vector3(facing.x,0,facing.y);
+                if(direction.sqrMagnitude<.1f)return false;
+                if(!GateEntry(from,feet,.39f,!watch.Placed))break;
+                if(watch.Placed)return true;
+                // Newly observed during curfew. Place the patrol on the near
+                // kerb of its own route, never silently advance through a gate.
+                if(k>=96)return false;
+                travel=Mathf.Repeat(travel-.4f,2*path.Length);
+            }
+            if(watch.Placed && (strike || Mathf.Abs(Mathf.DeltaAngle(watch.Yaw,WatchYaw(direction)))>48))return true;
+            var local=OnLot(feet);
+            float y=GateDeck(local,path.SurfaceHeight(distance)+(float)plan.Layout.BridgeHeight(local));
+            goal=new Vector3(feet.x,y,feet.y);
+            watch.Travel=travel;
+            return true;
+        }
+
+        void DrawNightRound(double hour)
+        {
+            if(actors==null || frame.PixelsPerMetre<3.2f)return;
+            bool ready=routes?.Ready==true && routes.Routes.Count!=0;
+            int count=Mathf.Min(patrolPositions.Length,duty.Count-nextGuard);
+            if(ready)count=Mathf.Min(count,routes.Routes.Count);
+            else
+            {
+                // A detached TownCrowdRoute owns local metres, not A* nodes.
+                // Finish visible rounds while a replacement survey is pending.
+                int keep=0;
+                while(keep<count && lastPosts.ContainsKey((WatchDuty.Patrol,default,keep)))keep++;
+                count=keep;
+            }
             bool gas=plan.Era==4;
             bool strike=!gas && DayNightPatrolLighting.Striking(hour);
-            if (!strike) heardStroke=false;
-            if (!strike) patrolSeconds+=streetDelta;
-            for (int i=0;i<count;i++)
+            if(!strike)heardStroke=false;
+            for(int i=0;i<count;i++)
             {
-                var path=routes.Routes[i*routes.Routes.Count/count];
-                if(path.Length<4)continue;
-                float distance=Mathf.Repeat((patrolSeconds-patrolHolds[i])*1.15f+(i+.36f)*13.11f,path.Length*2);
-                bool returning=distance>path.Length;
-                if (returning) distance=path.Length*2-distance;
-                path.SampleLocal(distance,.47f,out var feet,out var facing,out _);
-                if(returning)facing=-facing;
-                bool first=(previous&(1<<i))==0;
-                bool waiting=GateEntry(Plane(patrolPositions[i]),feet,.39f,first);
-                if(waiting)
+                var member=ClaimWatch(WatchDuty.Patrol,default,i);
+                var watch=WatchTrack(member,WatchDuty.Patrol,default);
+                // New routes may be published while this patrol is moving.
+                // Additions and changes in headcount must not change its street.
+                var path=watch.Route;
+                if(path==null || ready && !frame.Visible(watch.Feet,12) && !routes.Routes.Contains(path))
                 {
-                    if(first)continue;
-                    if(!strike)patrolHolds[i]+=streetDelta;
-                    feet=Plane(patrolPositions[i]);
+                    if(!ready)continue;
+                    path=routes.Routes[i*routes.Routes.Count/count];
+                    if(path.Length<4)continue;
+                    watch.Route=path;
+                    watch.Placed=false;
+                    watch.Travel=Mathf.Repeat(streetTime*1.15f+(i+.36f)*13.11f,path.Length*2);
                 }
-                var local=patrolPositions[i]=OnLot(feet);
+                if(!PatrolStep(ref watch,strike,out var goal,out var direction))
+                {
+                    currentWatch[member.Identity]=watch;
+                    continue;
+                }
+                watch.Crew??=new TownCrowdResident(gas?"巡街警员":"夜巡更夫",TownCrowdResident.Hash((uint)Uniform(member)),
+                    gas?TownProfession.Scholar:TownProfession.Porter,false,true);
+                var body=PlaceWatch(member,ref watch,goal,direction,1.65f);
+                var pos=watch.Feet;
+                patrolPositions[i]=new CityPoint(pos.x,pos.z);
                 patrolMask|=1<<i;
-                float y=GateDeck(local,path.SurfaceHeight(distance)+(float)plan.Layout.BridgeHeight(local));
-                var pos=new Vector3(feet.x,y,feet.y);
-                if(!frame.Visible(pos,3.6f) || facing.sqrMagnitude<.1f)continue;
-                var turn=Quaternion.LookRotation(new Vector3(facing.x,0,facing.y));
-                var body=Matrix4x4.TRS(pos,turn,Vector3.one);
-                var member=duty[start+i];
-                uint identity=TownCrowdResident.Hash((uint)Uniform(member));
-                if(watchCrew[i]?.Appearance!=identity)
-                    watchCrew[i]=new TownCrowdResident(gas?"巡街警员":"夜巡更夫",identity,
-                        gas?TownProfession.Scholar:TownProfession.Porter,false,true);
-                var person=watchCrew[i];
+                if(!frame.Visible(pos,3.6f))continue;
+                var person=watch.Crew;
                 militaryFigures.Add((member,pos,"夜巡"));
-                person.Motion=strike?TownStreetMotion.Work:waiting?TownStreetMotion.Idle:TownStreetMotion.Walk;
+                person.Motion=strike?TownStreetMotion.Work:watch.Moving?TownStreetMotion.Walk:TownStreetMotion.Idle;
                 person.AtNight=true;
                 actors.Add(person,930+i,body,streetTime,strike?LabourCycle.Sort:LabourCycle.None);
                 var light=actors.WatchGripAt(body,person,true,strike);

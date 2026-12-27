@@ -18,6 +18,8 @@ namespace Orbis.Flat
             internal TownBuildingShadows.Caster CrewShadow, LoaderLeftShadow, LoaderRightShadow;
             internal Vector2 Battery, Target;
             internal float Height, Age;
+            internal float Heading, Step;
+            internal GuardStep Left, Right;
             internal int Section;
             internal bool OpensBreach;
             internal bool PersistentBattery;
@@ -55,6 +57,12 @@ namespace Orbis.Flat
             uint opened = Town.WallBreachMask & ~observedBreaches;
             observedBreaches = Town.WallBreachMask;
             float now = combatClock;
+            if (siegeSim != null && Town.WallContactActive &&
+                (now < previousVolleyClock || Town.WallContactSide >= 0 && Town.WallContactSide != siegeGateSide))
+            {
+                EndVolley();
+                ReleaseSiegeSortie();
+            }
             float step = Town.WallContactActive ? Mathf.Clamp(now - previousVolleyClock, 0, .18f) :
                 running ? Mathf.Min(Time.deltaTime, .18f) : 0;
             previousVolleyClock = now;
@@ -62,18 +70,42 @@ namespace Orbis.Flat
 
             // Determine whether an active siege bombardment/contact keeps a persistent siege battery deployed!
             bool siegeActive = Town.WallContactActive && !Town.WallDrillActive;
-            int activePanel = (uint)panel < TownFortifications.SectionCount ? panel
+            int activePanel = (uint)panel < TownFortifications.SectionCount && (!siegeActive || Town.WallContactSide < 0 ||
+                panel / TownFortifications.SectionsPerSide == Town.WallContactSide) ? panel
                 : (siegeActive && Town.WallContactSide >= 0 ? Town.WallContactSide * TownFortifications.SectionsPerSide + 1 : -1);
+
+            // A surviving assault can outlast its artillery. Do not rebuild a
+            // dead battery every frame or reset the returning troops' clock.
+            if (siegeSim != null && !siegeSim.SiegeBattery.Unit.IsAlive)
+            {
+                EndVolley();
+                if (siegeActive) TickSiegeSimOnce(step, false);
+                return -1;
+            }
 
             if (newVolley && (uint)activePanel < TownFortifications.SectionCount)
             {
-                if (volley == null || volley.Section != activePanel)
+                if (volley == null)
                 {
-                    EndVolley();
                     BeginVolley(activePanel, (opened & 1u << activePanel) != 0, persistent: true);
                 }
                 else
                 {
+                    // Re-aim in place. Moving the crew to each new panel left
+                    // the sortie attacking the previous, now empty gun site.
+                    if (volley.Section != activePanel)
+                    {
+                        volley.Section = activePanel;
+                        volley.Target = Town.FortificationLayout.BreachPoint(activePanel, -.17f);
+                        if (siegeSim != null)
+                        {
+                            siegeSim.WallTargetX = volley.Target.x;
+                            siegeSim.WallTargetZ = volley.Target.y;
+                            var aim = (volley.Target - volley.Battery).normalized;
+                            siegeSim.SiegeBattery.Unit.FacingX = aim.x;
+                            siegeSim.SiegeBattery.Unit.FacingZ = aim.y;
+                        }
+                    }
                     volley.OpensBreach = (opened & 1u << activePanel) != 0;
                     volley.Age = 0f;
                     siegeSim?.SiegeBattery?.TriggerImmediateSalvo();
@@ -89,6 +121,8 @@ namespace Orbis.Flat
             }
 
             if (volley == null) return -1;
+            volley.Step = step;
+            volley.Age += step;
 
             // Keep siege battery persistently deployed & visibly reloading (NEVER vanish between shots!).
             // Only retire when siege & bombardment have genuinely ended or the battery was destroyed by a garrison sortie!
@@ -99,7 +133,7 @@ namespace Orbis.Flat
                 {
                     TickSiegeSimOnce(step, siegeActive || (uint)panel < TownFortifications.SectionCount);
                     var fsm = siegeSim.SiegeBattery;
-                    if (fsm != null && fsm.JustFiredThisTick) VolleyCount++;
+                    if (step > 0 && fsm != null && fsm.JustFiredThisTick) VolleyCount++;
                     if (fsm != null && !fsm.Unit.IsAlive)
                     {
                         // Destroyed by garrison sortie!
@@ -115,7 +149,6 @@ namespace Orbis.Flat
                 }
             }
 
-            volley.Age += step;
             if (volley.Age >= TownVolleyCue.End) { EndVolley(); return -1; }
             return volley.Age < TownVolleyCue.Impact ? volley.Section : -1;
         }
@@ -143,8 +176,9 @@ namespace Orbis.Flat
             var impact = abutment + wallFrame * Vector3.up * (fire.Height * Site.Scale);
             VolleyImpactPoint = impact;
             var radial = GeographicUp(footing);
-            var delta = fire.Target - fire.Battery;
-            var heading = survey * Quaternion.Euler(0, Mathf.Atan2(delta.x, delta.y) * Mathf.Rad2Deg, 0);
+            fire.Heading = Mathf.MoveTowardsAngle(fire.Heading, Bearing(fire.Target - fire.Battery), fire.Step * 95);
+            var heading = survey * Quaternion.Euler(0, fire.Heading, 0);
+            var delta = new Vector2(Mathf.Sin(fire.Heading * Mathf.Deg2Rad), Mathf.Cos(fire.Heading * Mathf.Deg2Rad));
 
             // Drive continuous persistent RTS artillery animation (Reload -> Aim -> Fire -> Recover -> Reload, or Disrupted!)
             float flashAge, impactAge, flight, cuePose;
@@ -183,10 +217,9 @@ namespace Orbis.Flat
             shadows.DrawResident(ref fire.CrewShadow, fire.Crew, radial);
 
             // Persistent flanking artillery loaders/escorts stay visibly working beside the gun during reload!
-            bool reloading = fsm != null && (fsm.Unit.Action == RtsUnitAction.Reloading || fsm.Unit.Action == RtsUnitAction.Aiming);
             bool disrupted = fsm != null && fsm.Unit.Action == RtsUnitAction.Disrupted;
-            PlaceCrewHelper(fire.LoaderLeft, ref fire.LoaderLeftShadow, nav, shadows, fire.Battery, delta, -1.05f, -0.35f, reloading, disrupted);
-            PlaceCrewHelper(fire.LoaderRight, ref fire.LoaderRightShadow, nav, shadows, fire.Battery, delta, +1.15f, -0.55f, reloading, disrupted);
+            PlaceCrewHelper(fire.LoaderLeft, ref fire.LoaderLeftShadow, ref fire.Left, nav, shadows, delta, -1.05f, -0.35f, disrupted);
+            PlaceCrewHelper(fire.LoaderRight, ref fire.LoaderRightShadow, ref fire.Right, nav, shadows, delta, +1.15f, -0.55f, disrupted);
 
             // Authored socket on the existing solid ceremonial carriage prop.
             var muzzle = fire.Crew.transform.TransformPoint(new Vector3(.408f, .843f, 1.502f));
@@ -222,20 +255,20 @@ namespace Orbis.Flat
             }
         }
 
-        void PlaceCrewHelper(HanTownVillager helper, ref TownBuildingShadows.Caster shadow, FlatScrollNavigator nav, TownBuildingShadows shadows,
-            Vector2 battery, Vector2 aimDelta, float lateral, float back, bool reloading, bool disrupted)
+        void PlaceCrewHelper(HanTownVillager helper, ref TownBuildingShadows.Caster shadow, ref GuardStep step,
+            FlatScrollNavigator nav, TownBuildingShadows shadows, Vector2 fwd, float lateral, float back, bool disrupted)
         {
             if (!helper) return;
-            Vector2 fwd = aimDelta.sqrMagnitude > 1e-4f ? aimDelta.normalized : Vector2.up;
             Vector2 side = new Vector2(-fwd.y, fwd.x);
-            Vector2 pos = battery + side * lateral + fwd * back;
+            Vector2 pos = volley.Battery + side * lateral + fwd * back;
             var loc = Site.Offset(pos);
             if (!Place(helper.transform, nav, loc, Site.Scale)) return;
             var north = helper.transform.forward;
-            Vector2 face = disrupted ? -fwd : (battery - pos);
-            if (face.sqrMagnitude > 1e-4f)
-                helper.transform.rotation *= Quaternion.Euler(0f, Mathf.Atan2(face.x, face.y) * Mathf.Rad2Deg, 0f);
-            helper.SetMotion(0f, reloading || disrupted);
+            Vector2 face = disrupted ? -fwd : (volley.Battery - pos);
+            step.Sample(default, face, volley.Step, 0);
+            helper.transform.rotation *= Quaternion.Euler(0f, step.Yaw, 0f);
+            if (disrupted) helper.SetHanCombatPose("guard", siegeSim.SiegeBattery.Unit.StateAge);
+            else helper.SetMarch(0, siegeSim?.SiegeElapsed ?? volley.Age);
             var radial = GeographicUp(loc);
             helper.SetMapFooting(radial, nav.IsAtlas ? north : Vector3.zero);
             shadows.DrawResident(ref shadow, helper, radial);
@@ -276,6 +309,7 @@ namespace Orbis.Flat
                 PersistentBattery = persistent,
                 Battery = battery,
                 Target = aim,
+                Heading = Bearing(aim - battery),
                 Height = open ? .48f : TownWallWalk.DeckHeight(Town.Village) * .59f,
                 Crew = HanTownVillager.Create(root, 0, family, Site.Key ^ 7367),
                 LoaderLeft = HanTownVillager.Create(root, 1, family, Site.Key ^ 7371),

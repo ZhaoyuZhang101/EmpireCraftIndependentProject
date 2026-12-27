@@ -150,7 +150,7 @@ namespace Orbis.Flat
             floor.SetPositionAndRotation(feet.position+up*(.025f*scale),Quaternion.LookRotation(-up,Vector3.Cross(direction,up)));
             int kind=(int)v.Kind, frame=Mathf.Min(data.Frames[kind]-1,(int)(v.Age*data.Fps));
             float localMetre=scale/Mathf.Max(1e-8f,v.Root.lossyScale.y);
-            if(field)localMetre*=v.Kind is TownHanImpactKind.Slam or TownHanImpactKind.GuardBreak?.63f:.46f;
+            if(field)localMetre*=v.Kind is TownHanImpactKind.Slam or TownHanImpactKind.GuardBreak?.38f:.255f;
             air.localScale=Vector3.one*(data.AirExtent*localMetre);
             floor.localScale=Vector3.one*(data.FloorExtent[kind]*localMetre);
             bool mirrored = Vector3.Dot(direction,observer.right) < 0;

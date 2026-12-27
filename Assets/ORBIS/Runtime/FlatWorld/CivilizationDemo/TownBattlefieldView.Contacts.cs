@@ -193,8 +193,19 @@ namespace Orbis.Flat
                         bool broken=ev.Kind==BattleContactKind.GuardBreak;
                         bool ram=ev.Source?.EeSpec?.Id==EeUnitId.BatteringRam;
                         bool horse=ev.Kind==BattleContactKind.Charge;
-                        if (audible && WorldSound.AtSurface(camera,StrikeCue(ev),ground,block?.49f:horse||ram?.48f:.405f))
-                            bladeLevel=Mathf.Min(1,bladeLevel+.54f);
+                        if(audible)
+                        {
+                            WorldSound.AtSurface(camera,StrikeCue(ev),ground,block?.49f:horse||ram?.48f:.405f);
+                            // A single visible contact represents the front of a
+                            // company. Its crowd bed must not depend on whether
+                            // a simultaneous weapon voice got a free channel.
+                            Vector3 onScreen=camera.WorldToViewportPoint(ground);
+                            if(onScreen.z>0 && onScreen.x>=0 && onScreen.x<=1 && onScreen.y>=0 && onScreen.y<=1)
+                            {
+                                int strength=Mathf.Min(ev.Source?.SoldiersAlive??0,ev.Target?.SoldiersAlive??0);
+                                bladeLevel=Mathf.Min(1,bladeLevel+Mathf.Lerp(.29f,.77f,Mathf.Clamp01(strength/85f)));
+                            }
+                        }
                         var feet=NearestFighter(ev.Target,ground) ?? NearestFighter(ev.Source,ground);
                         // The front can be several metres wide. Anchor chips and
                         // sparks to the struck file rather than the unit centre.
@@ -203,7 +214,9 @@ namespace Orbis.Flat
                         if(offset.sqrMagnitude>36)offset=Vector3.zero;
                         embers.Add(ev.X+offset.x,ev.Z+offset.z,1.12f,ev.Time,block?.95f:horse||ram?1.05f:broken?.78f:.48f,false,true);
                         ContactEffects++;
-                        if (impactBudget<=0) continue;
+                        // Routine cuts use the small steel glints. Reserve
+                        // the drawn Han accent for a parry, shock or heavy hit.
+                        if (impactBudget<=0 || !(block || broken || ram || horse || ev.Power>.84f)) continue;
                         if (!feet) continue;
                         var action=block ? TownHanImpactKind.Parry : broken ? TownHanImpactKind.GuardBreak :
                             horse || ram ? TownHanImpactKind.Slam : ev.Power>.84f ? TownHanImpactKind.Heavy : TownHanImpactKind.Hit;
@@ -273,6 +286,16 @@ namespace Orbis.Flat
                     foreach (var u in Sim.Units)
                     {
                         if (!u.IsAlive || !regiments.TryGetValue(u.UnitId,out var rv)) continue;
+                        // Melee exchanges can be more than a second apart.
+                        // Let the visible engaged front sustain the crowd bed
+                        // between impacts, even for off-centre charges.
+                        if(rv.ContactDepth>.45f && u.Action is RtsUnitAction.Melee or RtsUnitAction.Bracing
+                            && u.TargetUnitId>=0 && AtContact(u.X,u.Z,out var front,out _))
+                        {
+                            Vector3 onScreen=camera.WorldToViewportPoint(front);
+                            if(onScreen.z>0 && onScreen.x>=0 && onScreen.x<=1 && onScreen.y>=0 && onScreen.y<=1)
+                                bladeLevel=Mathf.Max(bladeLevel,.74f*rv.ContactDepth);
+                        }
                         bool gallop=u.Domain==EeDomain.Land && u.Mounted && u.Action is RtsUnitAction.Flanking or RtsUnitAction.Charging or RtsUnitAction.Pursuing;
                         bool cycle=u.Arm==RtsArmType.Artillery && u.Action==RtsUnitAction.Reloading && u.ReloadProgress>.06f &&
                             u.ReloadProgress<.82f && !SiegeThrower(u) && u.EeSpec?.Id!=EeUnitId.BatteringRam;

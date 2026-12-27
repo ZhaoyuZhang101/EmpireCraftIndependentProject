@@ -107,7 +107,8 @@ namespace Orbis.Flat
                 WatchDrawn++;
                 bool lit=Town.IsNight;
                 var facing=rot*Quaternion.Euler(0,180+side*19,0);
-                var model=Matrix4x4.TRS(pos,facing,Vector3.one);
+                var watch=WatchTrack(member,WatchDuty.Gate,pos);
+                var model=PlaceWatch(member,ref watch,pos,facing*Vector3.forward,0);
                 Soldier(member,model,TownFortifications.GateNames[gate.Face],lit,null,streetTime+side*.32f);
                 actors.SentryRain(model,lit,gate.Section*2+(side>0?1:0));
                 if (lit)

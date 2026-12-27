@@ -276,6 +276,13 @@ namespace Orbis.Flat
                 bool groundActive = !person.HiddenInside && person.WallGuardSection < 0 && !person.BreachFighting;
                 crewDisplayActive[i] = groundActive;
                 if (!groundActive) continue;
+                // A soldier's station, A* path and combat contact share a
+                // physical position. Bystanders give way to that position.
+                if (person.GuardRole != TownGuardRole.Civilian)
+                {
+                    crewDisplayPos[i] = guardSteps[i].Chart;
+                    continue;
+                }
                 Vector2 pos = person.Position;
                 // Spread idle Hall-plaza residents neatly across the paved forecourt instead of 0.33m Depot rows
                 if (Town.Lots.Length > 0 && (pos - Town.Depot(person.Index)).sqrMagnitude < 1.2f)
@@ -298,7 +305,8 @@ namespace Orbis.Flat
                 for (int i = 0; i < n; i++)
                 {
                     if (!crewDisplayActive[i]) continue;
-                    if (royalLocalActive)
+                    bool fixedI = Town.People[i].GuardRole != TownGuardRole.Civilian;
+                    if (!fixedI && royalLocalActive)
                     {
                         Vector2 d = crewDisplayPos[i] - royalLocalPos;
                         float dSq = d.sqrMagnitude;
@@ -309,7 +317,7 @@ namespace Orbis.Flat
                             crewDisplayPos[i] += dir * (minVipSep - dist);
                         }
                     }
-                    for (int vi = 0; vi < notableActors.Count; vi++)
+                    for (int vi = 0; !fixedI && vi < notableActors.Count; vi++)
                     {
                         if (!notableActors[vi].LocalActive) continue;
                         Vector2 d = crewDisplayPos[i] - notableActors[vi].LocalPos;
@@ -324,14 +332,16 @@ namespace Orbis.Flat
                     for (int j = i + 1; j < n; j++)
                     {
                         if (!crewDisplayActive[j]) continue;
+                        bool fixedJ = Town.People[j].GuardRole != TownGuardRole.Civilian;
+                        if (fixedI && fixedJ) continue;
                         Vector2 d = crewDisplayPos[i] - crewDisplayPos[j];
                         float dSq = d.sqrMagnitude;
                         if (dSq >= minCrewSepSq) continue;
                         float dist = Mathf.Sqrt(dSq);
                         Vector2 dir = dist > 1e-3f ? d / dist : new Vector2(Mathf.Cos((i + 1) * 1.7f + j), Mathf.Sin((i + 1) * 1.7f + j));
-                        float push = (minCrewSep - dist) * 0.52f;
-                        crewDisplayPos[i] += dir * push;
-                        crewDisplayPos[j] -= dir * push;
+                        float push = (minCrewSep - dist) * (fixedI || fixedJ ? 1f : .52f);
+                        if (!fixedI) crewDisplayPos[i] += dir * push;
+                        if (!fixedJ) crewDisplayPos[j] -= dir * push;
                     }
                 }
             }

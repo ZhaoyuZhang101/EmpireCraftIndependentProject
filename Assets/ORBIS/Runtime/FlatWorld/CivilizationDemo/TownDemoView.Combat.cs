@@ -21,7 +21,7 @@ namespace Orbis.Flat
         internal int HanDeflections { get; private set; }
         internal int HanVisibleCues => impacts?.Plays ?? 0;
 
-        void DrawCombatPair(TownSettlement.Resident guard, HanTownVillager enemy, int slot, Vector2 enemyPosition, Vector2 enemyFacing)
+        void DrawCombatPair(TownSettlement.Resident guard, HanTownVillager enemy, int slot, Vector2 enemyPosition, float enemyHeading)
         {
             contacts ??= new Contact[TownWallWalk.SlotsPerSide];
             var contact = contacts[slot];
@@ -37,10 +37,10 @@ namespace Orbis.Flat
 
             // Project the ORBIS headings onto the pair's horizontal HanRT reference frame.
             // Both sides use settlement metres so contact is independent of zoom or globe projection.
-            Vector2 delta = enemyPosition - guard.Position;
+            Vector2 delta = enemyPosition - guardSteps[guard.Index].Chart;
             float bearing = Mathf.Atan2(delta.x, delta.y);
-            float guardYaw = bearing - Mathf.Atan2(guard.Facing.x, guard.Facing.y);
-            float enemyYaw = bearing - Mathf.Atan2(enemyFacing.x, enemyFacing.y);
+            float guardYaw = bearing - guardSteps[guard.Index].Yaw * Mathf.Deg2Rad;
+            float enemyYaw = bearing - enemyHeading * Mathf.Deg2Rad;
             contact.Events = contact.Duel.Advance(clock, delta.magnitude, guardYaw, enemyYaw);
             var frame = contact.Duel.Current;
             ApplyCombatPose(actor, frame?.Guard ?? default);

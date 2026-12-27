@@ -125,6 +125,11 @@ namespace Orbis.Flat
         public void SetMotion(float walking01, bool working)
         {
             if (properties == null) return;
+            if(marching)
+            {
+                marching=false;
+                SetPlayback(clip,false);
+            }
             EndLabour();
             ClearWallPose();
             // walking01 in (1, 2] requests a run: civilians get the shader forward-lean + accelerated stride,
@@ -134,7 +139,10 @@ namespace Orbis.Flat
             if (run != running) { running = run; ApplyLifeLook(); }
             requestedWork = working;
             Motion next = speed > .04f ? Motion.Walk : working && GuardRole == TownGuardRole.Civilian ? Motion.Work : Motion.Idle;
-            if (next == motion && (next != Motion.Walk || Mathf.Approximately(speed, travelSpeed))) return;
+            bool gallop = next == Motion.Walk && GuardRole == TownGuardRole.Cavalry && speed > 1.05f;
+            bool changeGait = motion == Motion.Walk && next == Motion.Walk &&
+                (clip.x == assets.Clips[(int)Motion.Work].First) != gallop;
+            if (!changeGait && next == motion && (next != Motion.Walk || Mathf.Approximately(speed, travelSpeed))) return;
 
             // Preserve the fractional stride across speed changes. _Time.y shares
             // the level clock. Steady idle, work and walk never upload another block.
@@ -142,13 +150,21 @@ namespace Orbis.Flat
             Vector4 previous = clip;
             previous.w = Mathf.Repeat(previous.w + (now - clockStart) * previous.z, 1);
             if (motion == Motion.Walk) walkPhase = previous.w;
-            bool blend = next != motion;
+            bool blend = next != motion || changeGait;
             motion = next;
             travelSpeed = speed;
             clockStart = now;
             float walkRate = speed <= 1f ? Mathf.Lerp(.25f, 1f, speed) : Mathf.Lerp(1.35f, 2.1f, speed - 1f);
             clip = next == Motion.Work ? WorkPlayback(now + phaseSeconds)
                 : assets.Clips[(int)next].Playback(next == Motion.Walk ? walkRate : 1, now + phaseSeconds);
+            if (gallop)
+            {
+                // The cavalry columns of these rows contain a separate gait.
+                // Keep Walk's speed and the individual rider's current phase.
+                var charge = assets.Clips[(int)Motion.Work];
+                clip.x = charge.First;
+                clip.y = charge.Count;
+            }
             if (next == Motion.Walk) clip.w = walkPhase;
             SetPlayback(previous, blend);
         }

@@ -50,6 +50,7 @@ public static partial class RulesChecks
                 $"Exercise {exercise} cannot put ships on land or soldiers offshore");
             Check(ReferenceEquals(technology,EeUnitCatalog.Technology),"An exercise cannot replace research");
         }
+        ManeuverChecks();
         var first=Make();
         var second=Make();
         int received=0, launches=0, hits=0, melee=0, braces=0;

@@ -20,12 +20,16 @@ namespace Orbis.Flat
             {
                 var u=y*side*(composite?.51f:.65f);
                 var root=BowHold+u*.153f;
-                var arc=BowHold+u*.53f-z*.021f;
-                var knee=BowHold+u*.844f-z*.128f;
-                var end=BowHold+u-z*(composite?.065f:.185f);
-                Rod(LeftGrip,Ash,root,arc,.02f,.018f);
-                Rod(LeftGrip,composite?coat:Walnut,arc,knee,.018f,.012f);
-                Rod(LeftGrip,composite?Linen:Ash,knee,end,.012f,.007f);
+                var belly=BowHold+u*.353f+z*(composite?.012f:.002f);
+                var arc=BowHold+u*.589f-z*.038f;
+                var knee=BowHold+u*.803f-z*(composite?.116f:.123f);
+                var horn=BowHold+u*.929f-z*(composite?.113f:.185f);
+                var end=BowHold+u-z*(composite?.065f:.204f);
+                Rod(LeftGrip,Ash,root,belly,.018f,.021f);
+                Rod(LeftGrip,Ash,belly,arc,.021f,.016f);
+                Rod(LeftGrip,composite?coat:Walnut,arc,knee,.016f,.012f);
+                Rod(LeftGrip,composite?Linen:Ash,knee,horn,.013f,.009f);
+                Rod(LeftGrip,composite?Brass:Ash,horn,end,.009f,.006f);
                 Rod(LeftGrip,trim,root,root+u*.053f,.022f);
                 var r=x*.0023f;
                 int a=KitPoint(end-r,LeftGrip,Linen),b=KitPoint(end+r,LeftGrip,Linen);
@@ -72,8 +76,29 @@ namespace Orbis.Flat
             bool heavyGun=troop==Unit.HeavyMachineGun;
             bool tube=troop==Unit.AtgmSamSquad;
             var stock=modern?Gunmetal:Walnut;
-            Piece(-.176f,.007f,.055f,.081f,.318f,stock);
-            Piece(-.323f,.003f,.064f,.127f,.042f,modern?Black:Bronze);
+            // Follow the comb, wrist and heel of the stock. Retain the
+            // original grip, support socket and sight line through recoil.
+            int[] rear=null;
+            void Carve(float f,float bottom,float top,float width)
+            {
+                var ring=new int[8];
+                for(int i=0;i<8;i++)
+                {
+                    float a=Tau*i/8;
+                    float z=Ease(Mathf.Cos(a),.31f);
+                    ring[i]=KitPoint(At(f,Mathf.Lerp(bottom,top,.5f+.5f*z),
+                        -width*Ease(Mathf.Sin(a),.28f)),RightGrip,stock);
+                }
+                if(rear==null)Close(ring,false);else Join(rear,ring);
+                rear=ring;
+            }
+            Carve(-.326f,-.097f,.036f,.029f);
+            Carve(-.215f,-.048f,.048f,.028f);
+            Carve(-.147f,-.024f,.049f,.024f);
+            Carve(-.104f,-.013f,.035f,.022f);
+            Carve(-.023f,-.014f,.066f,.025f);
+            Close(rear,true);
+            Piece(-.326f,-.031f,.062f,.139f,.021f,modern?Black:Bronze);
             Piece(.12f,.041f,.069f,.076f,.342f,stock);
             if(crossbow)
             {
@@ -116,7 +141,12 @@ namespace Orbis.Flat
             {
                 Piece(.097f,.057f,.065f,.101f,.305f,Gunmetal);
                 Piece(.016f,-.028f,.046f,.138f,.049f,Black);
-                Piece(.138f,-.047f,.049f,.184f,.079f,Black);
+                if(!heavyGun)
+                {
+                    Piece(.138f,-.034f,.051f,.122f,.076f,Black);
+                    Case(RightGrip,Gunmetal,At(.151f,-.107f),
+                        new Vector3(.052f,.073f,.079f),q*Quaternion.Euler(-19f,0,0));
+                }
                 Piece(.123f,.12f,.036f,.038f,.201f,Black);
                 Rod(RightGrip,Iron,At(.027f,.157f),At(.181f,.157f),.032f);
                 Rod(RightGrip,new Surface(0x286d79,Metal),At(.182f,.157f),At(.188f,.157f),.025f);
@@ -124,7 +154,8 @@ namespace Orbis.Flat
                     Piece(.243f+.029f*j,.063f,.068f,.073f,.013f,Black);
                 if(heavyGun)
                 {
-                    Case(RightGrip,Olive,At(.184f,.013f,.106f),new Vector3(.149f,.178f,.208f),q);
+                    Case(RightGrip,Olive,At(.173f,-.011f,.078f),new Vector3(.108f,.156f,.171f),q);
+                    Case(RightGrip,Gunmetal,At(.173f,.042f,.081f),new Vector3(.119f,.029f,.177f),q);
                     for(int i=-1;i<=1;i+=2)
                         Rod(RightGrip,Gunmetal,At(.563f,.082f),At(.613f,-.224f,.102f*i),.011f);
                 }
@@ -134,7 +165,21 @@ namespace Orbis.Flat
             else
             {
                 Rod(RightGrip,Brass,At(-.018f,.057f,.041f),At(.131f,.057f,.041f),.017f);
-                Rod(RightGrip,Iron,At(.038f,.052f,.045f),At(.004f,.127f,.045f),.012f);
+                if(industrial)
+                {
+                    Rod(RightGrip,Iron,At(-.019f,.074f),At(.177f,.074f),.027f);
+                    Rod(RightGrip,Iron,At(.011f,.071f,.02f),At(-.018f,.031f,.081f),.011f,.016f);
+                    Piece(.111f,-.009f,.051f,.097f,.106f,Gunmetal);
+                }
+                else
+                {
+                    Rod(RightGrip,Iron,At(.038f,.052f,.045f),At(.004f,.127f,.045f),.012f);
+                    if(troop!=Unit.HandCannoneer)
+                    {
+                        Piece(length*.595f,.052f,.039f,.03f,length*.584f,Walnut);
+                        Piece(length*.82f,.061f,.047f,.065f,.019f,Bronze);
+                    }
+                }
                 for(int i=0;i<3;i++)
                 {
                     float s=.238f+.097f*i;

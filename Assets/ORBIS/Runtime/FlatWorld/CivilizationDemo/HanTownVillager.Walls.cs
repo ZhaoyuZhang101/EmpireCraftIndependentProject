@@ -14,7 +14,7 @@ namespace Orbis.Flat
         private static readonly int impactId = Shader.PropertyToID("_HanImpact");
         private static readonly int footingId = Shader.PropertyToID("_HanFooting"), northId = Shader.PropertyToID("_HanMapNorth");
         private Vector3 lastFooting, lastNorth;
-        internal bool HasWallPose => wallPoseBounds != null;
+        internal bool HasWallPose => wallPoseBounds != null && !wallToMarch;
         internal bool IsClimbingWall { get; private set; }
         internal string CultureFamily => cultureFamily;
 
@@ -80,6 +80,7 @@ namespace Orbis.Flat
 
         private void ApplyEncounterPose(EncounterAnimation clip, float phase, Vector4 impact,bool down=false)
         {
+            wallToMarch=false;
             float t = phase * (clip.Count - 1);
             int index = Mathf.FloorToInt(t);
             int a = clip.First + index, b = clip.First + Mathf.Min(index + 1, clip.Count - 1);
@@ -108,6 +109,7 @@ namespace Orbis.Flat
         internal void ClearWallPose()
         {
             if (wallPoseBounds == null) return;
+            wallToMarch=false;
             wallPoseBounds = null;
             IsClimbingWall = false;
             lastWallSample = default;

@@ -807,7 +807,8 @@ namespace Orbis.Flat
                 var mapCenter = PlanetCoordinateSystem.FromMapUV(mapXy.x / empire.Width, mapXy.y / empire.Height);
                 if (nav.IsGlobe && nav.TryGetPlanetLocation(cameraView.pixelRect.center, out var globeFront)) mapCenter = globeFront;
                 Vector3 mapSun = TownArchitecture.BindMapLighting(nav, mapCenter, showResidents: true);
-                armies?.Draw(empire, nav, cameraView, hud, null, mapCenter, nav.IsGlobe ? 1.55f : ViewRadius(), elapsed,
+                armies?.Draw(empire, nav, cameraView, hud, null, mapCenter, nav.IsGlobe ? 1.55f : ViewRadius(),
+                    roads.CurrentMapMonth(empire, host.CalendarDay), advancing ? dt : 0f,
                     suppressForCloseView: false, showLabels: showHud && nav.IsFlat,
                     onOpenFieldBattle: OpenFieldBattle, onOpenSiegeBattle: OpenSiegeBattle,
                     onSelectCorps: (r, c) =>
@@ -1052,7 +1053,8 @@ namespace Orbis.Flat
 
             ProfileTownPhase("armies");
             // CK3 World/Region Map Army Tokens & 3D Representative Soldiers + Directional March Arrows
-            armies?.Draw(empire, nav, cameraView, hud, buildingShadows, center, ViewRadius(), elapsed,
+            armies?.Draw(empire, nav, cameraView, hud, buildingShadows, center, ViewRadius(),
+                roads.CurrentMapMonth(empire, host.CalendarDay), advancing ? dt : 0f,
                 suppressForCloseView: detailed != null || InStreets || activeBattle != null,
                 showLabels: showHud && detailed == null && activeBattle == null && nav.IsFlat,
                 onOpenFieldBattle: OpenFieldBattle,

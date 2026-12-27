@@ -24,6 +24,7 @@ namespace Orbis.Flat
         void PrepareGarrison()
         {
             ClearGarrison();
+            BeginWatchFrame();
             if(districtOwner!=null || Town==null || actors==null || frame.PixelsPerMetre<2.8f ||
                 (rings.Count==0 && plan.Layout.CountryPost==null && !Town.IsNight))return;
             effectiveGuard=TownWallDefense.PresentInfantry(site.City,site.Key,site.Tile,currentGarrison,96);
@@ -45,16 +46,17 @@ namespace Orbis.Flat
             {
                 int reserves=duty.Count>=4?2:duty.Count>=3?1:0;
                 wallDefenders=wallAttackers=Mathf.Min(AssaultWidth,(duty.Count-reserves)/2);
-                for(int i=0;i<wallAttackers;i++)besiegers.Add(duty[wallDefenders+i]);
-                nextGuard=wallDefenders+wallAttackers;
+                for(int i=0;i<wallDefenders;i++)ClaimWatch(WatchDuty.Wall,contact.Centre,i);
+                for(int i=0;i<wallAttackers;i++)besiegers.Add(ClaimWatch(WatchDuty.Storm,contact.Centre,i));
                 operators.Clear();
-                while(nextGuard<duty.Count && operators.Count<2)operators.Add(duty[nextGuard++]);
+                while(nextGuard<duty.Count && operators.Count<2)operators.Add(ClaimWatch(WatchDuty.Battery,contact.Centre,operators.Count));
             }
             else
             {
                 TownWallDefense.AssaultRoll(site.City,site.Key,site.Tile,realm,contactSide,besiegers);
                 wallAttackers=Mathf.Min(AssaultWidth,besiegers.Count);
-                nextGuard=wallDefenders=Mathf.Min(AssaultWidth,duty.Count);
+                wallDefenders=Mathf.Min(AssaultWidth,duty.Count);
+                for(int i=0;i<wallDefenders;i++)ClaimWatch(WatchDuty.Wall,contact.Centre,i);
             }
         }
 
@@ -63,7 +65,8 @@ namespace Orbis.Flat
             if(nextGuard>=duty.Count || Town.WallsAreCeremonial || gate.WaterGate ||
                 surveyedGates.TryGetValue(gate.Centre,out var works) && works.Water)return -1;
             int first=nextGuard;
-            nextGuard=Mathf.Min(duty.Count,nextGuard+2);
+            ClaimWatch(WatchDuty.Gate,gate.Centre,0);
+            if(nextGuard<duty.Count)ClaimWatch(WatchDuty.Gate,gate.Centre,1);
             assignedGateSlots+=nextGuard-first;
             return first;
         }

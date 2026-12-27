@@ -40,13 +40,15 @@ namespace Orbis.Flat
             footprintUv.Clear(); footprintTriangles.Clear();
         }
 
-        void AddFootprint(Transform feet,bool horse,bool wheel)
+        void AddFootprint(Transform feet,bool horse,bool wheel,float fallen=0)
         {
             if (!footprintMesh || footprintVertices.Count>=4096) return;
-            float width=horse?.59f:wheel?.88f:.44f;
-            float length=horse?1.26f:wheel?1.3f:.41f;
+            float width=horse?.59f+.53f*fallen:wheel?.88f:.44f+.12f*fallen;
+            float length=horse?1.26f:wheel?1.3f:.41f+.74f*fallen;
             int start=footprintVertices.Count;
             Vector3 centre=fieldSpace.MultiplyPoint3x4(feet.position+feet.up*(scale*.045f));
+            if(fallen>0)
+                centre-=fieldSpace.MultiplyVector((horse?feet.right*.37f:feet.forward*.29f)*(fallen*scale));
             Vector3 side=fieldSpace.MultiplyVector(feet.right*(scale*width));
             Vector3 along=fieldSpace.MultiplyVector(feet.forward*(scale*length));
             footprintVertices.Add(centre-side-along);

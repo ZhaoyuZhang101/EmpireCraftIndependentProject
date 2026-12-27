@@ -41,6 +41,12 @@ namespace Orbis.Flat
             float breadth=Mathf.Lerp(a.W,b.W,t)*(female?1.003f:1.052f);
             float chin=shape==1?-.052f:shape==2?.053f:0;
             breadth*=1+(chin-(female?.054f:0))*jaw;
+            if(service)
+            {
+                // Stronger masseter and a slightly wider zygomatic arch.
+                // Keep the painted eye and lip landmarks in bind coordinates.
+                breadth*=1.028f+jaw*(female?.034f:shape==2?.125f:.087f);
+            }
             float front=Mathf.Lerp(a.Front,b.Front,t),back=Mathf.Lerp(a.Back,b.Back,t);
             float x=Ease(s,.055f)*breadth;
             float z=(front+back+(front-back)*Ease(c,c>0?.224f:.03f))*.5f;
@@ -50,6 +56,15 @@ namespace Orbis.Flat
                 float nose=Mathf.Lerp(a.Nose,b.Nose,t);
                 float bridge=Mathf.Lerp(a.NasalWidth,b.NasalWidth,t);
                 float cheek=Mathf.Abs(x);
+                if(service)
+                {
+                    float brow=Bell((height-1565)/8)*Bell((cheek-31)/22);
+                    z+=brow*(female?2:3.5f);
+                    z+=Bell((height-1457)/11)*Bell(cheek/20)*(shape==0?4:2);
+                    z-=Bell((height-1494)/19)*Bell((cheek-36)/9)*(shape==1?3:1.2f);
+                    z+=Bell((height-1530)/9)*Bell((cheek-48)/15)*2.2f;
+                    bridge*=shape==2?1.24f:1.065f;
+                }
                 z+=nose*(female?.84f:shape==1?1.07f:1)*Bell(x/bridge);
                 z+=2.4f*Bell((cheek-42)/16)*Bell((height-1534)/13);
                 z-=3.3f*Bell((cheek-32)/18)*Bell((height-1551)/11);
@@ -84,6 +99,7 @@ namespace Orbis.Flat
             for(int k=0;k<Head.Length;k++)
             {
                 if(close && k==Head.Length-2)continue; // Covered by the crown.
+                if(service && k>17)continue; // The duty headdress covers the scalp.
                 if(!close && k!=1 && k!=7 && k!=14 && k!=17 && k!=20)continue;
                 var row=new int[count];
                 for(int j=0;j<count;j++)
@@ -120,7 +136,41 @@ namespace Orbis.Flat
                 }
                 Close(rim,true);
             }
-            Haircut();
+            if(service)FieldHair();
+            else Haircut();
+        }
+
+        // Hair is visible only below the duty headdress. The nape follows
+        // the skull, with shorter military cuts and swept-back temple locks.
+        void FieldHair()
+        {
+            bool shortCut=modern||industrial||powder;
+            bool longCut=!shortCut&&(female||Nordic||Woodlands||Steppe||early);
+            int n=22;
+            int[] last=null;
+            for(int j=0;j<4;j++)
+            {
+                float t=j/3f;
+                int[] row=new int[n];
+                for(int i=0;i<n;i++)
+                {
+                    float a=Tau*i/n,s=Mathf.Sin(a),c=Mathf.Cos(a);
+                    float sideburn=Bell((c-.439f)/.154f);
+                    float back=Mathf.Max(0,-c);
+                    float edge=1525+75*Mathf.Clamp01((c-.36f)*2.72f)
+                        -(longCut?67:shortCut?13:34)*back-31*sideburn
+                        +4*Mathf.Cos(9*a+shape);
+                    float height=Mathf.Lerp(edge,1623,t);
+                    var p=HeadPoint(height,s,c,false);
+                    float d=(j==0?-.002f:j==3?.002f:.009f)+back*(longCut?.027f:shortCut?.002f:.01f);
+                    p+=new Vector3(s*d,0,c*d);
+                    if(back>0 && j<3)p.z=Mathf.Min(p.z,-(.059f+d)*back);
+                    row[i]=Point(p,Helm,Hair,5,new Vector3(s,p.y,c));
+                }
+                if(last!=null)Join(last,row);
+                last=row;
+            }
+            Close(last,true);
         }
 
         void Haircut()

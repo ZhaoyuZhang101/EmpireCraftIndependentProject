@@ -153,6 +153,7 @@ namespace Orbis.Flat
                     Buffer.BlockCopy(civilian, offset + frame * originalStride + 27 * 48, atlas, props, 48);
                     Buffer.BlockCopy(civilian, offset + frame * originalStride + 32 * 48, atlas, props + 48, 48);
                 }
+                ResidentPattern.FitMountedGait(atlas,stride,Clips[(int)Motion.Walk].First,Clips[(int)Motion.Work].First,guardFrames);
                 wallFrames?.CopyTo(atlas, stride * guardFrames);
                 return Texture(stride / 16, atlas.Length / stride, TextureFormat.RGBAFloat, atlas,
                     wallFrames == null ? "Town people and mounts" : "Town people, mounts and wall encounters");

@@ -398,6 +398,9 @@ half3 hanPortrait(float3 p,half3 skin,float4 look,uint profile)
 {
     bool female=(profile&32u)!=0u;
     uint sampleIndex=hanSample(hanTicket(look.z));
+    bool duty=(profile&64u)!=0u;
+    uint build=(profile>>7)&3u;
+    if(duty)sampleIndex=(sampleIndex+build*7u+(profile&31u)*3u+(uint)look.x*5u)%20u;
     float seed=(float)(sampleIndex&3u)-1.5;
     float group=(float)(sampleIndex>>2)-2.0;
     float expression=(float)((sampleIndex*7u)%5u)-2.0;
@@ -406,19 +409,33 @@ half3 hanPortrait(float3 p,half3 skin,float4 look,uint profile)
     float front=smoothstep(.043,.073,p.z);
     half3 ink=half3(.145,.095,.083);
     half3 colour=skin*half3(1.084,1.062,1.052);
+    // Slightly compressed lids, a pronounced brow plane and a wider jaw
+    // survive the three-quarter view. Identity comes from the existing
+    // renderer look, so a formation still shares its cached body meshes.
+    if(duty)
+    {
+        float visor=1-smoothstep(1.537,1.593,y);
+        float cheek=saturate(1-abs(y-1.531)*29)*saturate((ax-.019)*24);
+        colour=lerp(colour,half3(.94,.68,.47),.091+.027*seed);
+        colour*=.87+.185*visor+.083*cheek;
+        ink=lerp(ink,half3(.285,.176,.102),.125*(group+2));
+    }
     float dx=ax-(.032+.00121*seed+.00035*group);
     float eyeWidth=(female?.0171:.0157)+seed*.00046+group*.00045;
+    if(duty)eyeWidth+=.0025;
     float t=dx/eyeWidth;
     float arc=max(0,1-t*t);
     float centre=1.551+dx*(.066+.039*seed+.025*group)+.00085*seed;
+    if(duty)centre+=.0019*clamp(t,-1.,1.);
     float eyeY=y-centre;
     float upper=((female?.0073:.0059)+expression*.00049)*arc;
     float lower=(female?-.0051:-.0042)*arc;
+    if(duty){upper*=.83;lower-=arc*.0009;}
     float outside=abs(dx)-eyeWidth;
     float eye=hanPaint(max(outside,max(eyeY-upper,lower-eyeY)),blur);
-    float lid=hanPaint(max(outside-.0015,abs(eyeY-upper)-.00142),blur);
+    float lid=hanPaint(max(outside-.0015,abs(eyeY-upper)-(duty?.0024:.00142)),blur);
     float socket=1-smoothstep(.52,1.6,length(float2(dx/.020,eyeY/.013)));
-    colour*=1-.052*socket;
+    colour*=1-(duty?.192:.052)*socket;
     float flush=1-smoothstep(.004,.023,length(float2((ax-.046)*.84,(y-1.527)*1.48)));
     colour=lerp(colour,colour*half3(1.10,.875,.895),flush*(female?.38:.22));
     float r=length(float2(dx+.0018,eyeY-.0009));
@@ -432,20 +449,44 @@ half3 hanPortrait(float3 p,half3 skin,float4 look,uint profile)
     float brow=1.571+(.0046+.00082*group)*(1-pow(min(1.0,abs((dx-.002)*49)),2))+.001*seed+
         clamp(t,-1.0,1.0)*.00164*expression;
     float browWidth=((female?.00215:.00287)-group*.00028)*saturate(1-.47*t);
-    float hair=hanPaint(max(abs(dx)-.0195,abs(y-brow+.004*max(0,t-.57))-browWidth),blur);
-    colour=lerp(colour,ink,hair*.79);
+    if(duty)
+    {
+        brow-=.0052-(.0038+.00062*group)*clamp(t,-1.,1.);
+        browWidth+=.00112;
+    }
+    float hair=hanPaint(max(abs(dx)-(duty?.024:.0195),abs(y-brow+.004*max(0,t-.57))-browWidth),blur);
+    colour=lerp(colour,ink,hair*(duty?.966:.79));
     float nose=length(float2((ax-.007)*.63,y-1.512));
     colour=lerp(colour,ink,hanPaint(nose-.0018,blur)*.64);
     float lipWidth=.0222+seed*.00126+group*.00064;
     float lipT=ax/lipWidth;
     float lipShape=saturate(1-lipT*lipT);
     float lipY=1.487+(.0026+.00156*expression)*min(1.0,lipT*lipT)-.0006*seed;
+    if(duty)lipY-=.0045*min(1.,lipT*lipT)+.001*seed;
     float lip=hanPaint(max(ax-lipWidth,abs(y-lipY)-lipShape*(female?.0053:.0038)),blur);
     colour=lerp(colour,skin*half3(1.015,.642,.71),lip*(female?.9:.68));
     float smile=hanPaint(max(ax-lipWidth,abs(y-lipY)-.00104),blur);
     colour=lerp(colour,half3(.328,.153,.125),smile*.85);
     float beard=fmod(look.y,10);
-    if(!female && beard>.5)
+    if(duty && !female)
+    {
+        uint cut=(sampleIndex+build*3u)%6u;
+        float chin=1.458+.063*smoothstep(.014,.075,ax);
+        float jaw=hanPaint(y-chin,blur+.004);
+        float salt=1-smoothstep(.0025,.009,blur);
+        float grain=sin(624*p.x+152*y)*cos(372*y-132*p.x);
+        float shade=cut==1u?.63:cut==3u?.42:cut==4u?.25:.089;
+        colour=lerp(colour,ink,jaw*shade*(1+.109*salt*grain));
+        if(cut==1u||cut==2u||beard>.5)
+        {
+            float curl=y-1.500+.32*max(0.,ax-.006);
+            float upperLip=max(abs(ax-.016)-.014,abs(curl)-.0041+.00074*seed);
+            float tuft=max(ax-.011-(1.469-y)*.29,y-1.47+.21*ax);
+            float beardLine=cut==2u?min(tuft,upperLip):upperLip;
+            colour=lerp(colour,ink,hanPaint(beardLine,blur+.0008)*.87);
+        }
+    }
+    else if(!female && beard>.5)
     {
         float jawline=1.463+.052*smoothstep(.023,.078,ax);
         float edge=beard<1.5?max(ax-.014-(y-1.448)*.32,y-1.466+ax*.29):y-jawline;
@@ -546,18 +587,51 @@ half3 hanArmour(float kind,float dye,float3 p)
     {
         // Overlapping lames are curved geometry. These are the splits,
         // fasteners and interleaved links within a single course.
-        float2 scale=kind==42?float2(24,17):float2(56,77);
-        float2 a=float2(p.x+.61*p.z,p.y)*scale;
+        float2 scale=kind==42?float2(23.0,19.0):float2(43,57);
+        float2 a=float2(p.x+.58*p.z,p.y-1.023)*scale;
         a.x+=.5*fmod(abs(floor(a.y)),2.0);
         float2 q=frac(a)-.5;
         if(kind==42)
         {
-            float edge=smoothstep(.405,.484,abs(q.x));
-            float rivet=1-smoothstep(.057,.116,length(q-float2(0,.17)));
-            c*=1+broad*(.039-.27*edge-.095*q.y);
-            c+=fine*rivet*half3(.31,.25,.14);
+            // Staggered lacing and chipped corners, with the narrow shadow
+            // under each course carried into the middle distance.
+            float bevel=max(abs(q.x),abs(q.x)+max(0.,q.y-.27)*.52);
+            float edge=smoothstep(.386,.483,bevel);
+            float rim=smoothstep(.32,.45,q.y);
+            float cord=1-smoothstep(.063,.114,length(float2(abs(q.x)-.226,q.y-.129)));
+            c*=1+broad*(.079-.342*edge-.255*rim+.19*q.y);
+            c=lerp(c,half3(.91,.721,.472),cord*fine*.76);
         }
-        else c*=1+fine*(.18-.37*smoothstep(.085,.165,abs(length(q)-.33)));
+        else c*=1+fine*(.15-.36*smoothstep(.06,.151,abs(length(q)-.315)));
+    }
+    if(kind==51)
+    {
+        float ridge=abs(frac((p.x+.27*p.z)*13.)-.5);
+        c*=1+broad*(.061-.122*smoothstep(.14,.48,ridge));
+    }
+    if(kind==52||kind==53||kind==41)
+    {
+        float v=p.y*(kind==52?84:58)+p.z*19+sin(22*p.x+7*p.y)*1.68;
+        float wave=sin(v)+.31*sin(v*2.1);
+        float valley=1-smoothstep(.0,.39,abs(wave+.49));
+        float soft=kind==41?.255:kind==52?.353:.458;
+        if(kind==41 && abs(p.x)>.278)soft=0;
+        if(kind==53)soft*=.53+.47*(1-smoothstep(.04,.215,abs(p.y-.534)));
+        c*=1+broad*soft*(.063*wave-.131*valley);
+    }
+    if(kind==54)
+    {
+        // The crown is forged in gores. Their broad two-tone planes remain
+        // legible from above after the narrow edge highlights fade away.
+        float seam=abs(frac(atan2(p.x,p.z+.009)*1.27324+.5)-.5);
+        float band=1-smoothstep(.036,.073,seam);
+        float glint=1-smoothstep(.021,.048,abs(seam-.088));
+        c*=1+broad*(.07-.149*seam-.24*band+.146*glint);
+    }
+    if(kind==55)
+    {
+        float fibre=sin(360*p.x+67*p.z+82*p.y);
+        c*=1+.15*fine*fibre;
     }
     if(kind==48)
     {
@@ -589,6 +663,12 @@ half3 hanResidentColour(float4 part,float3 p,float4 look,half3 rgb,half3 skin)
     if(kind==28)return hanPortrait(p,skin,look,profile);
     if(kind==26 || kind==31)
     {
+        if(kind==26 && (profile&64u)!=0u && p.y<.809)
+        {
+            float grooves=abs(frac((p.y-.715)*47.+.082*p.x)-.5);
+            float joint=(1-smoothstep(.021,.11,grooves))*(1-smoothstep(.77,.784,p.y));
+            return skin*(1.069-.192*joint);
+        }
         if(kind==26 && p.y<.752)
         {
             float tip=saturate((.745-p.y)*28);
@@ -602,6 +682,13 @@ half3 hanResidentColour(float4 part,float3 p,float4 look,half3 rgb,half3 skin)
     {
         half3 hair=style==21u?half3(.53,.355,.20):style==20u||style==23u?half3(.345,.228,.161):
             style==26u?half3(.69,.65,.52):half3(.184,.139,.133);
+        if((profile&64u)!=0u)
+        {
+            uint shade=(design+((profile>>7)&3u)*7u+style)%5u;
+            hair=lerp(hair,shade==0u?half3(.265,.195,.14):shade==1u?half3(.368,.279,.18):
+                shade==2u?half3(.133,.097,.076):half3(.182,.136,.12),.51);
+            return hair*(.95+.113*cos(32*p.x+42*p.z+16*p.y));
+        }
         if(kind==35 && p.y<.175 && p.y>.087)return half3(.854,.558,.209);
         if(kind==36 && p.y<.185)return half3(.396,.176,.151);
         if(era>=4u && cut==4u)hair=lerp(hair,half3(.346,.231,.193),.47);

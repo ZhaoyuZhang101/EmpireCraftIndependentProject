@@ -51,9 +51,9 @@ namespace Orbis.Flat
                 case Unit.LightHorseman:
                 case Unit.HeavyCataphract:
                 case Unit.ScoutOutrider:
-                    // The seated rig turns the wrist about 70 degrees. Build
-                    // the lance in the inverse hand frame, tip above the ears.
-                    Spear(32,RightHand,new Vector3(.425f,-.476f,.808f),early?1.10f:1.60f);
+                    // Inverse of the seated wrist. Allow for the forward
+                    // pitch of the rider at full gallop, clearing the ears.
+                    Spear(32,RightHand,new Vector3(.303f,-.192f,.944f),early?1.19f:1.69f);
                     break;
                 case Unit.CuirassierDragoon:
                     Sword(32,RightHand,new Vector3(.178f,-.13f,.984f),.82f);
@@ -120,28 +120,46 @@ namespace Orbis.Flat
             bool curved=mounted || culture is Culture.Japan or Culture.Arab or Culture.India;
             bool shortBlade=culture==Culture.Roma;
             if(shortBlade)length*=.841f;
-            var sideways=Vector3.Cross(axis,Vector3.right).normalized;
+            var v=Vector3.Cross(axis,Vector3.right).normalized;
+            // Roll the blade into a three-quarter presentation. The bevel
+            // remains visible even in the edge-on ready pose.
+            var sideways=(v*.742f+Vector3.Cross(v,axis)*.67f).normalized;
             var ridge=Vector3.Cross(sideways,axis);
-            var root=hand+axis*.111f;
-            Rod(joint,Strap,hand-axis*.133f,root,.022f,0,8);
-            Rod(joint,trim,hand-axis*.153f,hand-axis*.111f,.032f,.026f,9);
-            Rod(joint,trim,root-sideways*.102f,root+sideways*.102f,.016f,.016f,8);
-            Rod(joint,Brass,root,root+axis*.031f,.033f,.028f,9);
-            if(curved)
+            var root=hand+axis*.106f;
+            Rod(joint,Strap,hand-axis*.122f,root,.019f,0,8);
+            Rod(joint,trim,hand-axis*.151f,hand-axis*.119f,.023f,.032f,8);
+            Rod(joint,Bronze,hand-axis*.118f,hand-axis*.103f,.025f,.021f,8);
+            float quillon=shortBlade?.067f:Eastern?.076f:.113f;
+            if(culture==Culture.Japan)
+                Rod(joint,Brass,root-axis*.011f,root+axis*.009f,.063f,.065f,10);
+            else for(int i=-1;i<=1;i+=2)
+            {
+                var end=root+sideways*(i*quillon);
+                var hook=end+axis*(Eastern?.024f:-.012f);
+                Rod(joint,trim,root,hook,.022f,.012f,6);
+                Rod(joint,Bronze,hook-sideways*(i*.008f),hook+sideways*(i*.007f),.016f,.012f,6);
+            }
+            Rod(joint,Brass,root,root+axis*.031f,.031f,.023f,8);
+            if(curved&&mounted)
                 Rod(joint,Brass,root-sideways*.095f,hand-axis*.098f-sideways*.046f,.008f);
-            float width=shortBlade?.043f:curved?.024f:.032f;
+            float width=shortBlade?.042f:curved?.028f:.034f;
+            var tip=root+axis*length+sideways*(curved?.104f:0);
             for(int i=-1;i<=1;i+=2)
             {
                 for(int j=-1;j<=1;j+=2)
                 {
-                    var a=root+axis*.018f;
-                    var b=root+axis*(length*.79f)+sideways*(curved?.044f:0);
-                    var tip=root+axis*length+sideways*(curved?.093f:0);
-                    var r=ridge*(i*.012f);
+                    var steel=j==1?Steel:Steel.Tint(.744f);
+                    var r=ridge*(i*.009f);
                     var e=sideways*(j*width);
-                    var finish=j==1?Edge:Steel.Tint(.86f);
-                    Patch(joint,finish,a+r,b+r*.66f,b+e*.78f,a+e);
-                    Stitch(KitPoint(b+r*.66f,joint,finish),KitPoint(tip,joint,finish),KitPoint(b+e*.78f,joint,finish));
+                    Vector3 Along(float f)=>root+axis*(length*f)+sideways*(curved?.104f*f*f:0);
+                    var a=Along(.038f);var b=Along(.474f);var c=Along(shortBlade?.741f:.848f);
+                    void Flute(Vector3 p,Vector3 q,float x,float y)
+                    {
+                        Patch(joint,steel,p+r*x,q+r*y,q+(e*.73f+r*.35f)*y,p+(e*.73f+r*.35f)*x);
+                        Patch(joint,Edge,p+(e*.73f+r*.35f)*x,q+(e*.73f+r*.35f)*y,q+e*y,p+e*x);
+                    }
+                    Flute(a,b,1,.937f);Flute(b,c,.937f,.741f);
+                    Stitch(KitPoint(c+r*.741f,joint,steel),KitPoint(tip,joint,steel),KitPoint(c+e*.741f,joint,steel));
                 }
             }
         }
@@ -156,8 +174,19 @@ namespace Orbis.Flat
             Rod(joint,Strap,hand-u*.128f,hand+u*.141f,.022f);
             Rod(joint,steel,basePoint-u*.061f,basePoint+u*.041f,.009f,.023f);
             Rod(joint,steel,neck-u*.084f,neck,.023f,.029f,8);
-            Rod(joint,steel,neck,neck+u*.061f,.025f,.043f,5);
-            Rod(joint,steel,neck+u*.061f,neck+u*.228f,.043f,.002f,5);
+            var wing=Vector3.Cross(u,Mathf.Abs(u.z)>.9f?Vector3.up:Vector3.forward).normalized;
+            var face=Vector3.Cross(wing,u);
+            var point=neck+u*.23f;
+            for(int i=-1;i<=1;i+=2)
+            for(int j=-1;j<=1;j+=2)
+            {
+                var tang=neck+u*.056f;
+                var ridge=face*(i*.016f);
+                var edge=wing*(j*(heavy?.037f:.046f));
+                var dye=j>0?steel:steel.Tint(.83f);
+                Patch(joint,dye,neck+ridge,tang+ridge,tang+edge,neck+edge*.321f);
+                Stitch(KitPoint(tang+ridge,joint,dye),KitPoint(point,joint,dye),KitPoint(tang+edge,joint,dye));
+            }
             Rod(joint,early?Linen:Brass,neck-u*.074f,neck-u*.044f,.026f);
             if(heavy||Eastern||mounted)
             {

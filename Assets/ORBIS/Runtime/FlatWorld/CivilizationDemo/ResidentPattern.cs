@@ -35,8 +35,10 @@ namespace Orbis.Flat
             service=uniform;
             mounted=riding;
             culture=TownArchitecture.StyleOf(family);
-            profile=(int)culture+(female?32:0)+(uniform?64:0);
-            int reserve=uniform?(riding?8400:5250):close?2100:440;
+            profile=(int)culture+(female?32:0)+(uniform?64+128*shape:0);
+            if(service)Commission(regiment);
+            int reserve=uniform?(riding?8400:regiment is EeUnitId.IronSwordsman or EeUnitId.BronzeSpearman?6100:5250):
+                close?2100:440;
             points=new List<Vector3>(reserve); normals=new List<Vector3>(reserve);
             parts=new List<Vector4>(reserve); cloth=new List<Vector4>(reserve);
             indices=new List<int>(reserve*6);
@@ -44,7 +46,7 @@ namespace Orbis.Flat
             Torso(Trousers());
             Portrait();
             if(!service){Coattails();Headwear();Basket();}
-            else FieldDress(regiment,freeHands);
+            else FieldDress(freeHands);
 
             Points=points.ToArray();
             Normals=normals.ToArray();
@@ -144,6 +146,9 @@ namespace Orbis.Flat
                 float kneeX=right?.141f:-.133f,kneeZ=right?.146f:.167f;
                 float ky=right?.466f:.488f;
                 float width=female?.96f:1f;
+                // Fuller breeches gather above the boot. Keep the original
+                // knee, ankle and seated inner seam in the atlas bind space.
+                float fullness=!service?0:modern?.23f:early?.094f:light?.126f:.185f;
                 Shoes(close?10:6,side,foot,ankleX,ankleZ);
                 int[] leg=null;
                 void Row(float t,float w,float d,int joint,int other=0,float weight=0)
@@ -151,7 +156,8 @@ namespace Orbis.Flat
                     float height=t<1?Mathf.Lerp(.066f,ky,t):Mathf.Lerp(ky,.902f,t-1);
                     float x=t<1?Mathf.Lerp(ankleX,kneeX,t):Mathf.Lerp(kneeX,.018f+.083f*side,t-1);
                     float z=t<1?Mathf.Lerp(ankleZ,kneeZ,t):Mathf.Lerp(kneeZ,.018f,t-1);
-                    leg=Band(count,joint,Suit,6,x,height,z,w*width,d,other,weight,.14f,leg);
+                    float fold=1+fullness*Mathf.Clamp01((t-.72f)*5f)*Mathf.Clamp01((1.85f-t)*3.4f);
+                    leg=Band(count,joint,Suit,6,x,height,z,w*width*fold,d*fold,other,weight,.14f,leg);
                 }
                 Row(0,.039f,.046f,shin+2,foot,.72f);
                 Close(leg,false);
@@ -164,7 +170,13 @@ namespace Orbis.Flat
                 Row(.61f,.061f,.069f,shin+1);
                 if(close)Row(.87f,.057f,.059f,shin,thigh+2,.09f);
                 Row(1,.061f,.069f,shin,thigh+2,.52f);
-                if(close)Row(1.12f,.065f,.070f,thigh+2,shin,.08f);
+                if(service)
+                {
+                    Row(1.072f,.063f,.069f,thigh+2,shin,.23f);
+                    Row(1.129f,.072f,.077f,thigh+2,shin,.08f);
+                    Row(1.164f,.068f,.076f,thigh+2);
+                }
+                else if(close)Row(1.12f,.065f,.070f,thigh+2,shin,.08f);
                 Row(1.46f,.076f,.085f,thigh+1);
                 if(close)Row(1.63f,.079f,.093f,thigh,20,.09f);
                 var join=new int[count];
@@ -198,7 +210,8 @@ namespace Orbis.Flat
                 {
                     float a=Tau*i/n,s=Mathf.Sin(a),c=Mathf.Cos(a);
                     float forward=Mathf.Lerp(heel,toe,.5f+.5f*Ease(c,.26f));
-                    float across=Ease(s,.28f)*w*(1+.073f*c);
+                    if(service)forward*=forward>0?1.105f:1.024f;
+                    float across=Ease(s,service?.356f:.28f)*w*(1+.073f*c)*(service?1.11f:1);
                     var p=new Vector3(x+across+side*forward*.135f,y+turn*Mathf.Max(0,c),
                         z+forward-side*.135f*across);
                     row[i]=Point(p,bone,Shoe,11,new Vector3(s,p.y,forward));
@@ -208,6 +221,7 @@ namespace Orbis.Flat
             }
             Sole(.002f,-.069f,.175f,.050f,.004f);
             if(close)Sole(.019f,-.071f,.180f,.055f,.004f);
+            if(service)Sole(.028f,-.068f,.175f,.052f,.004f);
             Sole(.047f,-.065f,.172f,.051f,.004f);
             if(close)Sole(.076f,-.059f,.087f,.046f,-.013f);
             Sole(.104f,-.053f,.048f,.043f,0);
@@ -217,7 +231,7 @@ namespace Orbis.Flat
         void Torso(int[] row)
         {
             int n=row.Length;
-            float build=female?.905f:.974f;
+            float build=service?(female?.991f:1.055f):female?.905f:.974f;
             void Level(float y,float w,float depth,float centre,int joint,int other=0,float mix=0)
             {
                 row=Band(n,joint,Suit,6,Centre,y,centre,w,depth,other,mix,.12f,row);
@@ -297,24 +311,29 @@ namespace Orbis.Flat
                 hole[(i+n-(n-4)/4+(side<0?n/2:0))%n]=opening[i];
             float grip=side>0?.272f:-.211f,elbow=side>0?.237f:-.183f;
             float shoulder=side>0?.203f:-.155f;
-            float scale=female?.785f:.934f;
-            var row=Band(n,hand,Skin,2,grip-side*.010f,.701f,.006f,.017f,.029f);
-            Close(row,false);
-            if(close)
+            float scale=service?(female?1.003f:1.084f):female?.785f:.934f;
+            int[] row;
+            if(service)row=FieldHand(side,hand,fore+1,grip,n);
+            else
             {
-                row=Band(n,hand,Skin,2,grip-side*.003f,.718f,.010f,.025f,.037f,corner:.25f,previous:row);
-                row=Band(n,hand,Skin,2,grip-side*.002f,.734f,.011f,.027f,.040f,corner:.38f,previous:row);
-                row=Band(n,hand,Skin,2,grip,.750f,.014f,.028f,.042f,corner:.34f,previous:row);
-                // Palm, curled knuckles and an opposed thumb. The handle of
-                // a mallet or umbrella stays at the original palm socket.
-                var thumb=Band(6,hand,Skin,2,grip-side*.034f,.742f,.033f,.009f,.008f);
-                Close(thumb,false);
-                thumb=Band(6,hand,Skin,2,grip-side*.030f,.766f,.047f,.012f,.014f,previous:thumb);
-                thumb=Band(6,hand,Skin,2,grip-side*.009f,.791f,.037f,.017f,.014f,previous:thumb);
-                Close(thumb,true);
+                row=Band(n,hand,Skin,2,grip-side*.010f,.701f,.006f,.017f,.029f);
+                Close(row,false);
+                if(close)
+                {
+                    row=Band(n,hand,Skin,2,grip-side*.003f,.718f,.010f,.025f,.037f,corner:.25f,previous:row);
+                    row=Band(n,hand,Skin,2,grip-side*.002f,.734f,.011f,.027f,.040f,corner:.38f,previous:row);
+                    row=Band(n,hand,Skin,2,grip,.750f,.014f,.028f,.042f,corner:.34f,previous:row);
+                    // Palm, curled knuckles and an opposed thumb. The handle of
+                    // a mallet or umbrella stays at the original palm socket.
+                    var thumb=Band(6,hand,Skin,2,grip-side*.034f,.742f,.033f,.009f,.008f);
+                    Close(thumb,false);
+                    thumb=Band(6,hand,Skin,2,grip-side*.030f,.766f,.047f,.012f,.014f,previous:thumb);
+                    thumb=Band(6,hand,Skin,2,grip-side*.009f,.791f,.037f,.017f,.014f,previous:thumb);
+                    Close(thumb,true);
+                }
+                row=Band(n,hand,Skin,2,grip,.780f,.014f,.027f,.041f,fore+1,.04f,.24f,row);
+                row=Band(n,hand,Skin,2,grip-side*.003f,.808f,.012f,.025f,.033f,fore+1,.49f,.14f,row);
             }
-            row=Band(n,hand,Skin,2,grip,.780f,.014f,.027f,.041f,fore+1,.04f,.24f,row);
-            row=Band(n,hand,Skin,2,grip-side*.003f,.808f,.012f,.025f,.033f,fore+1,.49f,.14f,row);
             void SleeveRow(float y,float rx,float rz,int joint,int other=0,float t=0)
             {
                 float f=Mathf.Clamp01((y-.771f)/.317f);
@@ -332,6 +351,11 @@ namespace Orbis.Flat
             if(close)SleeveRow(1.055f,.045f,.048f,fore,arm+1,.18f);
             SleeveRow(1.088f,.046f,.049f,fore,arm+1,.52f);
             if(close)SleeveRow(1.135f,.050f,.054f,arm+1,fore,.08f);
+            if(service)
+            {
+                SleeveRow(1.156f,.055f,.061f,arm+1);
+                SleeveRow(1.18f,.053f,.058f,arm+1);
+            }
             SleeveRow(1.201f,.055f,.059f,arm+1);
             if(close)SleeveRow(1.244f,.057f,.062f,arm);
             var cap=new int[n];

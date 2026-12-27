@@ -110,7 +110,7 @@ namespace Orbis.Flat
             troop.transform.position=stage.transform.position+Vector3.forward*9;
             try
             {
-                async Task Group(string name,string[] peoples,int[] kinds,float width,float height,float yaw=155)
+                async Task Group(string name,string[] peoples,int[] kinds,float width,float height,float yaw=155,float pace=0)
                 {
                     var soldiers=new HanTownVillager[kinds.Length];
                     int vertices=0;
@@ -122,7 +122,17 @@ namespace Orbis.Flat
                         if(kinds[i]<0)actor.SetGuardRole((TownGuardRole)(-kinds[i]));
                         else actor.SetEpochUniform(EeUnitCatalog.Get((EeUnitId)kinds[i]));
                         actor.ConfigureForStudio(29,0,0,true);
-                        actor.SetMotion(0,false);
+                        actor.SetMotion(pace,false);
+                        if(pace>0)
+                        {
+                            // Freeze three instants of the actual gait on the pose atlas.
+                            var data=actor.PoseProperties;
+                            Vector4 clip=data.GetVector("_HanClip");
+                            Check(clip.x==(pace>1.05f?68:48),"wrong mounted clip "+clip);
+                            float key=clip.x+Mathf.Floor((i+.3f)*clip.y/kinds.Length);
+                            data.SetVector("_HanPose",new Vector4(key,key,1,0));
+                            actor.GetComponentInChildren<MeshRenderer>(true).SetPropertyBlock(data);
+                        }
                         if(name=="aim")actor.ReadyPose(1,0);
                         if(name=="fall")actor.Fall(.38f+.22f*i);
                         if(name=="guard")actor.SetHanCombatPose("guard",.2f);
@@ -157,6 +167,8 @@ namespace Orbis.Flat
                 await Group("powder",new[]{"China","Western","Arab","Corporate","Aosong"},new[]{5,6,7,8,15},1.06f,2.62f);
                 await Group("support",new[]{"Neutral","Western","Huaxia","China"},new[]{8,15,16,17},1.22f,2.49f);
                 await Group("mounted",new[]{"Youmu","Japan","Frankish"},new[]{19,20,21},2.21f,3.64f,127f);
+                await Group("trot",new[]{"Japan"},new[]{20,20,20},3.14f,4.65f,96,.95f);
+                await Group("gallop",new[]{"Japan"},new[]{20,20,20},3.14f,4.65f,96,1.48f);
                 await Group("watch",new[]{"Huaxia","Western","India","Aztec"},new[]{-1,-1,-2,-2},1.29f,2.67f);
                 await Group("block",classic,new[]{3,3,3,3,3},1.18f,2.91f,172);
                 await Group("hit",classic,new[]{3,3,3,3,3},1.28f,3.18f,132);

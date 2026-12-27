@@ -11,7 +11,7 @@ namespace EmpireCraft.Core
         internal float RestoreUntil, RecoverAfter;
         public string DutyLabel => HasManualMoveOrder ? "指定行军" : ManualTargetUnitId>=0 ? "指定集火" :
             OrderOverride==RtsTacticalOrder.Hold ? "就地坚守" : OrderOverride==RtsTacticalOrder.Recall ? "退回初始阵地" :
-            OrderOverride==RtsTacticalOrder.Charge ? "主动出击" : OrderOverride.HasValue ? "遵令" : BattleDuty switch
+            OrderOverride==RtsTacticalOrder.Charge ? "主动出击" : OrderOverride.HasValue ? "遵令" : HasObjective ? Assignment : BattleDuty switch
             {
                 BattleDuty.Intercept => "回援后阵",
                 BattleDuty.TurnFlank => "绕击侧翼",
@@ -49,8 +49,8 @@ namespace EmpireCraft.Core
                 var victim=FindUnit(unit.TargetUnitId);
                 if (victim!=null && victim.Side!=unit.Side) victim.PressuredBy++;
             }
-            AttackerPlan=DirectWing(0);
-            DefenderPlan=DirectWing(1);
+            AttackerPlan=CoordinateLine(0,DirectWing(0));
+            DefenderPlan=CoordinateLine(1,DirectWing(1));
         }
 
         static bool Screened(RtsUnit u) => u.Arm is RtsArmType.Archer or RtsArmType.Artillery ||
@@ -155,6 +155,7 @@ namespace EmpireCraft.Core
         float Priority(RtsUnit source,RtsUnit candidate,float distance)
         {
             if (!Autonomous(source)) return 1f;
+            if (source.HasObjective)return MissionScore(source,candidate,distance);
             if (candidate.UnitId==source.PriorityTarget)
                 return source.BattleDuty is BattleDuty.Intercept or BattleDuty.Escort ? .08f : .52f;
             if (distance<2.1f && !Screened(source)) return .6f;
@@ -170,6 +171,7 @@ namespace EmpireCraft.Core
         {
             var unit=FindUnit(id);
             if(unit==null || unit.Side!=0 || !unit.IsCombatCapable || WinnerSide>=0)return false;
+            ClearMission(unit);
             unit.HasManualMoveOrder=false;
             unit.ManualTargetUnitId=-1;
             unit.OrderOverride=order;
@@ -184,9 +186,12 @@ namespace EmpireCraft.Core
         public void RestoreCommand()
         {
             PlayerAiAutoControl=true;
+            RequestedPlan=FieldPlan.Automatic;
+            maneuvers[0].Plan=FieldPlan.Automatic;
             foreach(var u in Units)
             {
                 if(u.Side!=0)continue;
+                ClearMission(u);
                 u.OrderOverride=null;
                 u.HasManualMoveOrder=false;
                 u.ManualTargetUnitId=-1;

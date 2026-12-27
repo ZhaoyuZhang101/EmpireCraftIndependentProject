@@ -30,8 +30,8 @@ Shader "ORBIS/CivilizationDemo/TownBattlefieldGround"
             #pragma fragment frag
             #include "TownBattleLight.cginc"
             float4 _FieldCloth;
-            struct InVertex { float4 p:POSITION; float3 normal:NORMAL; half4 col:COLOR; };
-            struct Varying { float4 p:SV_POSITION; half3 lit:COLOR0; };
+            struct InVertex { float4 p:POSITION; float3 normal:NORMAL; half4 col:COLOR; float3 badge:TEXCOORD0; };
+            struct Varying { float4 p:SV_POSITION; half3 lit:COLOR0; float3 badge:TEXCOORD0; half3 light:TEXCOORD1; };
             Varying vert(InVertex i)
             {
                 Varying o;
@@ -57,11 +57,51 @@ Shader "ORBIS/CivilizationDemo/TownBattlefieldGround"
                     float3 key;
                     light=FieldIrradiance(n,key);
                 }
+                o.badge=_FieldCloth.x>.5 ? i.badge : 0;
+                o.light=light;
                 o.p=UnityObjectToClipPos(i.p);
                 o.lit=GammaToLinearSpace(GongbiPigment(i.col.rgb))*light;
                 return o;
             }
-            half4 frag(Varying i) : SV_Target { return half4(i.lit,1); }
+            half4 frag(Varying i) : SV_Target
+            {
+                if(i.badge.z<.5)return half4(i.lit,1);
+                float2 uv=i.badge.xy;
+                float2 q=float2((uv.x-.435)*2.63,uv.y);
+                float2 aa=clamp(fwidth(q),.005,.24);
+                float mark;
+                if(i.badge.z<1.5)
+                {
+                    // Infantry. A pointed shield with a metal boss.
+                    float shield=max(abs(q.x)-.42+max(-q.y-.11,0)*.77,max(q.y-.54,-q.y-.64));
+                    mark=min(abs(shield+.069)-.064,length(q)-.115);
+                }
+                else if(i.badge.z<2.5)
+                {
+                    // Fast troops fly two nested chevrons.
+                    mark=max(abs(q.y)-.53,min(abs(q.x+.10+abs(q.y)*.58),
+                        abs(q.x-.32+abs(q.y)*.58))-.102);
+                }
+                else if(i.badge.z<3.5)
+                {
+                    float shaft=max(abs(q.x)-.46,abs(q.y)-.077);
+                    float bow=max(abs(q.y)-.53,abs(q.x-.094+q.y*q.y*1.22)-.065);
+                    mark=min(min(shaft,bow),max(abs(q.y)+q.x-.61,.295-q.x));
+                }
+                else
+                {
+                    // Guns and siege trains carry a spoked wheel.
+                    float r=length(q);
+                    float spoke=min(min(abs(q.x),abs(q.y)),abs(abs(q.x)-abs(q.y))*.707);
+                    mark=min(abs(r-.447)-.072,max(r-.45,spoke-.045));
+                }
+                float edge=max(abs(uv.y)-.89,.035-abs(uv.x-.153));
+                half cord=smoothstep(-aa.y*.56,aa.y*.56,edge);
+                half motif=1-smoothstep(-aa.x*.46,aa.x*.46,mark);
+                half3 gold=GammaToLinearSpace(half3(.96,.78,.37));
+                half3 silk=GammaToLinearSpace(half3(1,.91,.68));
+                return half4(lerp(i.lit,lerp(silk,gold,cord)*i.light,max(cord,motif)),1);
+            }
             ENDCG
         }
     }

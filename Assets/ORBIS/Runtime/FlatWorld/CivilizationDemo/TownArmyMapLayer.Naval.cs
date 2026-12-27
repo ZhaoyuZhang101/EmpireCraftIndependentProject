@@ -19,6 +19,8 @@ namespace Orbis.Flat
             public bool SeenThisFrame;
             public Realm LastRealm;
             public FleetData LastFleet;
+            public MapMotion Motion;
+            public int LastTile;
         }
 
         readonly List<(Realm realm, FleetData fleet, int seaTile)> activeFleets = new List<(Realm, FleetData, int)>();
@@ -77,6 +79,7 @@ namespace Orbis.Flat
             PlanetLocation center,
             float visibleRadius,
             float time,
+            float motionDt,
             bool showLabels)
         {
             VisibleFleetCount = 0;
@@ -87,13 +90,29 @@ namespace Orbis.Flat
             for (int i = 0; i < activeFleets.Count; i++)
             {
                 var (realm, fleet, seaTile) = activeFleets[i];
-                var loc = TileLocation(seaTile);
-                if (TownRoadNetwork.Separation(center, loc) > visibleRadius + tileAngle * 6f) continue;
-
+                bool continuous = fleetVisuals.TryGetValue(fleet.id, out var prior) && prior.Motion.Ready &&
+                    prior.LastFleet == fleet && prior.LastRealm == realm;
+                int at = continuous ? prior.LastTile : seaTile;
+                int next = seaTile;
+                if (at != seaTile && (!EeCityMilitarySystem.TryMapSailedStep(fleet, at, out next) ||
+                    !NearbyTiles(at, next)))
+                {
+                    // Do not draw a chord across a coastal headland on a new
+                    // course or after a load that has no traversed water cells.
+                    continuous = false;
+                    at = next = seaTile;
+                }
+                var motion = continuous ? prior.Motion : default;
+                var destination = TileLocation(next);
+                float headingDeg = continuous ? motion.Heading : 90f;
                 int tgtTile = EeCityMilitarySystem.GetFleetTargetTile(fleet);
-                float headingDeg = 90f;
-                if (tgtTile >= 0 && tgtTile != seaTile && (uint)tgtTile < (uint)map.Count)
-                    headingDeg = BearingDeg(loc, TileLocation(tgtTile));
+                if (at != next) headingDeg = BearingDeg(TileLocation(at), destination);
+                else if (tgtTile != seaTile && (uint)tgtTile < (uint)map.Count)
+                    headingDeg = BearingDeg(destination, TileLocation(tgtTile));
+                motion.Sample(destination, headingDeg, motionDt, tileAngle);
+                var loc = motion.Position;
+                headingDeg = motion.Heading;
+                if (TownRoadNetwork.Separation(center, loc) > visibleRadius + tileAngle * 6f) continue;
 
                 if (!TryPlaceOnMap(nav, loc, out Vector3 worldPos, out Quaternion surfaceRot, out Vector3 radialUp))
                     continue;
@@ -107,13 +126,15 @@ namespace Orbis.Flat
                 fv.SeenThisFrame = true;
                 fv.LastRealm = realm;
                 fv.LastFleet = fleet;
+                fv.Motion = motion;
+                fv.LastTile = TownRoadNetwork.Separation(loc, destination) < tileAngle * 1e-6 ? next : at;
 
                 float ppt = Mathf.Max(8f, nav.PixelsPerTile);
                 float worldScale = nav.IsGlobe
                     ? Mathf.Clamp(0.0072f * (nav.Distance - 0.72f), 0.0036f, 0.0125f)
                     : Mathf.Clamp(tileAngle * (10.5f / ppt), tileAngle / 52f, tileAngle * 0.095f);
 
-                float waveRoll = Mathf.Sin(time * 2.2f + i * 1.4f) * 3.5f;
+                float waveRoll = Mathf.Sin(time * 2.2f + fleet.id % 17 * 1.4f) * 3.5f;
                 Quaternion facingRot = surfaceRot * Quaternion.Euler(0f, headingDeg, waveRoll);
                 if (!fv.Root.gameObject.activeSelf) fv.Root.gameObject.SetActive(true);
                 fv.Root.SetPositionAndRotation(worldPos + radialUp * (worldScale * 0.03f), facingRot);
@@ -158,7 +179,10 @@ namespace Orbis.Flat
 
             foreach (var pair in fleetVisuals)
                 if (!pair.Value.SeenThisFrame && pair.Value.Root)
-                    pair.Value.Root.gameObject.SetActive(false);
+                {
+                    pair.Value.Motion = default;
+                    if (pair.Value.Root.gameObject.activeSelf) pair.Value.Root.gameObject.SetActive(false);
+                }
         }
 
         FleetMapVisual EnsureFleetVisual(FleetData fleet, EeUnitSpec spec, uint rgb)

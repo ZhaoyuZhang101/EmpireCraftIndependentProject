@@ -46,7 +46,7 @@ namespace Orbis.Flat
             actor.localScale = Vector3.one * Site.Scale;
         }
 
-        int DrawWallOpponents(FlatScrollNavigator nav, bool running, TownBuildingShadows shadows)
+        int DrawWallOpponents(FlatScrollNavigator nav, TownBuildingShadows shadows)
         {
             if (!Town.WallContactActive || !Town.WallHasAssaultInfantry || Town.ActiveBreachSection >= 0)
             { ReleaseWallOpponents(); return 0; }
@@ -65,7 +65,7 @@ namespace Orbis.Flat
                 if ((used & bit) != 0) continue;
                 if(left--<=0)break;
                 used |= bit;
-                if (DrawOpponent(nav, shadows, person, family, running)) ready |= bit;
+                if (DrawOpponent(nav, shadows, person, family)) ready |= bit;
             }
             if (used == 0) { ReleaseWallOpponents(); return 0; }
             lastContactSeconds = seconds;
@@ -76,7 +76,7 @@ namespace Orbis.Flat
         }
 
         bool DrawOpponent(FlatScrollNavigator nav, TownBuildingShadows shadows, TownSettlement.Resident defender,
-            string family, bool running)
+            string family)
         {
             int side = defender.WallSide, slot = defender.WallSlot, index = TownWallWalk.PostSection(side, slot);
             int tier = Town.FortificationSectionTier(index);
@@ -112,7 +112,7 @@ namespace Orbis.Flat
                 TownArchitecture.SetBuildProgress(ladder, 1, GeographicUp(baseLocation));
                 pair = opponents[slot] = new Opponent { Actor = soldier, Ladder = ladder };
             }
-            float encounterSeconds = Town.WallEncounterSeconds(defender);
+            float encounterSeconds = combatClock - defender.WallArrivalOffset;
             float age = TownWallEncounter.LocalSeconds(encounterSeconds, slot);
             Show(pair.Actor.gameObject, age >= 0);
             Show(pair.Ladder, age >= 0);
@@ -127,8 +127,10 @@ namespace Orbis.Flat
             pair.Ladder.transform.SetPositionAndRotation(baseWorld, ladderFrame);
             pair.Ladder.transform.localScale = new Vector3(Site.Scale, rail.magnitude / TownArchitecture.LadderLength, Site.Scale);
             float climb = Mathf.Clamp01((age - TownWallEncounter.ApproachSeconds) / TownWallEncounter.ClimbSeconds);
-            bool atLip = TownWallEncounter.AtParapet(encounterSeconds, slot);
-            var facing = Quaternion.Euler(0, Mathf.Atan2(section.Inward.x, section.Inward.y) * Mathf.Rad2Deg, 0);
+            // Hold the last rung until the district confirms the exchange.
+            // The fractional clock can reach the lip one frame before it does.
+            bool atLip = TownWallEncounter.AtParapet(Town.WallEncounterSeconds(defender), slot);
+            var facing = Quaternion.Euler(0, Bearing(section.Inward), 0);
             var actor = pair.Actor;
             // The rear boot stays on the last rung throughout the exchange.
             const float lastRung = 8.5f / 9f, bootOffset = .14f, climbingDepth = .225f;
@@ -142,7 +144,18 @@ namespace Orbis.Flat
                 if (!Place(actor.transform, nav, Site.Offset(chart), Site.Scale)) return false;
                 actorFrame = actor.transform.rotation;
                 actor.transform.rotation *= facing;
-                actor.SetMotion(running ? 1 : 0, false);
+                // Blend the last ground stride into the same tilted, scaled
+                // first rung used by the climb. The ladder can be on a slope.
+                float mount = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.84f, 1, approach));
+                if (mount > 0)
+                {
+                    float scale = rail.magnitude / TownArchitecture.LadderLength;
+                    var start = baseWorld - ladderFrame * Vector3.forward * (climbingDepth * scale);
+                    var t = actor.transform;
+                    t.SetPositionAndRotation(Vector3.Lerp(t.position, start, mount), Quaternion.Slerp(t.rotation, ladderFrame, mount));
+                    t.localScale = Vector3.one * Mathf.Lerp(Site.Scale, scale, mount);
+                }
+                actor.SetMarch(1, combatClock);
             }
             else
             {
@@ -159,8 +172,8 @@ namespace Orbis.Flat
                 SetFooting(actor.transform, baseWorld + rail * along + Vector3.Lerp(approachOffset, standingOffset, crest), orientation);
                 actor.transform.localScale = Vector3.one * rungScale;
                 if (!atLip) actor.SetWallPose(true, climb);
-                else if (defender.WallFighting) DrawCombatPair(defender, actor, slot, chart, section.Inward);
-                else actor.SetMotion(0, false);
+                else if (defender.WallFighting) DrawCombatPair(defender, actor, slot, chart, Bearing(section.Inward));
+                else actor.SetMarch(0, combatClock);
             }
             var footing = Site.Offset(chart);
             var radial = GeographicUp(footing);

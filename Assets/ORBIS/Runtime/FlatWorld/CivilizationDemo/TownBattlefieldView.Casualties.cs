@@ -70,6 +70,7 @@ namespace Orbis.Flat
             var radial=new Vector3((float)n.X,(float)n.Y,(float)n.Z);
             actor.SetMapFooting(radial,nav.IsAtlas?north:Vector3.zero);
             actor.Fall(t*(1+.095f*turn));
+            AddFootprint(actor.transform,group.Unit.Mounted,false,Mathf.SmoothStep(0,1,t*1.55f));
             shadows?.DrawResident(ref group.Shadows[slot],actor,radial);
         }
     }
