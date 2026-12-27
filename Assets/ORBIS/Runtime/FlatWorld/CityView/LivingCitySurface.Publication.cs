@@ -92,7 +92,15 @@ namespace Orbis.Flat
         static bool SameFrontages(CityLayout old,CityLayout fresh)
         {
             if(old.Ground.Count!=fresh.Ground.Count || old.Lots.Count!=fresh.Lots.Count ||
-                old.GardenParts.Count!=fresh.GardenParts.Count || old.Commons.Count!=fresh.Commons.Count)return false;
+                old.GardenParts.Count!=fresh.GardenParts.Count || old.Commons.Count!=fresh.Commons.Count ||
+                old.Courtyards.Count!=fresh.Courtyards.Count)return false;
+            if(!ReferenceEquals(old.Courtyards,fresh.Courtyards))
+                for(int i=0;i<old.Courtyards.Count;i++)
+                {
+                    var x=old.Courtyards[i];var y=fresh.Courtyards[i];
+                    if(!x.Centre.Equals(y.Centre) || !x.Axis.Equals(y.Axis) ||
+                        x.Kind!=y.Kind || x.Radius!=y.Radius || x.Variant!=y.Variant)return false;
+                }
             for(int i=0;i<old.Commons.Count;i++)
                 if(!SameShape(old.Commons[i].Bound,fresh.Commons[i].Bound))return false;
             for(int i=0;i<old.Ground.Count;i++)

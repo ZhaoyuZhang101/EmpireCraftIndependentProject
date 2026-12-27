@@ -37,7 +37,7 @@ namespace Orbis.Flat
                 for(int i=0;i<all.Count && i<2048 && pitches.Count<128;i++)
                 {
                     var item=all[i];
-                    if(item.Kind==CityYardKind.Tree || item.Kind==CityYardKind.Pots ||
+                    if(item.Planted || item.Kind==CityYardKind.Tree || item.Kind==CityYardKind.Pots ||
                         item.Kind==CityYardKind.Garden && era!=3 || view.PixelsPerMetre*item.Radius<2.1f)continue;
                     if(view.Visible(P(item.Centre,era>=5?.085f:.012f),3))pitches.Add(item);
                 }

@@ -291,6 +291,16 @@ namespace Orbis.Flat
                     headhouse=StationBay(previous,target,oldGround,standing,stop,out platform);
                     if(headhouse!=null)stationJob=Job(seed,Shape(headhouse),5);
                 }
+                if(before.planting!=null || after.planting!=null)
+                {
+                    // Decorative planting yields to both surveys. Close only
+                    // affected plots during the works, without postponing
+                    // a road or tender to protect a replaceable garden.
+                    foreach(var b in additions.Keys)newGround.Add(b.Footprint);
+                    foreach(var b in removals.Keys)oldGround.Add(b.Footprint);
+                    earlyGardens=Retain(before,target,newGround);
+                    lateGardens=Retain(after,previous,oldGround);
+                }
             }
 
             // Survey continuous coverage. Splitting an existing avenue in
@@ -485,7 +495,8 @@ namespace Orbis.Flat
                     UpgradeGrading=open?0:Math.Max(1,phase*OpenUpgradeRoads/Open),
                     outlets=source.outlets,frontage=source.frontage,farmBranches=source.farmBranches,
                     preservedGates=source.preservedGates,gardenParts=source.gardenParts,
-                    heritageIndex=source.heritageIndex,divided=source.divided
+                    heritageIndex=source.heritageIndex,divided=source.divided,
+                    planting=open?lateGardens:earlyGardens
                 };
                 result.Blocks.AddRange(source.Blocks);
                 result.Ground.AddRange(source.Ground);

@@ -13,6 +13,13 @@ internal static class CityAmenityRegression
         public bool StopRoad(double x,double y)=>false;
     }
 
+    sealed class Creek : ICityGroundLimits
+    {
+        public bool IsWater(double x,double y)=>Math.Abs(x-23)<.64;
+        public bool IsSteep(double x,double y)=>Math.Abs(y+31)<1.55;
+        public bool StopRoad(double x,double y)=>IsWater(x,y);
+    }
+
     static void Check(bool pass,string reason)
     {
         if(!pass)throw new InvalidOperationException("Public spaces: "+reason);
@@ -326,9 +333,145 @@ internal static class CityAmenityRegression
         Console.WriteLine($"PASS street frontages {sites}, court doors {walks}, shared gardens {commons}, active checks {works}");
     }
 
+    static int InspectCourtyards(CityGrowth city,CityLayout layout,bool work)
+    {
+        var busy=new CityParcelIndex();
+        foreach(var lot in layout.Lots)
+        {
+            if(lot.Zone==CityZone.Field)busy.Add(lot.Outline.ToArray());
+            foreach(var b in lot.Buildings)
+            {
+                busy.Add(b.Footprint);
+                if(b.Infill)busy.Add(b.EntryStrip());
+                if(!work && !b.Infill && b.Width>=1 && b.Depth>=1)
+                    busy.Add(CityGeometry.Quad(b.FrontStep-b.Axis.Perp*1.6,b.Axis,1.25,1.6));
+            }
+        }
+        foreach(var gate in layout.PreservedGates)busy.Add(gate.Shape);
+        foreach(var lawn in layout.Commons)busy.Add(lawn.Bound);
+        foreach(var lane in layout.Greenways)
+            for(int i=1;i<lane.Length;i++)busy.Strip(lane[i-1],lane[i],2,double.PositiveInfinity);
+        foreach(var road in layout.UpgradeRoads)
+            busy.Strip(road.A,road.B,road.HalfWidth,double.PositiveInfinity);
+        if(layout.UpgradeTerminal!=null)
+        {
+            busy.Add(layout.UpgradeTerminal.Plot);
+            busy.Add(layout.UpgradeTerminal.Walk);
+        }
+        foreach(var feature in layout.Courtyards)
+        {
+            double r=feature.Radius;
+            var p=feature.Centre;
+            var quad=CityGeometry.Quad(p,feature.Axis,r,r);
+            Check(feature.Planted && layout.InCourtyard(p,.01),"unreserved planting");
+            Check(!busy.Occupies(quad),"garden on occupied land at "+p+" "+feature.Kind+" era="+city.Era+" work="+work);
+            Check(!CityLayout.OnRoad(city.Graph,quad) && !CityLayout.OnWall(city,quad) &&
+                !city.Site.Interferes(quad) && CityLayout.GroundOnBank(city,quad) &&
+                CityLayout.OnLand(city,p,quad),"unsafe planting at "+p+" "+feature.Kind);
+            for(int k=0;k<feature.TreeCount;k++)
+            {
+                var (q,size,seed)=feature.TreeAt(k);
+                var delta=q-p;
+                // 5.8 m palms at 1.12 maximum height and .65 wind
+                // envelope have the broadest supported crown.
+                double reach=Math.Max(Math.Abs(CityPoint.Dot(delta,feature.Axis)),
+                    Math.Abs(CityPoint.Cross(delta,feature.Axis)))+size*5.8*1.12*.65;
+                Check(reach<=r,"tree canopy leaves its surveyed plot, seed "+seed);
+            }
+            busy.Add(quad);
+        }
+        return layout.Courtyards.Count;
+    }
+
+    static void Courtyards()
+    {
+        var kinds=new HashSet<CityYardKind>();
+        int total=0,staged=0;
+        CityLayout previous=null;
+        CityGrowth old=null;
+        for(int era=0;era<=5;era++)
+        {
+            var town=Grow(era,era==5);
+            var plan=CityLayout.Build(town);
+            plan.FinishApproaches(town);
+            var road=town.Graph.Encode();
+            var timer=System.Diagnostics.Stopwatch.StartNew();
+            CityAmenities.Place(town,plan);
+            timer.Stop();
+            Check(road.SequenceEqual(town.Graph.Encode()),"courtyard changed the street graph");
+            int count=InspectCourtyards(town,plan,false);
+            var spots=plan.Courtyards.ToArray();
+            int roots=spots.Sum(g=>g.TreeCount);
+            int large=spots.Count(g=>g.Radius>=6);
+            Console.WriteLine($"courtyards {era}: {count}, large {large}, trees {roots}, all amenities {timer.Elapsed.TotalMilliseconds:F1} ms");
+            foreach(var spot in spots)kinds.Add(spot.Kind);
+            Check(count<=1900 && (era<2 || roots>0),"empty or excessive planting in era "+era);
+            Check(era>=2 || !spots.Any(g=>g.Kind==CityYardKind.FountainCourt),"modern fountain in early town");
+            CityAmenities.Place(town,plan);
+            Check(spots.SequenceEqual(plan.Courtyards),"repeated survey changed planting");
+            var near=CityStreetYards.Survey(town,plan,new CityPoint(11,-8),72);
+            var far=CityStreetYards.Survey(town,plan,default,230);
+            Check(near.Where(g=>g.Planted).All(g=>far.Contains(g)),"planting changed on pan");
+            foreach(var spot in far)
+                if(!spot.Planted)Check(!plan.InCourtyard(spot.Centre,spot.Radius),"doorstep item on a tree");
+            total+=count;
+            if(previous!=null)
+            {
+                foreach(int phase in new[]{1,CityLayout.OpenUpgradeRoads-1,CityLayout.OpenUpgradeRoads,CityUpgradeSchedule.Steps-1})
+                {
+                    var step=CityLayout.StageUpgrade(old,previous,town,plan,phase,CityUpgradeSchedule.Steps);
+                    staged+=InspectCourtyards(step.city,step.layout,true);
+                }
+            }
+            old=town;
+            previous=plan;
+        }
+        // An open residential block cut by an off-centre creek, a steep
+        // bank, a railway, a working field and a future right of way.
+        for(int era=1;era<=5;era+=2)
+        for(int run=0;run<8;run++)
+        {
+            var site=new CitySite{Seed=(ulong)(run+511),Terrain=new Creek(),HalfExtent=220};
+            site.ReserveRightOfWay(new CityPoint(-82,-122),new CityPoint(-82,128),4.2);
+            var town=new CityGrowth(site){Era=era,Population=520};
+            town.Graph.Insert(new CityPoint(58,-127),new CityPoint(58,127),StreetClass.Rail,(byte)era);
+            CityLayout Build()
+            {
+                var plan=new CityLayout();
+                var u=CityPoint.FromAngle(run*.261);
+                var lot=new CityLot{Zone=CityZone.Old,Outline=CityGeometry.Quad(default,u,110,108).ToList()};
+                var hall=new CityBuilding{Centre=new CityPoint(-46,18),Kind=CityBuildingKind.Hall,
+                    Axis=u,Width=20,Depth=12,Storeys=1};
+                hall.Footprint=CityGeometry.Quad(hall.Centre,u,10,6);
+                lot.Buildings.Add(hall);
+                plan.Lots.Add(lot);
+                plan.Lots.Add(new CityLot{Zone=CityZone.Field,Outline=
+                    CityGeometry.Quad(new CityPoint(-6,60),u,21,13).ToList()});
+                CityAmenities.Place(town,plan);
+                return plan;
+            }
+            var first=Build();
+            Check(first.Courtyards.SequenceEqual(Build().Courtyards),"non-deterministic courtyard placement");
+            int count=InspectCourtyards(town,first,false);
+            Check(count>=10,"large vacant block still barren");
+            foreach(var item in first.Courtyards)
+            {
+                kinds.Add(item.Kind);
+                var p=item.Centre;
+                double projection=item.Radius*(Math.Abs(item.Axis.X)+Math.Abs(item.Axis.Y));
+                Check(Math.Abs(p.X-23)>projection+.64 && Math.Abs(p.Y+31)>projection+1.55,
+                    "planting spans narrow water or steep bank: "+p);
+            }
+            total+=count;
+        }
+        Check(kinds.Count==7 && staged>0,"missing composition or construction samples "+string.Join(",",kinds));
+        Console.WriteLine($"PASS planting {total} plots, {staged} active work checks, {kinds.Count} compositions");
+    }
+
     internal static void Run()
     {
         Housing();
+        Courtyards();
         ParkBlocks();
         StreetCheck();
         var city=Grow(5);

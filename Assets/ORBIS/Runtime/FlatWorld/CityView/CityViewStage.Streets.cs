@@ -177,6 +177,31 @@ namespace Orbis.Flat
 
         void FurnishHeritage(CityGrowth city,CityLayout layout)
         {
+            if(layout.Courtyards.Count>0)
+            {
+                var yards=new Mesh[2*((int)CityYardKind.Meadow+1)];
+                foreach(var yard in layout.Courtyards)
+                {
+                    int dye=CityCourtyardArt.Dye(yard.Variant),id=2*(int)yard.Kind+dye;
+                    var bucket=BucketAt(yard.Centre);
+                    if(!yards[id])
+                    {
+                        yards[id]=CityCourtyardArt.Build(yard.Kind,city.Era,dye,false);
+                        meshes.Add(yards[id]);
+                    }
+                    AddModel(bucket,yards[id],P(yard.Centre,.21f),Along(yard.Axis),(float)yard.PlantScale);
+                    for(int i=0;i<yard.TreeCount;i++)
+                    {
+                        var (root,size,seed)=yard.TreeAt(i);
+                        var tree=CityModernModels.Tree((int)(seed%3));
+                        var at=P(root,.26f);
+                        var scale=(float)size;
+                        AddModel(bucket,tree,at,Quaternion.Euler(0,seed%360,0),scale);
+                        shade.Plot(at,Quaternion.identity,new Vector3(3.4f,tree.bounds.size.y,3.4f)*scale,default);
+                        bucket.ProxyBatch.Cone(StageOrigin+at,2.6f*scale,tree.bounds.size.y*scale,ColoursOf(tree).roof);
+                    }
+                }
+            }
             if(layout.PreservedGates.Count==0 && layout.GardenParts.Count==0)return;
             var art=new Mesh[(int)Art.Count];
             var region=LivingCitySurface.HeritageRegion(city.Site.Style,CityStreetHouses.RegionOf(family));

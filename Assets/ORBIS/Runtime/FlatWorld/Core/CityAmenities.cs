@@ -81,10 +81,11 @@ namespace Orbis.Flat
         // or evict an earlier tenant to meet a target.
         public static void Place(CityGrowth city,CityLayout sheet,CitySizes sizes=null)
         {
-            if(city.Contracts!=null || city.Site.UnwalledVillage || city.Era<2 || city.Population<600 ||
-                sheet.Lots.Count==0)return;
+            if(city.Contracts!=null || city.Site.UnwalledVillage || sheet.Lots.Count==0 ||
+                sheet.Courtyards.Count!=0)return;
             var plan=new Survey(city,sheet,sizes??CitySizes.Default);
-            plan.Fill();
+            if(city.Era>=2 && city.Population>=600)plan.Fill();
+            plan.PlantCourtyards();
         }
 
         readonly struct Front
@@ -117,7 +118,7 @@ namespace Orbis.Flat
                 people=city.Population;
                 foreach(var lot in sheet.Lots)
                 {
-                    if(lot.Zone==CityZone.Field || lot.Zone==CityZone.Palace || lot.Zone==CityZone.Tribe)
+                    if(lot.Zone==CityZone.Field || lot.Zone==CityZone.Palace || lot.Zone==CityZone.Tribe && city.Era>=2)
                         occupied.Add(lot.Outline?.ToArray());
                     if(lot.Zone==CityZone.Park)green.Add(lot.Outline?.ToArray());
                     foreach(var b in lot.Buildings)

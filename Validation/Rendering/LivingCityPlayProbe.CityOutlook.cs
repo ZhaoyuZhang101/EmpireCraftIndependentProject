@@ -42,6 +42,13 @@ namespace Orbis.Flat
                     var centre=aim==null?Vector2.zero:new Vector2((float)aim.Centre.X,(float)aim.Centre.Y);
                     Report($"OUTLOOK {era} buildings={blocks.Length} streets={street.Plan.City.Graph.Edges.Count(e=>e.Alive)} height={blocks.Max(b=>b.Storeys)} at={centre}");
                     await Frames(30);
+                    void RecordPlanting(string viewName)
+                    {
+                        var plots=street.Plan.Layout.Courtyards;
+                        string counts=string.Join(",",plots.GroupBy(g=>g.Kind).Select(g=>$"{g.Key}={g.Count()}"));
+                        Report($"GARDEN {viewName}-{era} planned={plots.Count} roots={plots.Sum(g=>g.TreeCount)} visible={street.PlantedCourtsDrawn} trees={street.PlantedTreesDrawn} {counts}");
+                    }
+                    RecordPlanting("plan");
                     Shot($"plan-{era}");
                     await CentreOn(site.Location,unit*(era<=1?.98f:era<=3?.45f:.28f));
                     await Frames(36);
@@ -73,6 +80,7 @@ namespace Orbis.Flat
                         finally{RenderTexture.active=previous;}
                     }
                     Time.captureDeltaTime=capture;
+                    RecordPlanting("quarter");
                     Shot($"quarter-{era}");
                     Check(site.Population==people && demo.Empire.Month==0,
                         $"camera preview changed census: {people}->{site.Population} month={demo.Empire.Month}");

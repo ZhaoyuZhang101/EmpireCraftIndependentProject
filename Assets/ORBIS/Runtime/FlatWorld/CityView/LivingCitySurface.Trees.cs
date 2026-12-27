@@ -171,7 +171,7 @@ namespace Orbis.Flat
         bool SurveyGround(Vector3 position,float radius)
         {
             var at=new CityPoint(position.x,position.z);
-            if(plan.Layout.HeritageObstructs(at,radius))return true;
+            if(plan.Layout.HeritageObstructs(at,radius) || plan.Layout.InCourtyard(at,radius))return true;
             if (plan.City.Graph.InPaving(at,radius)) return true;
             foreach (var wall in plan.City.Walls)
             {

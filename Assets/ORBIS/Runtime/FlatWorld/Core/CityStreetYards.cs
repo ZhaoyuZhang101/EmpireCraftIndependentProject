@@ -3,9 +3,13 @@ using System.Collections.Generic;
 
 namespace Orbis.Flat
 {
-    public enum CityYardKind : byte { Tree, Garden, Stall, Bench, Well, Pots }
+    public enum CityYardKind : byte
+    {
+        Tree, Garden, Stall, Bench, Well, Pots,
+        Wildflowers, ShadeTree, Bower, Orchard, WellCourt, FountainCourt, Meadow
+    }
 
-    public readonly struct CityYard
+    public readonly partial struct CityYard
     {
         public readonly CityYardKind Kind;
         public readonly CityPoint Centre, Axis;
@@ -102,7 +106,8 @@ namespace Orbis.Flat
                         // Keep the centre of each facade free for its entrance.
                         double off=Math.Min(w*.48,Math.Max(1.95,w*.32));
                         var p=home.Centre+axis*(hand*off)+axis.Perp*(d*.5+r*1.44+.36+(trial>=4 && trial<8 ? 1.35 : 0));
-                        if(blocked.Blocked(p,p,r*1.415+.15) || layout.HeritageObstructs(p,r*1.415+.15))continue;
+                        if(blocked.Blocked(p,p,r*1.415+.15) || layout.HeritageObstructs(p,r*1.415+.15) ||
+                            layout.InCourtyard(p,r*1.415+.15))continue;
                         var footprint=CityGeometry.Quad(p,axis,r,r);
                         if(!CityLayout.OnLand(city,p,footprint))continue;
                         if(Within(p,6))
@@ -137,6 +142,8 @@ namespace Orbis.Flat
             foreach(var list in cells.Values)
                 foreach(var spot in list)
                     if(Within(spot.Centre) && Winner(spot)) result.Add(spot);
+            foreach(var garden in layout.Courtyards)
+                if(Within(garden.Centre,garden.Radius))result.Add(garden);
             return result;
         }
     }

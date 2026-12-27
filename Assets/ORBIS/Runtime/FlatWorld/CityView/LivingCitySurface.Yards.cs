@@ -12,10 +12,14 @@ namespace Orbis.Flat
         struct YardLocation
         {
             internal PlanetLocation Where;
+            internal int FirstRoot;
             internal int Revision;
             internal bool Known, Blocked;
         }
         YardLocation[] yardGeo;
+        readonly List<PlanetLocation> plantedRoots=new();
+        internal int PlantedCourtsDrawn {get;private set;}
+        internal int PlantedTreesDrawn {get;private set;}
         internal int YardsDrawn {get;private set;}
         internal int YardTreesDrawn {get;private set;}
 
@@ -30,6 +34,7 @@ namespace Orbis.Flat
         {
             using var measure=drawYards.Auto();
             YardsDrawn=YardTreesDrawn=0;
+            PlantedCourtsDrawn=PlantedTreesDrawn=0;
             trees?.BeginCourtyardTrees();
             DrawYards(this);
             foreach(var district in adjoining)
@@ -46,6 +51,7 @@ namespace Orbis.Flat
             int version=trees?.CourtyardRoadVersion ?? -1;
             if(district.yardGeo==null)
             {
+                district.plantedRoots.Clear();
                 district.yardGeo=new YardLocation[district.yards.Count];
                 district.yardCraft=era>=5 ? default : TownArchitecture.YardCraftOf(district.family);
             }
@@ -54,12 +60,13 @@ namespace Orbis.Flat
                 var item=district.yards[index];
                 bool tree=item.Kind==CityYardKind.Tree;
                 if(!tree && ppm*item.Radius<2.1f) continue;
-                var pos=P(item.Centre,tree || era>=5 ? .085f : .012f);
+                var pos=P(item.Centre,item.Planted?.032f:tree || era>=5 ? .085f : .012f);
                 var treePoint=tree && district!=this ? district.placement.MultiplyPoint3x4(pos) : pos;
+                float reach=item.Planted?(float)item.Radius+8f:3f;
                 if(tree ? trees==null || !trees.CourtyardVisible(district.site.Tile,treePoint,
-                    ppm/frame.PixelsPerMetre,item.Variant) : !district.frame.Visible(pos,3))continue;
+                    ppm/frame.PixelsPerMetre,item.Variant) : !district.frame.Visible(pos,reach))continue;
                 if(OpenRoom!=null && district==this &&
-                    MasksFloor(pos,tree?7f:2.6f,(float)item.Radius*2,(float)item.Radius*2,item.Axis))continue;
+                    MasksFloor(pos,tree || item.Planted?8f:2.6f,(float)item.Radius*2,(float)item.Radius*2,item.Axis))continue;
                 // A new survey connection can run over formerly vacant ground.
                 ref var geo=ref district.yardGeo[index];
                 if(!geo.Known || geo.Revision!=version)
@@ -71,6 +78,15 @@ namespace Orbis.Flat
                     geo.Known=true;
                 }
                 if(geo.Blocked)continue;
+                if(item.Planted)
+                {
+                    // A lift, canal bank or cultivated plot can arrive after
+                    // the immutable survey. Yield the whole group together.
+                    float radius=(float)item.Radius;
+                    if(district.WatchGround(item.Centre,radius) || district.HarvestGround(item.Centre,radius))continue;
+                    DrawPlantedCourt(district,item,pos,ppm,ref geo);
+                    continue;
+                }
                 if(tree)
                 {
                     using var treeMeasure=plantYardTree.Auto();
@@ -124,9 +140,57 @@ namespace Orbis.Flat
             }
         }
 
+        void DrawPlantedCourt(LivingCitySurface district,in CityYard item,Vector3 pos,float ppm,ref YardLocation geo)
+        {
+            var kind=item.Kind;
+            int era=district.plan.Era,dye=CityCourtyardArt.Dye(item.Variant);
+            bool close=ppm>=7;
+            var key=(kind,era,default(TownArchitecture.YardCraft),dye,close);
+            if(!yardModels.TryGetValue(key,out var mesh))
+            {
+                if(close && !ClaimDetail())key.Item5=false;
+                if(!yardModels.TryGetValue(key,out mesh))
+                {
+                    using var construction=makeYardItem.Auto();
+                    yardModels.Add(key,mesh=CityCourtyardArt.Build(kind,era,dye,key.Item5));
+                }
+            }
+            district.PlaceStructure(mesh,pos,Alignment(item.Axis),Vector3.one*(float)item.PlantScale);
+            YardsDrawn++;
+            PlantedCourtsDrawn++;
+            if(item.TreeCount==0 || trees==null)return;
+            using var treeMeasure=plantYardTree.Auto();
+            // The geographic transform is expensive. Derive it once per
+            // immutable paving sheet, even when the district moves in view.
+            var roots=district.plantedRoots;
+            if(geo.FirstRoot==0)
+            {
+                geo.FirstRoot=roots.Count+1;
+                for(int i=0;i<item.TreeCount;i++)
+                {
+                    var p=item.TreeAt(i).root;
+                    roots.Add(district.site.Offset(new Vector2((float)p.X,(float)p.Y)*CityViewTerrain.TownMetresPerCityMetre));
+                }
+            }
+            for(int i=0;i<item.TreeCount;i++)
+            {
+                var (p,scale,seed)=item.TreeAt(i);
+                var at=P(p,.094f);
+                if(district!=this)at=district.placement.MultiplyPoint3x4(at);
+                float height=(float)scale*ppm/frame.PixelsPerMetre;
+                if(!trees.CourtyardVisible(district.site.Tile,at,height,seed) ||
+                    !trees.CourtyardTree(district.site.Tile,roots[geo.FirstRoot-1+i],at,height,seed))continue;
+                PlantedTreesDrawn++;
+                YardTreesDrawn++;
+                YardsDrawn++;
+            }
+        }
+
         void ReleaseYardModels()
         {
             ReleaseStreetLife();
+            plantedRoots.Clear();
+            PlantedCourtsDrawn=PlantedTreesDrawn=0;
             YardsDrawn=YardTreesDrawn=0;
         }
     }
