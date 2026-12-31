@@ -120,20 +120,23 @@ namespace Orbis.Flat
                     }
                     else
                     {
-                        spec.SlotOffset(s, out lat, out dep);
                         if (u.Formation == RtsFormation.Square && u.Arm == RtsArmType.Infantry)
+                            RtsFormationSpec.SquareSlot(s, aliveVis, out lat, out dep, out extraYaw);
+                        else
                         {
-                            lat *= 0.82f;
-                            dep *= 0.82f;
-                            if (dep < -0.15f) extraYaw = lat < 0f ? -110f : (lat > 0f ? 110f : 180f);
-                            else if (Mathf.Abs(lat) > 0.65f) extraYaw = lat > 0f ? 42f : -42f;
+                            spec.SlotOffset(s, out lat, out dep);
+                            if (u.Arm != RtsArmType.Artillery)
+                            {
+                                lat *= u.Mounted ? 1.12f : 1.32f;
+                                dep *= u.Mounted ? 1.55f : 1.20f;
+                            }
+                            if (u.Arm == RtsArmType.Archer && !u.Mounted && aliveVis > 2)
+                            {
+                                // Offset successive ranks so the rear has firing lanes.
+                                lat += (s / spec.Columns % 2 == 0 ? -.25f : .25f) * spec.LateralSpacing * 1.32f;
+                                if (u.Action == RtsUnitAction.Skirmishing) lat *= 1.22f;
+                            }
                         }
-                    }
-
-                    if(!u.IsGunpowderUnit && u.Formation!=RtsFormation.Square && u.Arm!=RtsArmType.Artillery)
-                    {
-                        lat*=u.Mounted ? 1.12f : 1.32f;
-                        dep*=u.Mounted ? 1.55f : 1.20f;
                     }
                     Vector2 pos = new Vector2(u.X, u.Z) + right * lat + fwd * dep;
 

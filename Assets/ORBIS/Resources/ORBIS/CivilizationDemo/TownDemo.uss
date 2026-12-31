@@ -345,3 +345,13 @@
 }
 .town-street-process { margin-top: 4px; font-size: 12px; color: rgb(177,218,197); }
 .town-street-repair { color: rgb(255,201,150); }
+
+/* 战斗按钮由外壳的 ShellPaint 画底。保留原生按钮的焦点和键盘操作。 */
+.town-screen Button.battle-command {
+    margin: 0; padding: 0; min-height: 0; border-width: 0; border-radius: 0;
+    background-image: none; background-color: rgba(0, 0, 0, 0);
+    font-size: 14px; -unity-font-style: normal; -unity-text-align: middle-center; white-space: nowrap;
+}
+.town-screen Button.battle-command:hover { background-color: rgba(255, 239, 196, 0.08); }
+.town-screen Button.battle-command:active { background-color: rgba(0, 0, 0, 0.16); }
+.town-screen Button.battle-command:disabled { opacity: 1; background-color: rgba(0, 0, 0, 0); }

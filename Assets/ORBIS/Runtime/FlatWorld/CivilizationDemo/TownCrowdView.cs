@@ -123,7 +123,7 @@ namespace Orbis.Flat
         TownCrowdResident MakePedestrian(int slot, Person record, int[] routeLoads, int[] routeCaps, ref int lastMeetingRoute)
         {
             int id = record?.Id ?? TownSettlement.MaxCrew + slot;
-            uint seed = record!=null ? Site.City.World.Lives.Appearance(record) : TownCrowdResident.Hash(unchecked((uint)Site.Key * 2654435761u + (uint)id * 251u));
+            uint seed = record!=null ? Site.City.World.Lives.Appearance(record) : TownCrowdResident.LocalAppearance(Site.Key,id);
             bool meeting = slot % 12 == 8 || slot % 12 == 9;
             int routeIdx = 0;
             int routeCount = pedestrianRoutes.Length;
@@ -222,7 +222,8 @@ namespace Orbis.Flat
             }
             streetClock += Mathf.Clamp(delta, 0, .3f);
             streetCamera = camera;
-            streetArt.RainEra = Town.AcceptedEra;
+            streetArt.RainEra = Town.WardrobeEra;
+            streetArt.Modern = streetArt.RainEra == 5;
             streetArt.Begin();
             PedestriansDrawn = 0;
             int active;

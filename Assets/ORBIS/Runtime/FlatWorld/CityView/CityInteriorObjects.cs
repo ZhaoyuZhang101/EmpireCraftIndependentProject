@@ -19,6 +19,122 @@ namespace Orbis.Flat
 
     internal sealed partial class CityInteriorArt
     {
+        // Rigid shift headwear in the fitted head socket, shared by the
+        // kitchen, hospital and construction crews. No separate draw per fold.
+        static void WorkHeadwear(CityStreetCraft p,CityInteriorPart part)
+        {
+            bool chef=part==CityInteriorPart.Chef;
+            bool medical=part==CityInteriorPart.ScrubCap;
+            int sides=chef?36:medical?28:32;
+            var a=new Vector3[sides];
+            var b=new Vector3[sides];
+            Vector3[] last=null;
+
+            // The two reusable rings follow the lining, hem, band and crown
+            // in order. Heights and radii are in millimetres at the socket.
+            void Turn(int dye,float y,float w,float d,float pitch=0,float fold=0,
+                float peak=0,float ridge=0,float twist=0,int trim=0)
+            {
+                var row=last==a?b:a;
+                for(int i=0;i<sides;i++)
+                {
+                    float angle=(i+twist)*(2*Mathf.PI/sides);
+                    float s=Mathf.Sin(angle),c=Mathf.Cos(angle);
+                    float lip=peak*Mathf.Clamp01((c-.43f)*2.3f);
+                    float fluting=chef?(i%3==1?-1:i%3==0?.43f:.64f):(i&1)==0?1:-1;
+                    float relief=fold*(fluting+.42f*Mathf.Sin(5*angle+.035f*y));
+                    float lift=ridge*Mathf.Clamp01(1-Mathf.Abs(s)*3.7f);
+                    if(chef)lift+=fold*(.58f*s+.32f*Mathf.Sin(3*angle));
+                    row[i]=new Vector3((w+relief)*s,y+pitch*c+lift-lip*.16f,
+                        (d+relief)*c+lip)*.001f;
+                }
+                if(last!=null)
+                    for(int i=0;i<sides;i++)
+                    {
+                        int k=(i+1)%sides;
+                        int panel=Mathf.Min(i,sides-1-i);
+                        int shade=trim==0?dye:chef ? (i%3==0?trim:dye)
+                            : medical ? (panel==2 || panel==10?trim:dye)
+                            : (panel is 5 or 7 or 9?trim:dye);
+                        p.Face(last[i],last[k],row[k],row[i],shade);
+                    }
+                last=row;
+            }
+            void Seal(float y,int dye)
+            {
+                var tip=Vector3.up*(.001f*y);
+                for(int i=0;i<sides;i++)p.Face(tip,last[i],last[(i+1)%sides],tip,dye);
+            }
+            Turn(InkBlue,-18,76,89,12);
+            Turn(chef?Cream:medical?0x235e65:0x775720,-16,104,117,11);
+            if(chef)
+            {
+                // Double-turned cotton band and twelve gathered pleats.
+                // Bend the valleys into the seam and fan out the folds at the top.
+                const int shadow=0xbcb1a0, linen=0xd7cdc0, white=0xf6f0e1;
+                Turn(shadow,-12,109,122,10);
+                Turn(white,-6,110,123,10);
+                Turn(linen,-3,108,121,9);
+                Turn(Porcelain,31,108,121,6);
+                Turn(linen,34,109,122,6);
+                Turn(white,39,110,123,6);
+                Turn(Cream,44,109,122,6);
+                Turn(shadow,50,115,129,5,4,twist:-.33f);
+                Turn(linen,68,137,147,4,9,twist:-.21f,trim:shadow);
+                Turn(Porcelain,99,149,158,3,12,twist:.03f,trim:linen);
+                Turn(white,130,142,151,0,10,twist:.21f,trim:Porcelain);
+                Turn(white,150,111,121,0,7,twist:.27f);
+                Turn(Porcelain,157,64,78,0,5,twist:.34f);
+                Seal(154,white);
+            }
+            else if(medical)
+            {
+                // The elastic band crosses beneath two stitched side panels.
+                Turn(0x328480,-8,109,121,11);
+                Turn(0x6cbdb2,-5,110,122,10);
+                Turn(0x459a92,5,110,123,9);
+                Turn(0x71bcb0,8,109,122,9);
+                Turn(0x2e7775,11,107,120,8);
+                Turn(0x409596,27,113,127,6,3,trim:0x348782);
+                Turn(0x55a6a1,54,106,121,2,3,trim:0x47928e);
+                Turn(0x55a6a1,81,82,94,0,2,trim:0x47928e);
+                Turn(0x68b4ac,95,43,58);
+                Seal(98,0x68b4ac);
+                p.Box(0,.038f,.128f,.031f,.009f,.007f,Porcelain);
+                p.Box(0,.027f,.128f,.009f,.031f,.009f,Porcelain);
+                // Center knot and short folded ties stay above the collar.
+                p.Box(0,-.011f,-.122f,.026f,.021f,.018f,0x307c79);
+                for(int side=-1;side<=1;side+=2)
+                {
+                    var start=new Vector3(.007f*side,0,-.127f);
+                    var bend=new Vector3(.024f*side,-.023f,-.139f);
+                    var end=new Vector3(.019f*side,side<0?-.057f:-.047f,-.136f);
+                    p.Beam(start,bend,.014f,.006f,0x58aea3);
+                    p.Beam(bend,end,.013f,.006f,0x328480);
+                }
+            }
+            else
+            {
+                // Moulded ridge, rain gutter, reflective tape and two sets
+                // of three dark vents on the flanks of the hard hat.
+                Turn(0xbb7820,-11,121,133,10,0,34);
+                Turn(0xffc443,-5,124,135,10,0,34);
+                Turn(0xffd466,-2,122,134,10,0,34);
+                Turn(0xf3b625,2,113,126,9);
+                Turn(InkBlue,9,112,125,7);
+                Turn(0xf4ae2a,19,114,127,6);
+                Turn(Cream,26,114,127,6);
+                Turn(0xf4ae2a,41,111,124,4,0,0,3);
+                Turn(0xffc140,45,110,123,4,0,0,5,trim:0xb67523);
+                Turn(0xffc140,55,106,117,3,0,0,7,trim:0x443828);
+                Turn(0xffbe36,60,102,113,2,0,0,8,trim:0xffda72);
+                Turn(0xffbe36,79,86,99,0,0,0,10);
+                Turn(0xffbe36,97,51,62,0,0,0,11);
+                Turn(0xffbe36,103,24,33,0,0,0,10);
+                Seal(113,0xffbe36);
+            }
+        }
+
         // Moving details are shared by all visible lots. Each mesh is built on
         // first use and submitted through the same instancing and shadow passes.
         internal static Mesh Prop(CityInteriorPart part)
@@ -162,16 +278,10 @@ namespace Orbis.Flat
                     }
                     break;
                 case CityInteriorPart.Chef:
-                    p.Drum(.024f,1.628f,.014f,.161f,.137f,.158f,Cream,12);
-                    p.Drum(.024f,1.753f,.014f,.205f,.131f,.193f,Porcelain,12);break;
                 case CityInteriorPart.ScrubCap:
-                    p.Drum(.021f,1.603f,.011f,.164f,.088f,.168f,0x3b8b8b,12);
-                    p.Drum(.021f,1.687f,.011f,.169f,.059f,.112f,0x57a6a1,12);
-                    B(.021f,1.746f,.012f,.147f,.012f,.047f,Porcelain);
-                    B(.021f,1.746f,.012f,.047f,.012f,.147f,Porcelain);break;
                 case CityInteriorPart.Cap:
-                    p.Drum(.024f,1.631f,.026f,.168f,.116f,.107f,0xe6b238,10);
-                    p.Drum(.024f,1.619f,.058f,.188f,.047f,.193f,0xf5bd3d,10);break;
+                    WorkHeadwear(p,part);
+                    break;
                 case CityInteriorPart.Pack:
                     B(.026f,.771f,-.269f,.494f,.503f,.316f,0xf4b73d);
                     B(.026f,1.239f,-.271f,.515f,.061f,.343f,InkBlue);

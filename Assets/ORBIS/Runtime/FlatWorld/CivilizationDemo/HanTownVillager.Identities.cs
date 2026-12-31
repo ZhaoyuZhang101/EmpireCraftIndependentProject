@@ -9,7 +9,7 @@ namespace Orbis.Flat
     {
         private sealed class IdentityLease
         {
-            public (string, int, TownGuardRole) Key;
+            public (string, int, TownGuardRole, bool) Key;
             public Mesh Mesh;
             public int Users;
             public LinkedListNode<IdentityLease> IdleNode;
@@ -24,7 +24,7 @@ namespace Orbis.Flat
             private float[] shapeHeights;
             private Vector3[][] bodyShapes;
             private Dictionary<(string, int), IdentityOutfit> identityOutfits;
-            private Dictionary<(string, int, TownGuardRole), IdentityLease> identityCache;
+            private Dictionary<(string, int, TownGuardRole, bool), IdentityLease> identityCache;
             private LinkedList<IdentityLease> unusedIdentities;
 
             private sealed class IdentityOutfit
@@ -121,19 +121,21 @@ namespace Orbis.Flat
                     records.Add((family, look), outfit);
                 }
                 identityOutfits = records;
-                identityCache = new Dictionary<(string, int, TownGuardRole), IdentityLease>();
+                identityCache = new Dictionary<(string, int, TownGuardRole, bool), IdentityLease>();
                 unusedIdentities = new LinkedList<IdentityLease>();
             }
 
-            public IdentityLease AcquireIdentity(string family, int look, TownGuardRole role)
+            public IdentityLease AcquireIdentity(string family, int look, TownGuardRole role, bool portrait=false)
             {
                 using var timing=fitBody.Auto();
                 if (identityCache == null) LoadIdentities();
-                var key = (family, look, role);
+                // Studio portraits have their own LOD. Keep the street, studio
+                // and uniform leases in the same bounded eviction queue.
+                var key = (family, look, role, portrait);
                 if (!identityCache.TryGetValue(key, out var lease))
                 {
                     Mesh mesh=role==TownGuardRole.Civilian
-                        ? Sew(family,look,new ResidentPattern(family,look,true))
+                        ? Sew(family,look,new ResidentPattern(family,look,true,portrait:portrait))
                         : BuildGuardModel(family,role,look,identityOutfits[(EquipmentFamily(family),look)].UniformBounds[(int)role-1]);
                     lease = new IdentityLease { Key = key, Mesh = mesh };
                     lease.IdleNode = new LinkedListNode<IdentityLease>(lease);

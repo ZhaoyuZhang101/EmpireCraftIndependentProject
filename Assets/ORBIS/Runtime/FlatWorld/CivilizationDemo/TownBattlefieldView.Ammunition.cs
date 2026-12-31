@@ -48,6 +48,62 @@ namespace Orbis.Flat
             return true;
         }
 
+        // A few shafts from each volley remain lodged in soil. Store the
+        // strike in field metres so they stay grounded during camera travel.
+        struct FallenShaft
+        {
+            internal Vector2 Tip;
+            internal float Time, Yaw, Pitch;
+            internal Mesh Shape;
+        }
+        readonly FallenShaft[] spent = new FallenShaft[24];
+        int nextShaft;
+
+        void LodgeArrows(BattleContact impact)
+        {
+            var source=impact.Source;
+            if (source==null || source.EeSpec?.Id==EeUnitId.StoneSlinger || SiegeThrower(source) ||
+                source.Domain!=EeDomain.Land || IsOverWater(impact.X)) return;
+            var aim=new Vector2(impact.X-source.X,impact.Z-source.Z);
+            if (aim.sqrMagnitude<1f) return;
+            bool bolt=source.EeSpec?.Id==EeUnitId.HeavyCrossbow;
+            float slope=Mathf.Atan2(8.7f,aim.magnitude)*Mathf.Rad2Deg;
+            aim.Normalize();
+            var side=new Vector2(aim.y,-aim.x);
+            for(int k=0;k<(impact.Hit?1:2);k++)
+            {
+                float skew=Mathf.Sin(nextShaft*2.4f+source.UnitId);
+                var tip=new Vector2(impact.X,impact.Z)+side*((k==0?1:-1)*(.71f+.24f*skew))+aim*(.48f+.38f*skew);
+                if(IsOverWater(tip.x))continue;
+                spent[nextShaft]=new FallenShaft
+                {
+                    Tip=tip, Time=impact.Time, Shape=bolt?boltMesh:arrowMesh,
+                    Yaw=FieldBearing(aim.x,aim.y,tip.y)+skew*6,
+                    Pitch=Mathf.Clamp(slope+8+skew*9,23,72)
+                };
+                nextShaft=(nextShaft+1)%spent.Length;
+            }
+        }
+
+        void DrawLodgedArrows(FlatScrollNavigator nav,ref int used)
+        {
+            foreach(var shaft in spent)
+            {
+                float age=Sim.Elapsed-shaft.Time;
+                if(!shaft.Shape || age<0 || age>=7f ||
+                    !nav.TryTownSurface(OffsetMetres(shaft.Tip.x,shaft.Tip.y),out var ground,out var frame))continue;
+                float tremor=6*Mathf.Exp(-age*13)*Mathf.Sin(age*59);
+                var rot=frame*Quaternion.Euler(shaft.Pitch+tremor,shaft.Yaw,0);
+                float length=shaft.Shape==boltMesh?.62f:.95f;
+                float buried=Mathf.SmoothStep(.11f,1.04f,Mathf.InverseLerp(5.7f,7f,age));
+                var centre=ground+rot*Vector3.forward*((buried-.5f)*length*scale);
+                var go=TakePooled(projectilePool,used++,shaft.Shape,"落地箭矢",groundMat);
+                go.transform.SetPositionAndRotation(centre,rot);
+                go.transform.localScale=Vector3.one*scale;
+                go.SetActive(true);
+            }
+        }
+
         static Mesh MakeShaft(bool bolt)
         {
             var shaft=new List<Vector3>(80);

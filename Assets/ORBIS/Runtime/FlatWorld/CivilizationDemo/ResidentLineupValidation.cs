@@ -153,7 +153,7 @@ namespace Orbis.Flat
 
         static HanTownVillager Spawn(int variant, Vector3 local, float yaw)
         {
-            var a = HanTownVillager.Create(stageRoot.transform, variant, "Huaxia", 4242);
+            var a = HanTownVillager.Create(stageRoot.transform, variant, "Huaxia", 4242, portrait: true);
             a.transform.localPosition = local;
             a.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
             a.ConfigureForStudio(Layer, 0u, 0f, hideStrawHat: false);

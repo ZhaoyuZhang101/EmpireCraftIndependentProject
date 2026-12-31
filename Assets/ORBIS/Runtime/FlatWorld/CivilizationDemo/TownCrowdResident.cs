@@ -22,9 +22,12 @@ namespace Orbis.Flat
         internal bool Conversing { get; private set; }
         internal float ConversationClock { get; private set; }
         internal int TalkSide { get; }
-        internal bool IsOfficial => (Roles&(LifeRole.Officer|LifeRole.Commander|LifeRole.Governor))!=0;
-        internal bool IsRoyal => (Roles&(LifeRole.Ruler|LifeRole.Heir|LifeRole.Royal))!=0;
-        internal bool IsScholar => (Roles&(LifeRole.Historical|LifeRole.Scholar|LifeRole.Renowned))!=0;
+        const LifeRole Officials = LifeRole.Officer|LifeRole.Commander|LifeRole.Governor;
+        const LifeRole Royals = LifeRole.Ruler|LifeRole.Heir|LifeRole.Royal;
+        const LifeRole Scholars = LifeRole.Historical|LifeRole.Scholar|LifeRole.Renowned;
+        internal bool IsOfficial => (Roles&Officials)!=0;
+        internal bool IsRoyal => (Roles&Royals)!=0;
+        internal bool IsScholar => (Roles&Scholars)!=0;
         readonly string localName;
         readonly int localAge;
         internal string Name => Record != null ? Record.FullName() : Household?.Name ?? localName;
@@ -92,8 +95,23 @@ namespace Orbis.Flat
             "孩童"=>TownStreetDuty.Play, "街坊"=>TownStreetDuty.Neighbour, _=>TownStreetDuty.Errand
         };
 
-        // A recorded traveller has no local household slot. The same world
-        // appearance seed is available in both settlements and on the road.
+        // Only street households use a settlement key plus a local slot.
+        internal static uint LocalAppearance(int settlementKey,int localId) =>
+            Hash(unchecked((uint)settlementKey * 2654435761u + (uint)localId * 251u));
+
+        internal static int StyleFor(uint seed) => (int)(Hash(unchecked(seed+3))%6);
+
+        // Use the same everyday profession after entering a room. A seat
+        // number, temporary assignment or walking route cannot change it.
+        internal static TownProfession RecordedTrade(uint seed,LifeRole roles)
+        {
+            if ((roles & (Officials|Royals|Scholars)) != 0) return TownProfession.Scholar;
+            var duty = (roles & LifeRole.Adventurer) != 0 ? TownStreetDuty.Errand : RecordedDuty(seed);
+            return HanTownVillager.ProfessionOf(TradeName(duty),(int)(seed>>3));
+        }
+
+        // A recorded traveller has the same world appearance seed in both
+        // settlements and on the road.
         static TownStreetDuty RecordedDuty(uint seed)=>((seed>>22)&7u) switch
         {
             0=>TownStreetDuty.Porter, 1=>TownStreetDuty.Farmer,
@@ -164,7 +182,7 @@ namespace Orbis.Flat
         internal TownCrowdResident(string name,uint seed,TownProfession job,bool female,bool handsFree=false,string culture=null)
         {
             localName=name; localAge=20+(int)(seed%35);
-            Appearance=seed; Female=female; Style=(int)(Hash(seed+3)%6);
+            Appearance=seed; Female=female; Style=StyleFor(seed);
             if(!string.IsNullOrEmpty(culture))Skin=HanTownVillager.ResidentSkin(culture,Style);
             Profession=job;
             RainGearPref=new CitizenRainPreference(seed,handsFree || NeedsHands(job));
@@ -223,7 +241,7 @@ namespace Orbis.Flat
             localAge = Household?.Age??(youngster ? 4 + (int)(seed % 12) : 18 + (int)(seed % 42));
             if(record==null)localName=Household?.Name??preparedName ?? LocalName(site,local);
             Route = route;
-            Style = (int)(Hash(seed + 3) % 6);
+            Style = StyleFor(seed);
             if(record!=null)Skin=SkinOf(site,record,Style);
             stride = .82f + .43f * Fraction(seed + 4);
             PoseOffset = 3.9f * Fraction(seed + 5);
@@ -249,8 +267,8 @@ namespace Orbis.Flat
                 duty=companion!=null ? TownStreetDuty.Neighbour : TownStreetDuty.Errand;
             }
             vocation=Household?.Trade??TradeName(occupation);
-            Profession = AgeClass != 0 ? TownProfession.Child : IsRoyal || IsOfficial || IsScholar
-                ? TownProfession.Scholar : HanTownVillager.ProfessionOf(Trade, (int)(seed >> 3));
+            Profession = AgeClass != 0 ? TownProfession.Child : record != null
+                ? RecordedTrade(seed,Roles) : HanTownVillager.ProfessionOf(Trade,(int)(seed>>3));
             uint fixedId=record!=null ? (uint)record.Id : unchecked((uint)identity.Subject);
             RainGearPref=new CitizenRainPreference(fixedId,NeedsHands(Profession) ||
                 occupation is TownStreetDuty.Artisan or TownStreetDuty.Farmer or TownStreetDuty.Porter);

@@ -239,8 +239,7 @@ namespace Orbis.Flat
                 {
                     // The live weapon follows the drill. Keep the period kit
                     // but remove the baked weapon, including the old shield.
-                    var dress=FirearmUniform(u);
-                    soldiers[i].SetEpochUniform(EeUnitCatalog.Get(dress),freeHands:true,gunner:u.IsHeavyArtillery);
+                    soldiers[i].SetEpochUniform(BattleArtAtlas.FirearmUniform(u),freeHands:true,gunner:u.IsHeavyArtillery);
                 }
                 else if (u.EeSpec != null)
                 {
@@ -251,7 +250,7 @@ namespace Orbis.Flat
                     // Classic artillery battery: slot 0 is baked cannon + gunner, slot 1+ is escort loader!
                     soldiers[i].SetGuardRole(u.Arm == RtsArmType.Artillery && i > 0 ? TownGuardRole.Infantry : role);
                 }
-                soldiers[i].SetLivery(RegimentalColour(u),Sim);
+                soldiers[i].SetLivery(BattleArtAtlas.RegimentalColour(u),Sim);
                 soldiers[i].name = $"{u.Name}_{i + 1}";
             }
 
@@ -448,7 +447,13 @@ namespace Orbis.Flat
                     float extraYaw=file.Yaw;
                     int rank=file.Rank, platoon=file.Platoon;
                     bool isPikeSlot=file.Pike;
-                    if(recording)StampWear(pos,u.Mounted?.78f:.60f,u.Mounted?34f:18f);
+                    if(recording)
+                    {
+                        // A waiting line must not churn the grass as fast as a charge.
+                        float motion=Mathf.Clamp01(file.LastMotion.magnitude/3f);
+                        if(motion>.04f || u.Action==RtsUnitAction.Melee)
+                            StampWear(pos,u.Mounted?.78f:.60f,(u.Mounted?34f:18f)*Mathf.Max(.35f,motion));
+                    }
                     var loc = FormationLocation(u, pos.x, pos.y);
                     if(rv.File[s].Lost)actor.EndFall();
                     rv.File[s]=new SoldierPlace{Location=loc,Yaw=yaw+extraYaw,Placed=true};
@@ -584,8 +589,8 @@ namespace Orbis.Flat
             }
 
             EndFootprints();
-            UploadWear();
             RenderBattleContacts(nav,camera,played);
+            UploadWear();
             DrawDeserters(nav, shadows);
             hud?.ProjectOrders(this,nav,camera);
 
@@ -614,7 +619,7 @@ namespace Orbis.Flat
                     string formName = hu.IsGunpowderUnit ? hu.WeaponLabel() : hSpec.DisplayName;
                     hud.PinHoverHealthTooltip(
                         $"{hu.Name} · {formName} [{stateTag}]",
-                        (int)hu.Hp, (int)hu.MaxHp, hu.HpRatio, hu.MoraleRatio, hu.TeamRgb, scr, hu.Arm);
+                        (int)hu.Hp, (int)hu.MaxHp, hu.HpRatio, hu.MoraleRatio, BattleArtAtlas.Standard(hu.Side), scr, hu.Arm, hu.Domain);
                 }
             }
 
@@ -639,15 +644,6 @@ namespace Orbis.Flat
             DrawGunpowderSmokeBanks(nav);
         }
 
-        static EeUnitId FirearmUniform(RtsUnit u) => u.Weapon switch
-        {
-            RtsWeaponClass.DragoonCarbine or RtsWeaponClass.CaracolePistolier => EeUnitId.CuirassierDragoon,
-            RtsWeaponClass.FlintlockLine or RtsWeaponClass.FieldCannon => EeUnitId.LineMusketeer,
-            RtsWeaponClass.RifleSkirmisher => EeUnitId.BoltRifleman,
-            RtsWeaponClass.OrientalHandgonne => EeUnitId.HandCannoneer,
-            _ => EeUnitId.MatchlockPike
-        };
-
         void DressFugitive(HanTownVillager actor,RegimentVisual source,TownGuardRole role)
         {
             if(source==null){actor.SetGuardRole(role);return;}
@@ -662,10 +658,10 @@ namespace Orbis.Flat
                 };
                 actor.SetEpochUniform(EeUnitCatalog.Get(infantry),freeHands:true);
             }
-            else if(unit.HasFirearms)actor.SetEpochUniform(EeUnitCatalog.Get(FirearmUniform(unit)),freeHands:true);
+            else if(unit.HasFirearms)actor.SetEpochUniform(BattleArtAtlas.FirearmUniform(unit),freeHands:true);
             else if(unit.EeSpec!=null)actor.SetEpochUniform(unit.EeSpec,freeHands:true);
             else actor.SetGuardRole(role);
-            actor.SetLivery(RegimentalColour(unit),Sim);
+            actor.SetLivery(BattleArtAtlas.RegimentalColour(unit),Sim);
         }
 
         void DrawDeserters(FlatScrollNavigator nav, TownBuildingShadows shadows)
@@ -913,6 +909,7 @@ namespace Orbis.Flat
                 dd.SetActive(true);
             }
 
+            DrawLodgedArrows(nav,ref projUsed);
             for (int i = projUsed; i < projectilePool.Count; i++) projectilePool[i].SetActive(false);
             for (int i = smokeUsed; i < smokePool.Count; i++) smokePool[i].SetActive(false);
             for (int i = dustUsed; i < dustPool.Count; i++) dustPool[i].SetActive(false);

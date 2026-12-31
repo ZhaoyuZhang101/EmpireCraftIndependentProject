@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using EmpireCraft.Core;
+using EmpireCraft.UI;
 using Orbis.Planet;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -784,7 +785,7 @@ namespace Orbis.Flat
                     }
                     else
                     {
-                        // CK3 Heraldic Army Token (shield crest + arm icon + troop strength + micro-HP gauge)
+                        // Strength, arm and flag share the same compact map token.
                         var capturedRealm = realm;
                         var capturedCorps = corps;
                         hud.PinArmyCompactChip(
@@ -821,7 +822,7 @@ namespace Orbis.Flat
             // Draw 3D Naval Fleets on Ocean Tiles + Fleet Shields
             DrawFleets(empire, nav, camera, hud, center, visibleRadius, time, motionDt, showLabels);
 
-            // 6. Pin clickable CK3 Battle & Siege Map Badges (clicking zooms straight into live Total War 3D battle!)
+            // 6. Open the day report first. Selecting an observable battle again enters the field.
             if (showLabels && hud != null)
             {
                 for (int i = 0; i < ActiveFieldBattles.Count; i++)
@@ -830,21 +831,18 @@ namespace Orbis.Flat
                     if (nav.TryProjectLocationToScreen(b.Location, out var pt) && camRect.Contains(pt))
                     {
                         var cap = b;
-                        string theaterPrefix = b.Theater == EeBattleTheater.Naval ? "[海战] "
-                            : b.Theater == EeBattleTheater.Littoral ? "[陆海战] "
-                            : "";
-                        string title = $"{theaterPrefix}{b.AttackerRealm.Name} {b.AttackerTotal:N0} vs {b.DefenderRealm.Name} {b.DefenderTotal:N0}";
+                        string title = $"{b.AttackerRealm.Name} {Arc.Count(b.AttackerTotal)} 对 {b.DefenderRealm.Name} {Arc.Count(b.DefenderTotal)}";
                         var sim = b.Ck3Sim;
                         string sub;
                         if (sim != null)
                         {
                             string advShort = sim.NetAdvantage > 0 ? $"攻优+{sim.NetAdvantage}"
                                 : sim.NetAdvantage < 0 ? $"守优+{-sim.NetAdvantage}" : "均势";
-                            sub = $"第{sim.BattleDay}日·{Ck3BattleSimulation.PhaseLabel(sim.Phase)} · {advShort} · 点击进入大战场";
+                            sub = $"第{sim.BattleDay}日 · {Ck3BattleSimulation.PhaseLabel(sim.Phase)} · {advShort}";
                         }
                         else
                         {
-                            sub = "交锋中 · 点击查看态势/进入3D大战场";
+                            sub = "正在交锋 · 点开查看战况";
                         }
                         hud.PinBattleBadge(title, sub, isSiege: false, pt, () =>
                         {
@@ -858,7 +856,7 @@ namespace Orbis.Flat
                                 SelectedCorpsId = -1;
                                 InspectedFieldBattleKey = cap.Key;
                             }
-                        });
+                        }, b.Theater);
                     }
                 }
                 for (int i = 0; i < ActiveSieges.Count; i++)
@@ -867,8 +865,8 @@ namespace Orbis.Flat
                     if (nav.TryProjectLocationToScreen(s.Location, out var pt) && camRect.Contains(pt))
                     {
                         var cap = s;
-                        string title = $"{s.CityName}攻城 · {s.AttackerRealm.Name} {s.AttackerTotal:N0}";
-                        string sub = "进攻方 vs 城内守军 · 点击入城观战";
+                        string title = $"{s.CityName} · {s.AttackerRealm.Name} {Arc.Count(s.AttackerTotal)}";
+                        string sub = "围城中 · 点此入城观战";
                         hud.PinBattleBadge(title, sub, isSiege: true, pt, () => onOpenSiegeBattle?.Invoke(cap));
                     }
                 }

@@ -2363,6 +2363,18 @@ public static partial class RulesChecks
             "An expired debate leaves the roof while its historical transcript remains available");
         w1.Month = actualMonth;
         var sampleScript = AW3DebateDialogue.BuildScript(w1, sampleDebate);
+        bool SameFace(int id, ResidentLikeness? face)
+        {
+            var p = w1.PersonByKey(id);
+            return p == null ? !face.HasValue :
+                face?.PersonId == p.Id && face?.Roles == PersonRegister.Roles(w1,p) &&
+                face?.Seed == w1.Lives.Appearance(p) && face?.Female == (p.Sex == Sex.Female) &&
+                face?.Origin == w1.Lives.For(p)?.AppearanceOrigin;
+        }
+        Check(SameFace(sampleDebate.FirstSpeakerId, sampleScript.FirstLikeness) &&
+              SameFace(sampleDebate.SecondSpeakerId, sampleScript.SecondLikeness) &&
+              sampleScript.WardrobeEra >= 0 && sampleScript.WardrobeEra <= 5,
+            "Academy preserves the recorded speakers and a valid local clothing era");
         Check(sampleScript != null && sampleScript.Lines.Count == 7 &&
               sampleScript.Lines.Any(l => l.SpeakerSlot == 0 && !string.IsNullOrEmpty(l.SpeechText)) &&
               sampleScript.Lines.Any(l => l.SpeakerSlot == 1 && !string.IsNullOrEmpty(l.SpeechText)) &&
@@ -2772,9 +2784,17 @@ public static partial class RulesChecks
             new BuildingLocalCandidate { LocalId = 2, Name = "王掌柜", Trade = "商贩", Kinship = "里坊居民", Age = 41 }
         };
 
+        int clothingEra = DistrictFootprint.CapitalEra(
+            TechnologySystem.GetEraTier(TechnologySystem.GetCultureOf(cap)), cap.PopulationCount());
         foreach (BuildingInteriorKind kind in Enum.GetValues(typeof(BuildingInteriorKind)))
         {
             var snap = BuildingInteriorBuilder.Build(w, cap, lotIndex: (int)kind + 1, kind, kind.ToString(), "Huaxia", "Huaxia", families, locals, isNight: false);
+            Check(snap.WardrobeEra == clothingEra && snap.Occupants.All(o =>
+                o.RecordedPersonId < 0 ? !o.Likeness.HasValue :
+                o.Likeness?.PersonId == o.RecordedPersonId &&
+                o.Likeness?.Seed == w.Lives.Appearance(w.PersonByKey(o.RecordedPersonId)) &&
+                o.Likeness?.Roles == PersonRegister.Roles(w,w.PersonByKey(o.RecordedPersonId))),
+                $"BuildingInterior[{kind}] retains local era and recorded faces");
             bool staffed=kind==BuildingInteriorKind.Watchtower
                 ? snap.Occupants.Count==Math.Min(4,TownWallDefense.PresentInfantry(cap,cap.Id,cap.Tile)) &&
                   snap.Occupants.All(o=>o.Soldier.HasValue && !o.IsChild)
@@ -2799,6 +2819,13 @@ public static partial class RulesChecks
         var court = CK3CourtEventEngine.OpenSession(w, realm, "Huaxia", "Huaxia");
         Check(court != null && court.Grandeur >= 15 && court.Grandeur <= 100 && court.RoyalAttendants.Count >= 2 && court.Courtiers.Count >= 4,
             $"CK3 Royal Court opened cleanly (grandeur={court?.Grandeur}, royals={court?.RoyalAttendants.Count}, courtiers={court?.Courtiers.Count})");
+        Check(court.WardrobeEra == clothingEra && court.RulerLikeness?.Seed == w.Lives.Appearance(ruler) &&
+            court.RoyalAttendants.Concat(court.Courtiers).All(member =>
+                member.PersonId < 0 ? !member.Likeness.HasValue :
+                member.Likeness?.PersonId == member.PersonId &&
+                member.Likeness?.Seed == w.Lives.Appearance(w.PersonByKey(member.PersonId)) &&
+                member.Likeness?.Female == member.Female && member.Likeness?.Age == w.AgeOf(w.PersonByKey(member.PersonId))),
+            "Court and residences share the same recorded faces and capital era");
         Check(court.ActiveEvent != null && court.ActiveEvent.Choices.Count == 3,
             $"First CK3 Court event ready ('{court.ActiveEvent?.Title}', choices={court.ActiveEvent?.Choices.Count})");
 

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using EmpireCraft.Core;
+using EmpireCraft.UI;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -9,10 +10,11 @@ namespace Orbis.Flat
     {
         enum RouteMode { Auto, Always, Off }
         RouteMode routeMode;
-        VisualElement planBar,fieldOrders;
+        Pane planBar;
+        VisualElement fieldOrders;
         Label phaseLabel,opponentLabel;
-        Button routeBtn;
-        readonly Button[] planButtons=new Button[5];
+        BattleKey routeBtn;
+        readonly BattleKey[] planButtons = new BattleKey[5];
         float previewUntil;
         readonly List<RouteStroke> routeStrokes=new(24);
 
@@ -32,105 +34,63 @@ namespace Orbis.Flat
             fieldOrders.style.overflow=Overflow.Hidden;
             fieldOrders.generateVisualContent+=PaintOrders;
             Root.Insert(0,fieldOrders);
-            planBar=new VisualElement{name="field-doctrine"};
-            planBar.style.position=Position.Absolute;
-            planBar.style.left=Length.Percent(50);
-            planBar.style.width=560;
-            planBar.style.marginLeft=-280;
-            planBar.style.backgroundImage=new StyleBackground(BattleArtAtlas.LacquerPanelBg);
-            planBar.style.paddingTop=planBar.style.paddingBottom=7;
-            planBar.style.paddingLeft=planBar.style.paddingRight=9;
-            SetBorder(planBar,1.5f,new Color32(172,133,76,255));
-            SetRadius(planBar,4);
-            planBar.RegisterCallback<PointerDownEvent>(e=>e.StopPropagation());
-            var readout=new VisualElement();
-            readout.style.flexDirection=FlexDirection.Row;
-            readout.style.justifyContent=Justify.SpaceBetween;
-            phaseLabel=new Label {name="field-phase"};
-            phaseLabel.style.color=(Color)new Color32(251,220,152,255);
-            phaseLabel.style.fontSize=11;
-            phaseLabel.style.unityFontStyleAndWeight=FontStyle.Bold;
-            phaseLabel.style.whiteSpace=WhiteSpace.NoWrap;
-            phaseLabel.style.overflow=Overflow.Hidden;
-            phaseLabel.style.textOverflow=TextOverflow.Ellipsis;
-            phaseLabel.style.flexShrink=1;
-            readout.Add(phaseLabel);
-            opponentLabel=new Label();
-            opponentLabel.style.fontSize=10;
-            opponentLabel.style.flexShrink=0;
-            opponentLabel.style.color=(Color)new Color32(233,168,140,255);
-            readout.Add(opponentLabel);
-            planBar.Add(readout);
-            var row=new VisualElement();
-            row.style.marginTop=4;
-            row.style.flexDirection=FlexDirection.Row;
-            planBar.Add(row);
-            Button Choice(string key,string label,string tip,System.Action callback)
+            planBar = BattlePane("field-doctrine", CommandWidth, 80f);
+            planBar.Icon("banners", 12f, 6f);
+            phaseLabel = planBar.Text("", 44f, 6f, planBar.W - 228f, 28f, ShellColors.Gold, 15f);
+            phaseLabel.name = "field-phase";
+            phaseLabel.pickingMode = PickingMode.Position;
+            ShellTip.Attach(phaseLabel, () => ("当前战法", phaseLabel.text));
+            opponentLabel = planBar.Text("", planBar.W - 184f, 6f, 172f, 28f, ShellColors.Muted, 14f, TextAnchor.MiddleRight);
+            planBar.Fill(12f, 34f, planBar.W - 24f, 2f, ShellColors.Rule);
+            for (int i = 0; i < planButtons.Length; i++)
             {
-                var button=new Button(callback){name=key,text=label,tooltip=tip};
-                button.AddToClassList("town-action");
-                button.style.unityFontStyleAndWeight=FontStyle.Bold;
-                button.style.fontSize=11;
-                button.style.marginLeft=button.style.marginRight=2;
-                button.style.paddingLeft=button.style.paddingRight=1;
-                button.style.paddingTop=button.style.paddingBottom=2;
-                button.style.flexGrow=1;
-                button.style.flexBasis=0;
-                button.style.minHeight=25;
-                row.Add(button);
-                return button;
-            }
-            for(int i=0;i<planButtons.Length;i++)
-            {
-                FieldPlan order=(FieldPlan)i;
-                string help=order switch
+                var order = (FieldPlan)i;
+                string help = order switch
                 {
-                    FieldPlan.CentrePush=>"集中火力攻击中路，等前锋接战后投入预备队。",
-                    FieldPlan.Counter=>"稳住前线，先射击。敌军逼近时反击，久候无果则前压。",
-                    FieldPlan.Automatic=>"统帅根据前线兵力和侧翼威胁选择战法。单独下令的部队仍听原令。",
-                    _=>"步兵正面牵制，机动部队从指定侧翼绕入敌后。需要骑兵或装甲部队。"
+                    FieldPlan.CentrePush => "集中火力攻击中路，等前锋接战后投入预备队。",
+                    FieldPlan.Counter => "守住阵线，先射击。敌军逼近时反击，久候无果则前压。",
+                    FieldPlan.Automatic => "统帅根据前线兵力和侧翼威胁选择战法。单独下令的部队仍听原令。",
+                    _ => "步兵牵制正面，机动部队从这一侧绕入敌后。需要骑兵或装甲部队。"
                 };
-                planButtons[i]=Choice("field-plan-"+order,RtsFieldBattleSim.PlanName(order),help,()=>
-                {
-                    var sim=commandView?.Sim;
-                    if(sim!=null && sim.OrderPlan(order))previewUntil=sim.Elapsed+3.5f;
-                });
+                planButtons[i] = new BattleKey(planBar, 12f + 120f * i, 40f, 116f, 30f,
+                    "field-plan-" + order, RtsFieldBattleSim.PlanName(order), () =>
+                    {
+                        var sim = commandView?.Sim;
+                        if (sim != null && sim.OrderPlan(order)) previewUntil = sim.Elapsed + 3.5f;
+                    }, help);
             }
-            routeBtn=Choice("field-route-toggle","路线 · 自动",
-                "自动在部署、暂停及下令后短暂显示。蓝色表示战线，金色表示突击，虚线表示火力，圆环表示预备队。",
-                ()=>routeMode=(RouteMode)(((int)routeMode+1)%3));
-            Root.Add(planBar);
+            routeBtn = new BattleKey(planBar, 612f, 40f, 112f, 30f, "field-route-toggle", "路线 · 自动",
+                () => routeMode = (RouteMode)(((int)routeMode + 1) % 3),
+                "自动模式在部署、暂停及下令后显示。青色为战线，金色为突击，虚线为火力，圆环为预备队。");
+            ClosePlans();
         }
 
         void ClosePlans()
         {
-            Visible(planBar,false);
-            Visible(fieldOrders,false);
+            Visible(planBar.Root, false);
+            Visible(fieldOrders, false);
             routeStrokes.Clear();
         }
 
         void UpdatePlanBar(TownBattlefieldView battle)
         {
-            var sim=battle.Sim;
-            if(!sim.CanPlan(FieldPlan.Automatic)){ClosePlans();return;}
-            Visible(planBar,true);
-            planBar.style.bottom=battle.SelectedUnitId>=0?201:sim.Era==RtsBattleEra.Classic?17:77;
-            phaseLabel.text=sim.PlayerAiAutoControl && sim.Plan(0)!=FieldPlan.Automatic?
-                $"我军   {sim.AttackerPlan}  /  {sim.StageName(0)}     {sim.PlanReason(0)}":"我军   手动指挥";
-            opponentLabel.text=$"对手   {sim.DefenderPlan}";
-            for(int i=0;i<planButtons.Length;i++)
+            var sim = battle.Sim;
+            if (!sim.CanPlan(FieldPlan.Automatic)) { ClosePlans(); return; }
+            Visible(planBar.Root, true);
+            bool hasWing = sim.CanPlan(FieldPlan.LeftHook);
+            string stage = sim.PlayerAiAutoControl
+                ? sim.Plan(0) == FieldPlan.Automatic ? "统帅部署中" : sim.AttackerPlan + " · " + sim.StageName(0)
+                : "手动指挥";
+            string reason = !hasWing ? "缺少机动部队，无法迂回" : sim.PlayerAiAutoControl ? sim.PlanReason(0) : "选择战法可恢复统帅指挥";
+            phaseLabel.text = stage + (string.IsNullOrEmpty(reason) ? "" : "    " + reason);
+            opponentLabel.text = "对手 · " + sim.DefenderPlan;
+            for (int i = 0; i < planButtons.Length; i++)
             {
-                var b=planButtons[i];
-                var order=(FieldPlan)i;
-                bool supported=sim.CanPlan(order);
-                if(b.enabledSelf!=supported)b.SetEnabled(supported);
-                bool selected=sim.PlayerAiAutoControl && sim.RequestedPlan==order;
-                b.style.backgroundColor=selected?(Color)new Color32(126,78,29,255):(Color)new Color32(47,44,36,255);
-                b.style.color=!supported?(Color)new Color32(139,132,115,255):selected?
-                    (Color)new Color32(255,242,191,255):(Color)new Color32(235,217,186,255);
-                SetBorder(b,1,selected?(Color)new Color32(255,203,101,255):(Color)new Color32(108,87,53,255));
+                var order = (FieldPlan)i;
+                planButtons[i].State(sim.PlayerAiAutoControl && sim.RequestedPlan == order, sim.CanPlan(order));
             }
-            routeBtn.text=routeMode switch { RouteMode.Off=>"路线 · 关",RouteMode.Always=>"路线 · 常显",_=>"路线 · 自动" };
+            routeBtn.Control.text = routeMode switch { RouteMode.Off => "路线 · 关", RouteMode.Always => "路线 · 常显", _ => "路线 · 自动" };
+            routeBtn.State(routeMode == RouteMode.Always);
         }
 
         // Project the simulation's metre coordinates on the same wrapped
@@ -188,7 +148,7 @@ namespace Orbis.Flat
         void PaintOrders(MeshGenerationContext ctx)
         {
             var pen=ctx.painter2D;
-            var edge=(Color)new Color32(23,24,19,175);
+            var edge=(Color)ShellColors.Alpha(ShellColors.Edge, .72f);
             Vector2 Normal(Vector2 delta)=>new Vector2(-delta.y,delta.x);
             void Line(Vector2 a,Vector2 b,bool dash,Color tint,float w)
             {
@@ -221,10 +181,10 @@ namespace Orbis.Flat
             {
                 var tint=r.Task switch
                 {
-                    FieldTask.Brace or FieldTask.Pin=>(Color)new Color32(139,222,248,228),
-                    FieldTask.Fire=>(Color)new Color32(255,217,160,195),
-                    FieldTask.Reserve=>(Color)new Color32(175,235,198,240),
-                    _=>(Color)new Color32(255,203,94,247)
+                    FieldTask.Brace or FieldTask.Pin=>(Color)ShellColors.Cyan,
+                    FieldTask.Fire=>(Color)ShellColors.Cream,
+                    FieldTask.Reserve=>(Color)ShellColors.Green,
+                    _=>(Color)ShellColors.Gold
                 };
                 float width=r.Selected?4:r.Task==FieldTask.Fire?1.7f:3;
                 if(r.Task is FieldTask.Reserve or FieldTask.Brace)

@@ -17,6 +17,7 @@ namespace EmpireCraft.Core
 
     public sealed class CK3CourtMember
     {
+        public ResidentLikeness? Likeness;
         public int PersonId = -1;
         public string Name = "";
         public string Title = "";
@@ -47,6 +48,7 @@ namespace EmpireCraft.Core
 
     public sealed class CK3CourtEvent
     {
+        public ResidentLikeness? PetitionerLikeness, CounterLikeness;
         public int SequenceId;
         public CK3CourtEventKind Kind;
         public string CategoryBadge = "";
@@ -80,6 +82,8 @@ namespace EmpireCraft.Core
 
     public sealed class CK3CourtSession
     {
+        public int WardrobeEra = 2;
+        public ResidentLikeness? RulerLikeness;
         public int RealmId = -1;
         public string RealmName = "";
         public int CapitalCityId = -1;
@@ -136,6 +140,8 @@ namespace EmpireCraft.Core
                 RealmId = realm.Id,
                 RealmName = realm.Name,
                 CapitalCityId = capital?.Id ?? -1,
+                WardrobeEra = BuildingInteriorBuilder.WardrobeEra(capital),
+                RulerLikeness = ResidentLikeness.Find(world, ruler?.Id ?? -1),
                 CapitalName = capital?.Name ?? realm.Name,
                 ArchitectureFamily = string.IsNullOrEmpty(architectureFamily) ? "Huaxia" : architectureFamily,
                 CultureFamily = string.IsNullOrEmpty(cultureFamily) ? "Huaxia" : cultureFamily,
@@ -149,6 +155,10 @@ namespace EmpireCraft.Core
             session.GuardSeat=capital;
             session.RefreshGuards();
             PopulateCourtRoster(world, realm, capital, ruler, session);
+            foreach (var member in session.RoyalAttendants)
+                member.Likeness = ResidentLikeness.Find(world, member.PersonId);
+            foreach (var member in session.Courtiers)
+                member.Likeness = ResidentLikeness.Find(world, member.PersonId);
             SyncRealmMetrics(world, realm, capital, session);
             session.ActiveEvent = GenerateNextEvent(world, realm, capital, session);
             return session;
@@ -659,6 +669,9 @@ namespace EmpireCraft.Core
                     break;
             }
 
+            // Some events replace the selected courtier with a foreign envoy.
+            if (ev.PetitionerName == pet?.Name) ev.PetitionerLikeness = pet?.Likeness;
+            if (ev.HasCounterPetitioner && ev.CounterName == opp?.Name) ev.CounterLikeness = opp?.Likeness;
             return ev;
         }
 

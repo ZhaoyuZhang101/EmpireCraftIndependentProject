@@ -189,6 +189,15 @@ namespace Orbis.Flat
             var panel=root.Q("ck3MapNumericalBattlePanel");
             Check(panel!=null && panel.worldBound.xMin>root.worldBound.center.x &&
                 panel.worldBound.yMax<root.worldBound.yMax-180,"battle report covers centre or minimap");
+            foreach(int page in new[]{1,2,0})
+            {
+                // Each tab repaints the scroll content. Always select the current row.
+                var tabs=panel.Q("field-report-tabs");
+                Check(tabs!=null && tabs.childCount==3,"missing strategic report tabs");
+                PressSound(tabs[page]);
+                await Frames(4);
+                Check(panel.Q("field-report-page-"+page)?.panel!=null,"battle report tab "+page);
+            }
             await Frames(5);
             int day=sim.BattleDay;
             PressSound(root.Q<Button>("field-inspect"));
@@ -247,6 +256,9 @@ namespace Orbis.Flat
             {
                 if(root.Q("field-drill-"+lesson)==null)app.OpenExerciseMenuForTest(site.City.Realm);
                 await Frames(12);
+                var forces=root.Q("military-forces");
+                Check(forces?.Q("military-realm")?.panel!=null &&
+                    forces.Contains(root.Q("field-drill-"+lesson)), "exercise outside military archive "+lesson);
                 if(lesson==RtsFieldExercise.Spears)await CaptureSoundPage("exercise-menu");
                 await Frames(5);
                 PressSound(root.Q("field-drill-"+lesson));
@@ -290,6 +302,16 @@ namespace Orbis.Flat
                     Check(root.Q("battle-routes").resolvedStyle.display==DisplayStyle.Flex,"missing plan preview");
                     if(lesson==RtsFieldExercise.Combined)
                     {
+                        var header=root.Q("rtsBattleBanner");
+                        var facts=root.Q("field-statistics");
+                        foreach(bool show in new[]{true,false})
+                        {
+                            PressSound(root.Q<Button>("field-stats"));
+                            await Frames(4);
+                            Check((facts.resolvedStyle.display==DisplayStyle.Flex)==show,"battle facts toggle");
+                            if(show)Check(header.worldBound.yMax<=facts.worldBound.yMin &&
+                                facts.worldBound.yMax<=bar.worldBound.yMin,"battle facts overlap commands");
+                        }
                         var initial=sim.Units.Select(u=>(u.X,u.Z,u.Hp)).ToArray();
                         foreach(var choice in new[]{FieldPlan.LeftHook,FieldPlan.CentrePush,FieldPlan.Counter,FieldPlan.RightHook,FieldPlan.Automatic})
                         {
@@ -403,8 +425,35 @@ namespace Orbis.Flat
             await Frames(5);
             var root=app.GetComponentInChildren<UIDocument>().rootVisualElement;
             Check(root.Q("ecDesk")?.resolvedStyle.display==DisplayStyle.None,"terrain desk covers field controls");
+            var console=root.Q("rtsBottomCenterConsole");
+            var orders=root.Q("field-doctrine");
+            Check(console.resolvedStyle.display==DisplayStyle.Flex &&
+                (orders.resolvedStyle.display==DisplayStyle.None || orders.worldBound.yMax<=console.worldBound.yMin),
+                "formation toolbar covers selected regiment");
+            Color32 Standard(string name) => root.Q(name).resolvedStyle.backgroundColor;
+            var friendlyFlag=Standard("field-attacker-flag");
+            var enemyFlag=Standard("field-defender-flag");
+            Check(friendlyFlag.Equals(BattleArtAtlas.StandardInk(0)) && enemyFlag.Equals(BattleArtAtlas.StandardInk(1))
+                && !friendlyFlag.Equals(enemyFlag) && Standard("field-unit-flag").Equals(friendlyFlag),
+                "selected regiment and field standards disagree");
             await CaptureSoundPage("field-controls");
             await Frames(4);
+            var portraitButton=root.Q<Button>("field-portrait-view");
+            bool inspect=unit.EeSpec!=null ? !EeBattlefieldModels.UsesVehicleOrShipMesh(unit.EeSpec)
+                : unit.IsFirearmInfantry || unit.IsFirearmCavalry;
+            Check(portraitButton!=null && (portraitButton.parent.resolvedStyle.display==DisplayStyle.Flex)==inspect,
+                "wrong portrait action for "+unit.Name);
+            if(inspect)
+            {
+                var before=portraitButton.text;
+                PressSound(portraitButton);
+                await Frames(4);
+                Check(portraitButton.text!=before && battle.SelectedUnitId==unit.UnitId && battle.Paused,
+                    "portrait action changed selection or battle clock");
+                PressSound(portraitButton);
+                await Frames(4);
+                Check(portraitButton.text==before && battle.SelectedUnitId==unit.UnitId,"portrait did not return");
+            }
             foreach(var item in new (string label,RtsTacticalOrder? order)[]{
                 ("坚守",RtsTacticalOrder.Hold),("出击",RtsTacticalOrder.Charge),
                 ("回撤",RtsTacticalOrder.Recall),("归队",null),("坚守",RtsTacticalOrder.Hold)})
@@ -420,6 +469,11 @@ namespace Orbis.Flat
             battle.SelectedUnitId=enemy.UnitId;
             await Frames(4);
             Check(root.Q<Button>("field-order-坚守")==null,"enemy exposed player commands");
+            Check(Standard("field-unit-flag").Equals(enemyFlag),"opposing standard did not change");
+            PressSound(root.Q<Button>("field-deselect"));
+            await Frames(4);
+            Check(battle.SelectedUnitId<0 && console.resolvedStyle.display==DisplayStyle.None,
+                "regiment controls still open after clearing selection");
             Report("COMMAND player="+unit.UnitId+" enemy="+enemy.UnitId+" hold charge recall release AI and enemy lock passed");
             // Do not carry the preceding button confirmation into the next sound capture.
             await Frames(14);

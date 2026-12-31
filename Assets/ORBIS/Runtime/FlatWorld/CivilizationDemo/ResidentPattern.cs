@@ -18,7 +18,7 @@ namespace Orbis.Flat
         readonly List<Vector3> normals;
         readonly List<Vector4> parts, cloth;
         readonly List<int> indices;
-        readonly bool close, female, service, mounted;
+        readonly bool close, female, service, mounted, studio;
         readonly int profile, shape;
         readonly Culture culture;
 
@@ -27,25 +27,33 @@ namespace Orbis.Flat
         internal readonly int[] Faces;
 
         internal ResidentPattern(string family,int look,bool detailed,bool uniform=false,bool riding=false,
-            EeUnitId regiment=EeUnitId.IronSwordsman,bool freeHands=false)
+            EeUnitId regiment=EeUnitId.IronSwordsman,bool freeHands=false,bool portrait=false)
         {
             close=detailed;
+            studio=portrait && detailed && !uniform;
             shape=look/2;
             female=(look&1)!=0;
             service=uniform;
             mounted=riding;
             culture=TownArchitecture.StyleOf(family);
-            profile=(int)culture+(female?32:0)+(uniform?64+128*shape:0);
+            profile=(int)culture+(female?32:0)+(uniform?64:0)+128*shape;
             if(service)Commission(regiment);
-            int reserve=uniform?(riding?8400:regiment is EeUnitId.IronSwordsman or EeUnitId.BronzeSpearman?6100:5250):
-                close?2100:440;
+            // Portrait locks and segmented helmets add many split normals.
+            // Reserve by vertex count as well as faces to avoid growing four lists in step.
+            int reserve=!uniform ? (studio?8350:close?3000:900) : riding ? 7800 : regiment switch
+            {
+                EeUnitId.IronSwordsman or EeUnitId.BronzeSpearman => 6500,
+                EeUnitId.CopperAxeman or EeUnitId.SteelPikeman or EeUnitId.HeavyCrossbow => 5900,
+                _ => 5250
+            };
+            int triangles=uniform ? (riding?12000:8700) : studio?15200:close?5350:1500;
             points=new List<Vector3>(reserve); normals=new List<Vector3>(reserve);
             parts=new List<Vector4>(reserve); cloth=new List<Vector4>(reserve);
-            indices=new List<int>(reserve*6);
+            indices=new List<int>(triangles*3);
 
             Torso(Trousers());
             Portrait();
-            if(!service){Coattails();Headwear();Basket();}
+            if(!service){Coattails();Sash();Headwear();Basket();DressLayers();}
             else FieldDress(freeHands);
 
             Points=points.ToArray();
@@ -66,11 +74,11 @@ namespace Orbis.Flat
         // The last coordinate is an exact integer. Low 8 bits are the mix,
         // upper bits the neighbouring transform, including mounted offsets.
         int Bone(int handle)=>!mounted||handle>=283?handle:handle>=242?280+handle-242:245+handle;
-        int Point(Vector3 p,int joint,int kind,int dye,Vector3 uv,int other=0,float mix=0)
+        int Point(Vector3 p,int joint,int kind,int dye,Vector3 uv,int other=0,float mix=0,int piece=0)
         {
             int index=points.Count;
             points.Add(p); normals.Add(Vector3.zero);
-            parts.Add(new Vector4(Bone(joint),dye,kind<24?dye:profile,kind));
+            parts.Add(new Vector4(Bone(joint),dye,kind<24?dye:profile+(piece<<9),kind));
             int secondary=mix>0 ? (Bone(other)<<8)+Mathf.Clamp(Mathf.RoundToInt(mix*255),1,255) : 0;
             cloth.Add(new Vector4(uv.x,uv.y,uv.z,secondary));
             return index;
@@ -128,7 +136,7 @@ namespace Orbis.Flat
         // torso and arms form a single manifold, even during a seated pose.
         int[] Trousers()
         {
-            int outer=close?8:4,inner=close?4:2;
+            int outer=close?(service?8:6):4,inner=outer/2;
             int count=outer+inner;
             var waist=new int[outer*2];
             var saddle=new int[inner+1];
@@ -148,8 +156,8 @@ namespace Orbis.Flat
                 float width=female?.96f:1f;
                 // Fuller breeches gather above the boot. Keep the original
                 // knee, ankle and seated inner seam in the atlas bind space.
-                float fullness=!service?0:modern?.23f:early?.094f:light?.126f:.185f;
-                Shoes(close?10:6,side,foot,ankleX,ankleZ);
+                float fullness=!service?(shape==1?.035f:shape==2?.14f:.085f):modern?.23f:early?.094f:light?.126f:.185f;
+                Shoes(close?(service?10:8):6,side,foot,ankleX,ankleZ);
                 int[] leg=null;
                 void Row(float t,float w,float d,int joint,int other=0,float weight=0)
                 {
@@ -165,7 +173,7 @@ namespace Orbis.Flat
                 if(close)
                 {
                     Row(.17f,.055f,.057f,shin+2);
-                    Row(.24f,.052f,.058f,shin+2);
+                    if(service)Row(.24f,.052f,.058f,shin+2);
                 }
                 Row(.61f,.061f,.069f,shin+1);
                 if(close)Row(.87f,.057f,.059f,shin,thigh+2,.09f);
@@ -178,7 +186,7 @@ namespace Orbis.Flat
                 }
                 else if(close)Row(1.12f,.065f,.070f,thigh+2,shin,.08f);
                 Row(1.46f,.076f,.085f,thigh+1);
-                if(close)Row(1.63f,.079f,.093f,thigh,20,.09f);
+                if(service && close)Row(1.63f,.079f,.093f,thigh,20,.09f);
                 var join=new int[count];
                 int offset=close?1:0;
                 for(int j=0;j<=inner;j++)join[(count-side*(offset+j))%count]=saddle[j];
@@ -234,21 +242,30 @@ namespace Orbis.Flat
             float build=service?(female?.991f:1.055f):female?.905f:.974f;
             void Level(float y,float w,float depth,float centre,int joint,int other=0,float mix=0)
             {
+                if(!service && y>=1.014f && y<=1.104f)
+                {
+                    // Blouse over the belt, then taper back in under the ribs.
+                    float ease=y<1.03f?.978f:y<1.08f?1.096f:1.034f;
+                    w*=ease; depth*=ease;
+                }
                 row=Band(n,joint,Suit,6,Centre,y,centre,w,depth,other,mix,.12f,row);
             }
-            Level(.912f,female?.169f:.161f,.121f,-.004f,20);
+            // An octagonal hip can poke through the flatter chord of a
+            // ten-sided street skirt at full stride. Ease the lining only.
+            float hip=close?1:.921f;
+            Level(.912f,(female?.169f:.161f)*hip,.121f*hip,-.004f,20);
             if(close)Level(.977f,.151f*build,.111f,-.007f,20,19,.32f);
             Level(1.014f,.145f*build,.108f,-.005f,20,19,.69f);
             if(close)
             {
-                Level(1.027f,.147f*build,.111f,-.005f,19);
+                if(service)Level(1.027f,.147f*build,.111f,-.005f,19);
                 Level(1.057f,.141f*build,.106f,-.006f,19);
             }
             Level(1.104f,.142f*build,.107f,-.005f,19,18,.17f);
 
             // Open an armhole on either side. Each edge is reused by the
             // sleeve cap; the underarm bends with the ribs, not a shoulder pad.
-            int steps=close?4:2;
+            int steps=close?(service?4:3):2;
             int[][] rows=new int[steps+1][];
             for(int j=0;j<=steps;j++)
             {
@@ -293,14 +310,32 @@ namespace Orbis.Flat
             {
                 // Two narrow rows form an actual turned collar. Its point
                 // or standing band is cut after the resident is dressed.
-                Level(1.420f,.071f*build,.064f,-.006f,18,242,.16f);
+                if(service)Level(1.420f,.071f*build,.064f,-.006f,18,242,.16f);
                 Level(1.428f,.062f*build,.057f,-.006f,18,242,.20f);
             }
             // A folded standing collar meets the neck at the same animated row.
             row=Band(n,18,Neck,2,Centre,1.430f,-.006f,.051f*build,.050f,242,.24f,.03f,row);
-            row=Band(n,242,Neck,2,Centre,1.470f,-.006f,.049f*build,.049f,18,.23f,.03f,row);
-            row=Band(n,242,Neck,2,Centre,1.518f,-.003f,.056f,.059f,previous:row);
+            row=Band(n,242,Neck,2,Centre,1.470f,-.009f,.045f*build,.045f,18,.23f,.03f,row);
+            row=Band(n,242,Neck,2,Centre,1.518f,-.005f,.051f,.051f,previous:row);
             Close(row,true);
+        }
+
+        // Each finger curls under the palm on the same grip joint. The
+        // index sits higher, with a shorter little finger at the trailing edge.
+        void CurledFingers(int side,int hand,float grip)
+        {
+            for(int i=0;i<4;i++)
+            {
+                float z=.041f-.018f*i;
+                float y=.698f+(i==0?.004f:i==1?0:i==2?.002f:.009f);
+                float width=i==3?.0087f:.0102f;
+                var row=Band(4,hand,Skin,2,grip-side*.012f,y,z,.008f,width*.72f);
+                Close(row,false);
+                row=Band(4,hand,Skin,2,grip-side*.004f,y+.008f,z,.020f,width,corner:.27f,previous:row);
+                row=Band(4,hand,Skin,2,grip+side*.008f,y+.023f,z,.017f,width*1.04f,corner:.24f,previous:row);
+                row=Band(4,hand,Skin,2,grip+side*.007f,.751f,z,.011f,width*.8f,previous:row);
+                Close(row,true);
+            }
         }
 
         void Arm(int side,int[] opening)
@@ -316,12 +351,13 @@ namespace Orbis.Flat
             if(service)row=FieldHand(side,hand,fore+1,grip,n);
             else
             {
-                row=Band(n,hand,Skin,2,grip-side*.010f,.701f,.006f,.017f,.029f);
+                row=close ? Band(n,hand,Skin,2,grip+side*.005f,.719f,.012f,.016f,.030f) :
+                    Band(n,hand,Skin,2,grip-side*.010f,.701f,.006f,.017f,.029f);
                 Close(row,false);
                 if(close)
                 {
-                    row=Band(n,hand,Skin,2,grip-side*.003f,.718f,.010f,.025f,.037f,corner:.25f,previous:row);
-                    row=Band(n,hand,Skin,2,grip-side*.002f,.734f,.011f,.027f,.040f,corner:.38f,previous:row);
+                    CurledFingers(side,hand,grip);
+                    row=Band(n,hand,Skin,2,grip+side*.001f,.734f,.011f,.025f,.039f,corner:.38f,previous:row);
                     row=Band(n,hand,Skin,2,grip,.750f,.014f,.028f,.042f,corner:.34f,previous:row);
                     // Palm, curled knuckles and an opposed thumb. The handle of
                     // a mallet or umbrella stays at the original palm socket.
@@ -339,6 +375,14 @@ namespace Orbis.Flat
                 float f=Mathf.Clamp01((y-.771f)/.317f);
                 float g=Mathf.Clamp01((y-1.088f)/.294f);
                 float x=Mathf.Lerp(grip,elbow,f)+(shoulder-elbow)*g;
+                // The forearm swells below the elbow. Keep the inner crook
+                // narrow so it folds cleanly when holding produce or tools.
+                if(!service && y>.9f && y<1.21f)
+                {
+                    float ease=y<1.03f?1.07f:y<1.08f?.99f:y<1.12f?.94f:1.07f;
+                    rx*=ease;
+                    rz*=ease;
+                }
                 row=Band(n,joint,Sleeve,6,x,y,.014f-.026f*f,rx*scale,rz*scale,other,t,.08f,row);
             }
             SleeveRow(.828f,.028f,.034f,fore+1,hand,.10f);
@@ -348,9 +392,9 @@ namespace Orbis.Flat
                 SleeveRow(.914f,.040f,.043f,fore+1);
             }
             SleeveRow(1.008f,.051f,.056f,fore);
-            if(close)SleeveRow(1.055f,.045f,.048f,fore,arm+1,.18f);
+            if(close && service)SleeveRow(1.055f,.045f,.048f,fore,arm+1,.18f);
             SleeveRow(1.088f,.046f,.049f,fore,arm+1,.52f);
-            if(close)SleeveRow(1.135f,.050f,.054f,arm+1,fore,.08f);
+            if(close && service)SleeveRow(1.135f,.050f,.054f,arm+1,fore,.08f);
             if(service)
             {
                 SleeveRow(1.156f,.055f,.061f,arm+1);
@@ -395,27 +439,57 @@ namespace Orbis.Flat
         {
             int n=close?20:10,steps=close?6:4;
             int[] prev=null;
-            for(int j=0;j<=steps;j++)
+            // Turn the final edge under the outer skirt. The lining
+            // shares the bottom ring, including its thigh influences.
+            for(int j=0;j<=steps+1;j++)
             {
-                float t=j==0?0:.088f+.912f*(j-1)/(steps-1);
+                bool lining=j>steps;
+                float t=lining?1:j==0?0:.088f+.912f*(j-1)/(steps-1);
                 var row=new int[n];
                 for(int i=0;i<n;i++)
                 {
                     float a=Tau*i/n,s=Mathf.Sin(a),c=Mathf.Cos(a);
                     float w=Mathf.Lerp(.155f,.234f,t),d=Mathf.Lerp(.117f,.172f,t);
-                    var p=new Vector3(Centre+w*Ease(s,.27f),1.022f-t*.543f,
-                        Mathf.Lerp(-.006f,.095f,t)+d*Ease(c,.27f));
-                    row[i]=Point(p,20,34,6,new Vector3(s,t,c));
+                    float turn=lining?.014f:0;
+                    var p=new Vector3(Centre+(w-turn)*Ease(s,.27f),1.022f-t*.543f+turn,
+                        Mathf.Lerp(-.006f,.095f,t)+(d-turn)*Ease(c,.27f));
+                    row[i]=Point(p,20,34,6,new Vector3(s,t,c),piece:lining?2:0);
                 }
                 if(prev!=null)Join(row,prev);
                 prev=row;
             }
         }
 
+        // A folded strip between the hip and waist joints. Its two tucked
+        // edges run back into the tunic. Pattern 39 uses normalized height
+        // so the same fastening can be fitted to narrow and wide belts.
+        void Sash()
+        {
+            int count=close?14:10;
+            int[] previous=null;
+            for(int j=0;j<5;j++)
+            {
+                if(!close && j==2)continue;
+                float t=j==0?0:j==1?.09f:j==2?.49f:j==3?.91f:1;
+                float lip=j==0 || j==4?-.028f:j==2?-.003f:0;
+                float w=.169f+lip,d=.134f+lip;
+                var row=new int[count];
+                for(int i=0;i<count;i++)
+                {
+                    float a=Tau*i/count,s=Mathf.Sin(a),c=Mathf.Cos(a);
+                    float y=.978f+.086f*t;
+                    var at=new Vector3(Centre+Ease(s,.16f)*w,y,-.006f+Ease(c,.16f)*d);
+                    row[i]=Point(at,20,39,6,new Vector3(s,t,c),19,Mathf.Clamp01(.34f+t*.80f));
+                }
+                if(previous!=null)Join(previous,row);
+                previous=row;
+            }
+        }
+
         void Basket()
         {
             // Visibility bit 1, independent of the hat, pose and occupation.
-            int n=close?10:6;
+            int n=6;
             var row=Band(n,32,19,10,.335f,.470f,.018f,.082f,.076f);
             Close(row,false);
             row=Band(n,32,19,10,.335f,.625f,.018f,.121f,.101f,previous:row);

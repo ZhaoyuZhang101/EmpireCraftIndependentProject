@@ -27,7 +27,7 @@ namespace Orbis.Flat
         static readonly Dictionary<(int, int, bool), Mesh> modernBuildings = new Dictionary<(int, int, bool), Mesh>();
         static readonly Mesh[] modernVehicles = new Mesh[9];
         static Mesh trainStationMeshRight, trainStationMeshLeft;
-        static Mesh modernCraneBaseMesh, modernCraneBoomMesh, workerHelmetMesh;
+        static Mesh modernCraneBaseMesh, modernCraneBoomMesh;
 
         /// <summary>Kinds that keep their historic form as protected heritage landmarks inside a modern city.</summary>
         internal static bool IsHeritageKind(TownBuildingKind kind) =>
@@ -1312,19 +1312,6 @@ namespace Orbis.Flat
                 modernCraneBoomMesh = a.Finish("Modern tower crane slewing boom");
             }
             return Instance(parent, "塔吊吊臂", modernCraneBoomMesh);
-        }
-
-        /// <summary>Bright yellow construction safety hard-hat attached to active modern construction workers.</summary>
-        internal static GameObject WorkerHardHatObject(Transform parent)
-        {
-            if (!workerHelmetMesh)
-            {
-                var a = new Form(false);
-                a.Box(0f, 0f, 0f, .30f, .14f, .32f, 0xf5c024);
-                a.Box(0f, -.03f, .06f, .34f, .04f, .38f, 0xe0a814);
-                workerHelmetMesh = a.Finish("Construction worker hard hat");
-            }
-            return Instance(parent, "安全帽", workerHelmetMesh);
         }
 
         static void Wheels(Form a, float halfTrack, float[] zs, float r)

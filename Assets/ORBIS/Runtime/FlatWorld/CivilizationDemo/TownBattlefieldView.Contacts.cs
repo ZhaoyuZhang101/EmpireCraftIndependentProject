@@ -7,18 +7,6 @@ namespace Orbis.Flat
     {
         long contactCursor, poseCursor;
 
-        Color RegimentalColour(RtsUnit unit)
-        {
-            uint rgb=unit.TeamRgb;
-            var ink=new Color(((rgb>>16)&255)/255f,((rgb>>8)&255)/255f,(rgb&255)/255f);
-            var trim=unit.Side==0 ? new Color(.14f,.45f,.82f) : new Color(.84f,.22f,.12f);
-            // Preserve the heraldic colour on the flag while reserving cool and
-            // warm facings for the two armies, including civil wars.
-            var colour=Color.Lerp(ink,trim,.75f);
-            colour.a=.84f;
-            return colour;
-        }
-
         // Drop one representative at a time between formation tiers.
         // Contact targeting and placement must agree on which files exist.
         static int SurvivingModels(RegimentVisual group,RtsUnit unit,RtsFormationSpec layout)
@@ -53,6 +41,14 @@ namespace Orbis.Flat
         void AlignFront(RegimentVisual rv,RtsUnit u,int slot,Vector2 forward,Vector2 right,ref Vector2 place,ref float turn)
         {
             if (rv.ContactDepth<=0) return;
+            // Give ground as a block on impact. Flattening the perimeter
+            // into ranks would turn both side faces away from incoming horses.
+            if (u.Formation==RtsFormation.Square)
+            {
+                float extent=RtsFormationSpec.SquareExtent(u.VisualModels);
+                place-=forward*(rv.ContactDepth*Mathf.Max(0,extent+.74f-rv.ForwardGap*.5f));
+                return;
+            }
             int row=slot/rv.FrontFiles, col=slot%rv.FrontFiles;
             int width=Mathf.Min(rv.FrontFiles,u.VisualModels-row*rv.FrontFiles);
             float offset=(col-(width-1)*.5f)*rv.FileSpacing;
@@ -256,12 +252,18 @@ namespace Orbis.Flat
                     }
                     if (ev.Kind!=BattleContactKind.Impact) continue;
                     bool water=IsOverWater(ev.X);
+                    if(ev.Projectile==RtsProjectileKind.Arrow) LodgeArrows(ev);
                     bool heavy=ev.Projectile is RtsProjectileKind.Cannonball or RtsProjectileKind.ArtilleryShell or
                         RtsProjectileKind.ExplosiveShell or RtsProjectileKind.Torpedo or RtsProjectileKind.AirBomb or
                         RtsProjectileKind.GuidedMissile or RtsProjectileKind.CanisterShot;
                     if (heavy || SiegeThrower(ev.Source))
                     {
-                        if(!water)StampWear(new Vector2(ev.X,ev.Z),2.55f,220f,true);
+                        if(!water)
+                        {
+                            // Stone shot cuts a divot without burning the grass.
+                            bool stone=SiegeThrower(ev.Source);
+                            StampWear(new Vector2(ev.X,ev.Z),stone?1.52f:2.55f,220f,impact:true,scorch:!stone);
+                        }
                         var cue=water ? WorldCue.WaterHit : SiegeThrower(ev.Source) ? WorldCue.StoneHit : WorldCue.Detonation;
                         if (audible) WorldSound.AtSurface(camera,cue,ground,water?.46f:.44f);
                         if (!SiegeThrower(ev.Source))

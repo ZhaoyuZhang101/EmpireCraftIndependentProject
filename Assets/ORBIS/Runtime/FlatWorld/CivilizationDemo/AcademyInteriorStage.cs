@@ -84,10 +84,11 @@ namespace Orbis.Flat
             uint accent2 = 0xE4D4B4u;
             leftSpeaker = TownArchitecture.CreateStudioCharacter(
                 root.transform, "Speaker_Left_" + script.FirstSpeakerName,
-                fam, 601 + ((script.FirstSpeakerName?.GetHashCode() ?? 1) & 0xfff),
+                fam, 601 + TownArchitecture.StudioNameSeed(script.FirstSpeakerName,1),
                 script.FirstSchoolRgb, accent1,
                 isFemale: false, isChild: false, isMonarch: false, isGuard: false, isScholar: true,
-                guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
+                guardRole: TownGuardRole.Civilian, layer: InteriorLayer, era: script.WardrobeEra,
+                likeness: script.FirstLikeness);
             leftSpeaker.BaseLocalPos = new Vector3(-1.65f, daisTop, 0.95f);
             leftSpeaker.BaseLocalRot = Quaternion.Euler(0f, -58f, 0f);
             leftSpeaker.Root.localPosition = leftSpeaker.BaseLocalPos;
@@ -95,10 +96,11 @@ namespace Orbis.Flat
 
             rightSpeaker = TownArchitecture.CreateStudioCharacter(
                 root.transform, "Speaker_Right_" + script.SecondSpeakerName,
-                fam, 709 + ((script.SecondSpeakerName?.GetHashCode() ?? 2) & 0xfff),
+                fam, 709 + TownArchitecture.StudioNameSeed(script.SecondSpeakerName,2),
                 script.SecondSchoolRgb, accent2,
                 isFemale: false, isChild: false, isMonarch: false, isGuard: false, isScholar: true,
-                guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
+                guardRole: TownGuardRole.Civilian, layer: InteriorLayer, era: script.WardrobeEra,
+                likeness: script.SecondLikeness);
             rightSpeaker.BaseLocalPos = new Vector3(1.65f, daisTop, 0.95f);
             rightSpeaker.BaseLocalRot = Quaternion.Euler(0f, 58f, 0f);
             rightSpeaker.Root.localPosition = rightSpeaker.BaseLocalPos;
@@ -123,7 +125,8 @@ namespace Orbis.Flat
                         var aud = TownArchitecture.CreateStudioCharacter(
                             root.transform, "Audience_" + idx, fam, 900 + idx * 29,
                             robe, 0xC8A460u, isFemale: (idx % 3 == 2), isChild: false, isMonarch: false,
-                            isGuard: false, isScholar: false, guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
+                            isGuard: false, isScholar: false, guardRole: TownGuardRole.Civilian, layer: InteriorLayer,
+                            era: script.WardrobeEra);
                         aud.BaseLocalPos = new Vector3(bx, 0.04f, bz);
                         Vector3 toDais = new Vector3(0f - bx, 0f, 0.95f - bz);
                         float yaw = Mathf.Atan2(-toDais.x, -toDais.z) * Mathf.Rad2Deg;

@@ -224,7 +224,8 @@ namespace Orbis.Flat
                 case "lineage": DrawLineage(w, r, page); return true;
                 case "foreign": DrawForeign(w, r, page); return true;
                 case "culture": DrawCulture(w, r, page); return true;
-                case "domain": case "military": return false;
+                case "military": return DrawMilitary(w, r, page);
+                case "domain": return false;
                 default: DrawSummary(w, r, page, x); return true;
             }
         }

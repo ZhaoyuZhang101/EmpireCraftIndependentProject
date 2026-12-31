@@ -25,6 +25,9 @@ namespace Orbis.Flat
         private bool running;
         private TownProfession profession = TownProfession.Commoner;
         private uint residentSeed;
+        // A street palette variant belongs to the resident, independently
+        // of the face shape. Children's tunics use all three pigment rows.
+        private int residentStyle;
         private int residentEra = -1;
         private float baseHat = -1f;
         private float baseTunic = -1f;
@@ -41,8 +44,23 @@ namespace Orbis.Flat
             if (properties == null) return;
             EndLabour();
             ageClass = Mathf.Clamp(lifeStage, 0, 3);
-            profession = ageClass != 0 ? TownProfession.Child : job;
+            var next=ageClass!=0 ? TownProfession.Child : job;
+            if(studioCrown && profession!=next)ReleaseStudioCrown();
+            profession = next;
             residentEra=era;
+            ApplyLifeLook();
+        }
+
+        // When a city advances without rebuilding its roster, keep the
+        // face, trade and current gait. Remove any temporary labour block
+        // before repacking the resident's base material properties.
+        internal void SetWardrobeEra(int era, int? personId = null, int? modernOverride = null)
+        {
+            int outfit = era == 5 ? modernOverride ?? RegisteredOutfit(personId) : 0;
+            if ((residentEra == era && modernOutfit == outfit) || properties == null) return;
+            EndLabour();
+            residentEra = era;
+            modernOutfit = outfit;
             ApplyLifeLook();
         }
 
@@ -56,25 +74,31 @@ namespace Orbis.Flat
             if (properties == null || body == null) return;
             var look = properties.GetVector(LookId);
             if (baseHat < 0f) { baseHat = Mathf.Repeat(look.w, 10f); baseTunic = look.z; }
-            int row = GarmentRow(profession, AppearanceIndex);
+            int row = GarmentRow(profession, residentStyle);
             look.z = row >= 0 ? row : baseTunic;
             float hat = ProfessionHat(profession, baseHat);
-            // Modern metropolis wardrobe: shirts, hoodies, jackets & trousers (encoded in the tens of look.y), bare-headed.
+            // Modern outfit occupies the tens of look.y. Civilian hats still
+            // use the same visibility and coverage bits as the street crowd.
             bool civilian=GuardRole==TownGuardRole.Civilian;
             look.y = FacialHair(residentSeed,IsFemale,ageClass) + (civilian?modernOutfit*10f:0);
-            if (!civilian || modernOutfit > 0) hat = 0f;
+            if (!civilian)
+            {
+                hat=0;
+                if(studioCrown)ReleaseStudioCrown();
+            }
             if(residentEra>=0 && civilian)
             {
                 int era=fieldEra>=0 ? fieldEra : modernOutfit>0 && residentEra<4 ? 5 : residentEra;
-                if(modernOutfit==0)
-                    hat=OutdoorHat(TownArchitecture.StyleOf(cultureFamily),profession,residentSeed,era,hat);
-                bool covered=hat==1;
+                hat=OutdoorHat(TownArchitecture.StyleOf(cultureFamily),profession,residentSeed,era,hat);
+                if(studioCrown)hat=0;
+                bool covered=hat==1 || studioCrown;
                 look.z=TailoringTicket(look.z,residentSeed,profession,IsFemale,era,covered);
             }
             int code = ageClass + (running ? 4 : 0);
             look.w = hat + code * 10f;
             properties.SetVector(LookId, look);
             body.SetPropertyBlock(properties);
+            if(studioCrown)studioCrown.SetPropertyBlock(properties);
         }
 
         private int modernOutfit;
@@ -90,6 +114,15 @@ namespace Orbis.Flat
         }
 
         internal const int ModernOutfitCount = 8;
+
+        // Standalone builders use the same scalp, joint and hat cut as the
+        // street crowd. The modern workwear palette includes reflective tape.
+        internal void SetConstructionEra(int era)
+        {
+            if (profession != TownProfession.Mason || ageClass != 0)
+                SetLife(TownProfession.Mason, 0, era);
+            SetWardrobeEra(era, modernOverride: 8);
+        }
 
         /// <summary>
         /// Contemporary wardrobe chosen by trade: office shirts for merchants/scholars/doctors, hi-vis workwear for builders,
@@ -114,7 +147,18 @@ namespace Orbis.Flat
         // dependence on animation phase, hour, crowd index or rainfall.
         static float OutdoorHat(TownArchitecture.CultureStyle region,TownProfession job,uint identity,int era,float fallback)
         {
-            if(era<1 || era>3 || job is not (TownProfession.Commoner or TownProfession.Merchant
+            if(era>=4)
+            {
+                if(job is TownProfession.Farmer or TownProfession.Fisher or TownProfession.Mason or
+                    TownProfession.Carpenter or TownProfession.Stonecutter or TownProfession.Woodcutter)
+                    return 1f;
+                if(job is not (TownProfession.Commoner or TownProfession.Porter or TownProfession.Apprentice))
+                    return 0f;
+                int chance=region==TownArchitecture.CultureStyle.WinterCamp?8:
+                    job==TownProfession.Porter?5:era==4?4:2;
+                return (int)(TownCrowdResident.Hash(identity^0xa8ba44c1u)%10)<chance?1f:0f;
+            }
+            if(era<1 || job is not (TownProfession.Commoner or TownProfession.Merchant
                 or TownProfession.Weaver or TownProfession.Scholar)) return fallback;
             int rate=region switch
             {

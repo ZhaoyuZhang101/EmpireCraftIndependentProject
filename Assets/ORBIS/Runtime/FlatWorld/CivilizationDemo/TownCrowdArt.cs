@@ -17,8 +17,17 @@ namespace Orbis.Flat
             return actor;
         }
 
-        static int EverydayOutfit(TownCrowdResident worker)=>ModernOutfitFor(worker.Profession,
-            (worker.Record?.Id ?? (int)(worker.Appearance%1000000))*31+worker.Style);
+        // A street employee and their studio counterpart have different
+        // renderers. Both use the roster identity, including for an artisan
+        // without an entry in EmpireWorld.People.
+        static int EverydayOutfit(TownProfession job,int? id,uint appearance,int style) =>
+            ModernOutfitFor(job,unchecked((id ?? (int)(appearance%1000000))*31+style));
+
+        static int EverydayOutfit(TownCrowdResident worker) =>
+            EverydayOutfit(worker.Profession,worker.Record?.Id,worker.Appearance,worker.Style);
+
+        internal int RegisteredOutfit(int? personId) =>
+            EverydayOutfit(Profession,personId,residentSeed,residentStyle);
 
         int fieldEra=-1;
         internal void SetFieldEra(TownCrowdResident worker,int era)
@@ -202,7 +211,17 @@ namespace Orbis.Flat
                     look=fieldMember.properties.GetVector(LookId);
                     hat=Mathf.Repeat(look.w,10f);
                 }
-                else if (Modern)
+                // Match the sash to a fitted jacket. Distant pedestrians keep
+                // the same jacket when the separate street props fade out.
+                else if(Modern && person.IsRoyal && person.AgeClass==0 &&
+                    job is LabourCycle.None or LabourCycle.Converse)
+                {
+                    look.y=Mathf.Repeat(look.y,10f)+50f+100f*(int)ResidentUniform.Formal;
+                    hat=0;
+                }
+                // A paved industrial street can already use modern transit
+                // props. Keep period dyes on its residents outside a shift.
+                else if (Modern && (RainEra != 4 || uniform != 0 || uniformCut != 0))
                 {
                     // Contemporary street wardrobe; carried loads read as shopping bags.
                     // The shift uniform is a presentation role. Never replace
@@ -217,7 +236,7 @@ namespace Orbis.Flat
                 int era=fieldMember?.fieldEra ?? (Modern && RainEra<4 ? 5 : RainEra);
                 if(person.AgeClass==0 && !special && fieldMember==null)
                 {
-                    if(!Modern)hat=OutdoorHat(streetRegion,person.Profession,person.Appearance,era,hat);
+                    hat=OutdoorHat(streetRegion,person.Profession,person.Appearance,era,hat);
                     look.y+=100*(int)uniformCut;
                     if(cap)hat=0;
                 }
@@ -232,18 +251,22 @@ namespace Orbis.Flat
                 if(indoor || rain || seated || job==LabourCycle.Rest || uniform!=0)hat=0;
                 if(person.HasBasket && job==LabourCycle.None && !indoor && (!rain || mantle))hat+=2;
                 bool headwear=(hat==1 || hat==3) ||
-                    mantle || !Modern && (person.IsRoyal || person.IsOfficial)
+                    mantle || regalia && !Modern && (person.IsRoyal || person.IsOfficial)
                     || cap || job==LabourCycle.Rest;
-                bool outer=mantle || regalia || job==LabourCycle.Rest;
+                // Only a rain cape, pack or resting pose stows every dress
+                // layer. The court mantle covers just the front and shoulders.
+                bool royalDress=regalia && person.IsRoyal && !mantle;
+                bool outer=mantle || regalia && !person.IsRoyal && !person.IsOfficial || job==LabourCycle.Rest;
                 look.z=TailoringTicket(look.z,person,era,headwear,outer,seated);
-                look.w = PackLookW(hat, person.AgeClass, !indoor && person.Running);
+                bool running=!indoor && person.Running;
+                look.w=PackLookW(hat,person.AgeClass,running)+(royalDress ? CourtDressFlag : 0);
                 batch.Looks[i] = look;
 #if UNITY_EDITOR
                 if(fieldMember is not null)fieldMember.SubmittedFieldLook=look;
 #endif
                 batch.Matrices[i] = matrix;
                 batch.Ids[i] = (Color)ReadbackColor(slot);
-                if(regalia)Dress(person,matrix,fit,job==LabourCycle.Converse,rain,mantle);
+                if(regalia && !mantle)Dress(person,running ? matrix*RainFit(person,false) : matrix,fit,job==LabourCycle.Converse,rain);
             }
 
             internal void Draw(Camera camera, int layer, Vector3 radial, Vector3 north)

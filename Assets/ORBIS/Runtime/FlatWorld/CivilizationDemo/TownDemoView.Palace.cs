@@ -49,12 +49,13 @@ namespace Orbis.Flat
                 if (occupant != null)
                 {
                     royalActor = HanTownVillager.CreateRecorded(people,Site.City.World,occupant,Site.Family);
+                    royalActor.SetLife(TownProfession.Scholar,
+                        HanTownVillager.AgeClassFor(Site.City.World.AgeOf(occupant)),Town.WardrobeEra);
                     royalActor.name = "宫中 · " + occupant.Name;
                 }
             }
             if (!royalActor) return;
-            int wantOutfit = builtModern ? 1 : 0;
-            if (royalActor.ModernOutfit != wantOutfit) royalActor.SetModernOutfit(wantOutfit);
+            royalActor.SetWardrobeEra(Town.WardrobeEra,modernOverride:1);
             if (running) royalWalk = Mathf.Repeat(royalWalk + Time.deltaTime, 14);
             // Receive visitors outside the gate, crossing the forecourt between audiences.
             float turn = royalWalk < 7 ? Mathf.InverseLerp(3, 6, royalWalk) : 1 - Mathf.InverseLerp(10, 13, royalWalk);

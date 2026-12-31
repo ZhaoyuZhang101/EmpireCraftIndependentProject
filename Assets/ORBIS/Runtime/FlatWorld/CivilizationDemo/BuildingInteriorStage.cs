@@ -113,10 +113,11 @@ namespace Orbis.Flat
                 bool isGuard = occ.Soldier.HasValue;
                 var rig = TownArchitecture.CreateStudioCharacter(
                     root.transform, $"Occ_{i}_{occ.Name}",
-                    cultureFam, occ.Soldier?.Uniform ?? (211 + i * 53 + ((occ.Name?.GetHashCode() ?? i) & 0xfff)),
+                    cultureFam, occ.Soldier?.Uniform ?? (211 + i * 53 + TownArchitecture.StudioNameSeed(occ.Name,i)),
                     occ.RobeRgb, occ.AccentRgb,
                     isFemale: occ.Female, isChild: occ.IsChild, isMonarch: false, isGuard: isGuard, isScholar: false,
-                    guardRole: isGuard ? TownGuardRole.Infantry : TownGuardRole.Civilian, layer: InteriorLayer);
+                    guardRole: isGuard ? TownGuardRole.Infantry : TownGuardRole.Civilian, layer: InteriorLayer,
+                    era: snap.WardrobeEra, likeness: occ.Likeness, occupant: occ, settlementKey: snap.SettlementKey);
                 rig.BaseLocalPos = pos;
                 rig.BaseLocalRot = Quaternion.Euler(0f, yaw, 0f);
                 rig.Root.localPosition = pos;

@@ -86,6 +86,10 @@ namespace EmpireCraft.Core
                         ally.Domain!=attacker.Domain || ally.Morale<33f) continue;
                     float cost=Distance(ally,attacker)+(ally.Action==RtsUnitAction.Melee ? 3f : 0f)
                         -(ally.BattleDuty==BattleDuty.Intercept ? 2.5f : 0f);
+                    // Prefer a formed spear screen to a slightly nearer sword
+                    // company, but never pull a distant pike block across the field.
+                    if (attacker.Mounted && ally.EeSpec?.AntiCavalryArmor==true && ally.Cohesion>=48f)
+                        cost-=2f;
                     if (cost<best) { best=cost; escort=ally; }
                 }
             }
@@ -176,6 +180,7 @@ namespace EmpireCraft.Core
             unit.ManualTargetUnitId=-1;
             unit.OrderOverride=order;
             unit.RestoreUntil=0;
+            if(order.HasValue)unit.CycleOutTimer=0;
             unit.PriorityTarget=-1;
             if(order.HasValue) unit.BattleDuty=BattleDuty.Line;
             nextPlan=0;

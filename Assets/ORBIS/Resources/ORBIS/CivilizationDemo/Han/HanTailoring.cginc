@@ -8,6 +8,22 @@
 uint hanTicket(float dye) { return (uint)dye >> 8; }
 uint hanSample(uint ticket) { return max(1u,ticket&31u)-1u; }
 
+// The battlefield and its portrait use identical cloth masks, braid
+// and pigment values before their respective lighting passes.
+half3 hanRegimentalCloth(half3 rgb, float sourceRow, float part, float height, half4 dye)
+{
+    if (dye.a <= 0) return rgb;
+    bool cloth = sourceRow == 6 || part == 41 || part == 24 || part == 34 ||
+        (part == 25 && height > .86);
+    bool band = part == 32 && height > 1.61 && height < 1.67;
+    if (!cloth && !band) return rgb;
+    half fold = clamp(.57h + dot(rgb, half3(.35,.70,.21)), .62h, 1.28h);
+    half3 facing = dye.rgb * fold;
+    if (part == 24 && (abs(height - .95) < .029 || abs(height - 1.34) < .017))
+        facing = lerp(facing, half3(.97,.80,.48), .82h);
+    return lerp(rgb, facing, band ? 1 : dye.a);
+}
+
 // Palette assignment is shared by the studio and the street. Height is
 // a bind-space garment region, never the moving elbow's screen position.
 half3 modernGarment(float outfit, float height)
@@ -24,19 +40,14 @@ half3 modernGarment(float outfit, float height)
     return height < .11 ? shoes : height < .93 ? bottom : top;
 }
 
-float cuffLevel(uint ticket,uint style)
+#include "HanWardrobe.cginc"
+bool hanLongCoat(uint trade,uint era)
 {
-    uint design=hanSample(ticket),era=(ticket>>5)&7u,job=(ticket>>8)&15u;
-    bool work=(job>=1u && job<=7u) || job==10u || job==13u || job==14u;
-    bool light=style==13u || style==15u || style==16u || style==18u || style==19u;
-    if(style==8u && era<4u)return work?.923:.843+.018*(float)(design&3u);
-    float start=era==5u?(.84+.104*(float)(design&3u)):
-        era==4u?.851+.070*(float)(design&3u):
-        era==0u?1.145+.041*(float)(design&3u):
-        era==1u||light?1.024+.047*(float)(design&3u):
-        era==3u?.83+.022*(float)(design&3u):.851+.030*(float)(design&3u);
-    return work?max(start,1.002):start;
+    return (era==2u || era==3u) && (trade==8u || trade==9u || trade==11u || trade==12u);
 }
+
+#include "HanDressLayers.cginc"
+#include "HanHeadwear.cginc"
 
 void fitHanGarment(inout HanVertex v,float4 look)
 {
@@ -50,6 +61,9 @@ void fitHanGarment(inout HanVertex v,float4 look)
     uint era=(ticket>>5)&7u;
     bool onDuty=(profile&64u)!=0u;
     bool covered=(ticket&8192u)!=0u || onDuty;
+    // A royal mantle or sash replaces the placket and shoulder pieces.
+    // Keep this resident’s own cuffs, waist wraps and flowing skirt.
+    bool court=look.w>=80;
     bool outer=(ticket&16384u)!=0u || onDuty;
     float3 p=v.vertex.xyz;
     float y=v.fabric.y;
@@ -66,28 +80,76 @@ void fitHanGarment(inout HanVertex v,float4 look)
         v.vertex.xyz=p;
         return;
     }
+    uint piece=profile>>9;
+    uint modern=((uint)look.y/10u)%10u;
+    // Only the garments and loose hair that falls over a collar need the cut table.
+    uint4 block=0;
+    if(kind==24 || kind==25 || kind==34 || kind==39 ||
+        (!covered && (kind==30 || kind==33 || kind==35 || (kind==29 && woman && cut==4u))))
+        block=hanOutfit(ticket,style,uniformCut,modern);
+    if(kind==39)
+    {
+        if(piece>0u)
+        {
+            if(court && piece!=4u && (uniformCut!=6u || piece==7u)) { v.part.w=-1;return; }
+            hanLayer(v,block,ticket,profile,uniformCut);
+            // The weight of the ceremonial sash flattens the lapel and tie.
+            if(court && (piece==2u || piece==3u || piece==6u))
+                v.vertex.z-=.009*smoothstep(.08,.12,v.vertex.z);
+            return;
+        }
+        // The waist strip is a separate folded surface. Retain the build
+        // offsets from the wardrobe, and tuck it away under coats and uniforms.
+        if(outer || era>=4u || uniformCut!=0u || (ticket&32768u)!=0u)
+        {
+            v.part.w=-1;
+            return;
+        }
+        float t=v.fabric.y,s=v.fabric.x,c=v.fabric.z;
+        bool dress=hanLongCoat((ticket>>8)&15u,era);
+        float height=era==0u?.053:style==1u?.132:dress?.101:.074;
+        p.y+=1.025-.978-height*.5+(height-.086)*t+.006*s+.003*(1-c*c);
+        float raised=(1-smoothstep(.08,.34,abs(s-.297)))*max(0,c);
+        p.z+=.008*raised;
+        v.vertex.xyz=p;
+        return;
+    }
     if(kind==34)
     {
-        bool female=(profile&32u)!=0u;
         bool seated=(ticket&32768u)!=0u;
         uint trade=(ticket>>8)&15u;
-        bool work=trade>=1u && trade<=7u || trade==10u || trade==13u || trade==14u;
+        bool work=hanWork(trade),bib=hanBib(uniformCut,trade,era);
         float s=v.fabric.x,t=v.fabric.y,c=v.fabric.z;
-        bool robes=style==10u || style==12u || style==14u || style==25u;
-        bool formal=trade==8u || trade==9u || trade==11u;
-        float hem=era==0u?.704:era==1u?.644:robes?.46:style<=4u?.585:.674;
-        if(era==3u && !work)hem-=.064;
-        hem+=.056*(float)cut-.011*(float)finish;
-        hem-=female?.132:formal?.075:0;
-        if(work)hem=max(.678,hem);
-        if(era==4u)hem=female?.517+.047*(float)cut:.735+.033*(float)cut;
-        bool skirt=era==5u && female && cut==2u && !work;
-        bool jacket=era==5u && !work && (cut==0u || cut==3u);
-        if(era==5u)hem=skirt?.581+.012*finish:cut==0u?.801:.856;
-        if(uniformCut==1u || uniformCut==2u || uniformCut==3u)
-            hem=uniformCut==1u?.671:uniformCut==2u?.709:.805;
-        if((era==5u && !skirt && !jacket && uniformCut==0u)
-            || uniformCut==4u || uniformCut==5u)v.part.w=-1;
+        bool overlay=piece==1u;
+        float u=s;
+        float3 pattern=float3(.026+hanEase(overlay?u*.86:s,.27)*lerp(.155,.234,t),
+            1.022-.543*t,lerp(-.006,.095,t)+hanEase(c,.27)*lerp(.117,.172,t));
+        bool dressed=hanLongCoat(trade,era) && uniformCut==0u && !outer;
+        bool skirt,jacket;
+        float hem=hanHem(block,ticket,uniformCut,woman,outer,skirt,jacket);
+        bool folded=block.y==1u || block.y==2u || block.y==3u || block.y==4u || block.y==7u;
+        bool split=bib || (era<4u && (folded || block.x==4u || block.x==15u ||
+            (block.y==9u && trade==8u) || cut==4u || trade==9u));
+        if((block.z==0u && !skirt) || uniformCut==4u || uniformCut==5u ||
+            (overlay && (outer || seated || jacket || !split || (uniformCut!=0u && !bib))))
+        {
+            v.part.w=-1;
+            return;
+        }
+        if(overlay)
+        {
+            // Distinct waist seam, fluting and floating leading edge. The
+            // original bind position above controls the body's shape delta.
+            bool cross=block.y==1u || block.y==2u || block.y==4u;
+            bool drape=block.y==7u || block.y==3u;
+            float halfArc=bib?.716:style==1u?.413:cross?.597:drape?.614:block.x==4u?.297:.432;
+            float bias=bib?0:style==1u?.302:cross?.313-.183*t:drape?.301-.637*t:-.044;
+            s=clamp(bias+halfArc*u,-.971,.971);
+            c=sqrt(max(0,1-s*s));
+            float tip=.025+.065*abs(u);
+            float lift=bib?.025+.016*u*u:cross?.037+.048*(1-u):drape?.095+.08*u:tip;
+            hem+=lift*saturate((.96-hem)*1.86);
+        }
         if(outer && !seated)hem=max(hem,.727);
         float cutaway=cut==0u?.026*s:cut==1u?-.023*c:cut==2u?.022*abs(s):cut==3u?.048*pow(abs(c),8):0;
         if(era==0u)
@@ -98,36 +160,77 @@ void fitHanGarment(inout HanVertex v,float4 look)
                 cut==2u?-.074*side:cut==3u?.064*abs(c):.012*c;
             cutaway+=.016*sin(17*s+6*c);
         }
-        if(style==8u && era<4u && !work)hem-=.085;
+        if(style==8u && era<4u && !work)hem-=.047;
         if(era==1u)cutaway+=.029*(1-abs(s))-.023;
         if(uniformCut!=0u)cutaway=0;
         if(era==5u && uniformCut==0u)cutaway=skirt?.006*abs(s):.008*c*c;
-        hem=clamp(hem+cutaway,.381,.946);
-        float upper=era==5u?.989:era==4u?1.003:1.035;
+        if(dressed)cutaway=cutaway*.38+.017*s*s;
+        hem=clamp(hem+cutaway,seated?.284:.245,.942);
+        float upper=era>=4u?.994:1.039;
         float level=lerp(upper,hem,t);
         float low=saturate((.932-level)*2.15);
         float hip=smoothstep(0,.116,upper-level);
         float seam=smoothstep(0,.08,upper-level);
         float fold=sin((cut==2u?24:16)*s+11*c+finish*.7)*(.002+(era==3u?.009:.005)*low)*seam;
+        float pleat=sin(12*s+2*c+finish*.57+t*.69);
+        float fullness=dressed?1:era<4u?.68:skirt?.82:.26;
+        fold+=fullness*.013*pleat*seam*smoothstep(.04,.65,t);
         float seat=smoothstep(0,.087,t);
-        float w=lerp(.106,(female?.146:.154)+.037*hip+low*(.053+.006*finish),seat)+fold;
+        float w=lerp(.106,(woman?.146:.154)+.037*hip+low*(.053+.006*finish),seat)+fold;
         float d=lerp(.072,.127+.038*hip+low*.065,seat)+fold;
         w+=low*(cut==0u?.025:cut==3u?.011:0);
-        float advance=-.005+low*.112;
-        // Straight modern jackets sit against the hip. The wider, flared
-        // historical block would leave a short coat standing away like a tutu.
-        if(jacket && uniformCut==0u && !seated)
+        float advance=-.005+low*.053;
+        // Alternate channels of cloth fall away from the hips. Broad
+        // skirts, straight caftans and short tunics have different sections.
+        float spread=block.w==15u?-.017:block.w==10u?.0:block.x==15u?.041:
+            block.y==8u?-.019:style==1u?-.012:.002;
+        w+=(spread+(woman?.022:0))*low*low;
+        d+=low*low*(spread*.31+.002);
+        d+=.022*smoothstep(.26,.75,low);
+        w+=.016*smoothstep(.28,.77,low);
+        // Soft pleats below the sash. Keep the rolled edge, but reduce
+        // the bell shape of short work tunics and the rigid hip flare.
+        if(!seated && era>=1u && era<4u)
         {
-            w=lerp(.114,(female?.182:.188)+.004*finish,seat)+fold*.34;
-            d=lerp(.076,.134+.008*hip,seat)+fold*.38;
-            advance=.003*hip;
+            w-=hip*(dressed?.008:.015)*(1-.54*low);
+            if(dressed)
+            {
+                w+=.006*t*t;
+                advance-=.019*smoothstep(.59,.88,t);
+            }
+        }
+        // Fit the waist down to the hip before allowing the skirt to
+        // widen. Jacket tails skim the trousers all the way to their hem.
+        float ease=saturate((1.004-level)/.136);
+        float smoothHip=smoothstep(.793,.982,level);
+        // A cropped jacket falls nearly straight off the ribs. Its rear
+        // has enough ease for the leading thigh, including on stairways.
+        float beltWidth=jacket?lerp(woman?.157:.17,.184,ease):lerp(.153,.19,ease);
+        float beltDepth=jacket?lerp(.118,.146,ease):lerp(.117,.139,ease);
+        float fit=jacket?1:smoothHip;
+        w=lerp(w,beltWidth+fold*.37,fit);
+        d=lerp(d,beltDepth+fold*.41,fit);
+        advance=lerp(advance,-.005,fit);
+        if(jacket && block.w==14u)
+        {
+            float hemBand=smoothstep(.72,.952,t);
+            w-=.009*hemBand;
+            d-=.005*hemBand;
+        }
+        float tucked=1-smoothstep(0,.086,t);
+        w-=.025*tucked;
+        d-=.022*tucked;
+        if(overlay)
+        {
+            float outseam=smoothstep(.74,1,abs(u));
+            float facing=.018+.004*cos(9*u-1.7*t)-.006*outseam;
+            float wrap=smoothstep(.025,.163,t);
+            w+=facing*wrap;
+            d+=(facing+.013*low+.006)*wrap;
+            advance+=.003*wrap;
         }
         float sx=s*(1+.27*(1-s*s)),cz=c*(1+.27*(1-c*c));
         float broad=cz+cz*(1-abs(cz))*low*.72;
-        // Preserve the six source fits by measuring their offsets from
-        // the original pattern. The tie and upper edge never slide down.
-        float3 pattern=float3(.026+sx*lerp(.155,.234,t),1.022-.543*t,
-            lerp(-.006,.095,t)+cz*lerp(.117,.172,t));
         if(seated)
         {
             // LabourPose.Chair bends the legs onto a fixed seat. Sew the
@@ -164,29 +267,34 @@ void fitHanGarment(inout HanVertex v,float4 look)
             v.normal=normalize(float3(s*(1-.54*up),.092+up,c*(1-up)));
             return;
         }
-        p=float3(.026+sx*w,level,advance+broad*d)+(p-pattern);
-        if(level<.893)
+        float3 finalPoint=float3(.026+sx*w,level,advance+broad*d);
+        float3 turn=piece==2u?float3(-.014*sx,.014,-.014*cz):0;
+        p=lerp(finalPoint+(p-pattern),hanLayerFit(finalPoint+turn,profile),smoothstep(.672,.867,level));
+        if(level<.906)
         {
             float side=smoothstep(-.91,.91,s);
-            float swing=1-smoothstep(.685,.905,level);
+            float swing=1-smoothstep(.787,.906,level);
             float h=s<0?0:9;
             v.part.x=h;
             // The lower front and rear panels span both thighs. Keep
             // the centre grain continuous when the leading foot changes.
-            if(level<.71)
+            if(level<.819)
             {
                 v.part.x=0;
                 v.fabric.w=2304+floor(255*side+.5);
             }
-            else v.fabric.w=5120+floor((1-swing)*255+.5);
+            else v.fabric.w=5120+floor((1-swing*smoothstep(.0,.73,abs(s)))*255+.5);
         }
         else
         {
             v.part.x=20;
             v.fabric.w=4864+floor(saturate((level-.913)/.122)*255);
         }
-        v.fabric.xyz=float3(s,t,c);
-        v.normal=normalize(float3(s,.17+low*.08,c));
+        v.fabric.xyz=float3(overlay?u:s,t,c);
+        float fluting=fullness*.29*cos(12*s+2*c+finish*.57+t*.69)*seam;
+        if(overlay)fluting+=.204*sin(9*u-1.7*t)-.47*u*smoothstep(.76,1,abs(u));
+        v.normal=piece==2u?normalize(float3(-.54*s,-1,-.54*c)):
+            normalize(float3(s-fluting*c,.17+low*.08,c+fluting*s));
     }
     else if(kind==24)
     {
@@ -200,6 +308,7 @@ void fitHanGarment(inout HanVertex v,float4 look)
         fit+=(profileWidth-1)*smoothstep(.84,1.17,y)*(1-smoothstep(1.22,1.36,y));
         fit+=belt*(finish==2u?.043:-.019);
         fit-=outer?.068*smoothstep(.85,.98,y):0;
+        if(court)fit-=.068*smoothstep(1.08,1.21,y);
         // Pleated trousers are broader at the knee, tapered towards the
         // boot. Vary the cloth, never the skeleton or sole.
         float knee=1-smoothstep(.045,.318,abs(y-.52));
@@ -207,370 +316,458 @@ void fitHanGarment(inout HanVertex v,float4 look)
         p.x+=side*knee*(era<4u?.009:.001);
         p.xz=float2(.026,0)+(p.xz-float2(.026,0))*fit;
         p.z+=.002*knee;
-        if(era<4u && !onDuty)
+        if(y<.932)
         {
-            // Fold the covered upper trouser leg inward. Leave the
-            // uncovered calf, animated knee joint and boot untouched.
-            float tuck=smoothstep(.435,.611,y)*(1-smoothstep(.743,.902,y));
-            p.z-=tuck*.032;
-            p.x-=side*tuck*.018;
+            // Follow the actual cut. The rest pose has an offset left knee
+            // and the forward knee reaches far beyond the calf on a stride.
+            bool skirt,jacket;
+            float hem=hanHem(block,ticket,uniformCut,woman,outer,skirt,jacket);
+            // This row is on the sharpest part of the hip. Ease its
+            // side seam inside the skirt when weight shifts to one leg.
+            if(woman && (block.z>0u || skirt))
+                p.x-=side*.013*(1-smoothstep(.02,.073,abs(y-.912)));
+            if(jacket && block.z!=0u)
+                p.x-=side*.014*smoothstep(.76,.838,y);
+            float tuck=smoothstep(hem-.081,hem+.026,y)*(1-smoothstep(.675,.897,y));
+            float turn=smoothstep(.32,.451,y)*(1-smoothstep(.51,.719,y));
+            p.z-=tuck*(.029+.036*turn);
+            p.x-=side*tuck*(.023+(side<0?.037:.019)*turn);
+            if(era<4u && y<.52 && (era==0u || style==13u || style==15u || style==16u || style==18u || style==19u))
+            {
+                // Taper bare shins towards the ankle around the moving leg,
+                // preserving both shoe sockets and the calf belly.
+                float high=side>0?.466:.488;
+                float u=saturate((y-.066)/(high-.066));
+                float2 ankle=side>0?float2(.109,-.014):float2(-.122,.054);
+                float2 centre=lerp(ankle,side>0?float2(.141,.146):float2(-.133,.167),u);
+                float2 radial=v.fabric.xz-centre+float2(.026,0);
+                float taper=.308*(1-smoothstep(.146,.416,y))+.069;
+                p.xz-=radial*taper;
+            }
+            if(era<4u && block.w>4u)
+            {
+                // The existing shin row flares above the boot shaft.
+                float lip=1-smoothstep(.014,.035,abs(y-.319));
+                p.x+=side*.009*lip;
+                p.z+=.012*lip;
+            }
         }
-        float collar=smoothstep(1.389,1.418,y);
-        float height=era==0u?-.018:era==1u?-.009:
-            cut==3u?.018:cut==1u?-.012:era==4u?.011:0;
-        if(style==8u && era<4u && !outer)height=.014;
-        float notch=1-smoothstep(.008,.047,abs(v.fabric.x));
-        float overlap=notch*smoothstep(.009,.042,v.fabric.z);
-        float turnUp=collar*(1-smoothstep(1.419,1.428,y));
-        p.xz+=float2(v.fabric.x,v.fabric.z)*turnUp*(era<2u?.054:era==4u?.291:.176);
-        p.y+=collar*(height-(cut==3u?.008:.029)*overlap);
-        float placket=smoothstep(.03,.087,p.z)*(1-smoothstep(.071,.16,abs(p.x-.026)));
-        if(cut==3u || uniformCut==6u)
-            p.z+=.008*placket*smoothstep(1.13,1.27,y)*(1-smoothstep(1.35,1.422,y));
+        if(!outer && !court)
+        {
+            if(block.x==1u)
+            {
+                float neck=smoothstep(1.356,1.402,y)*(1-smoothstep(1.416,1.428,y));
+                p.z-=.006*neck*smoothstep(.023,.056,v.fabric.z);
+            }
+            float rib=smoothstep(.924,1.087,y)*(1-smoothstep(1.177,1.363,y));
+            float bulk=block.w==13u?.022:block.w==14u?.013:era<4u?.007:.003;
+            float pleat=.005*sin(v.fabric.x*76+5*y)*smoothstep(.029,.083,abs(v.fabric.z));
+            p.xz+=float2(v.fabric.x,v.fabric.z)*(bulk+pleat)*rib*6.1;
+            if(block.w==14u || block.w==13u)p.x+=sign(p.x-.026)*.008*rib;
+            if(era>=4u && block.z>0u)
+            {
+                bool formal=block.y==10u || block.y==11u;
+                float waist=smoothstep(.922,.997,y)*(1-smoothstep(1.103,1.268,y));
+                float jacket=formal?.016:block.w==14u?.021:.024;
+                p.x+=v.fabric.x*waist*jacket*(woman?5.4:6.8);
+            }
+        }
     }
     else if(kind==25)
     {
-        float cuff=onDuty?.829:cuffLevel(ticket,style);
-        float roll=1-smoothstep(.004,.047,abs(y-(cuff+.022)));
-        float volume=era>=4u?.004:era<=1u?.006:style==1u?.019:style==0u||style==3u?.014:.008;
-        if(style==8u && era<4u)volume=.02;
-        if(era==3u && uniformCut==0u && !outer)volume+=.009;
-        volume+=(float)cut*.0017;
-        if(cut==0u || cut==1u)volume+=era<4u?(woman?.016:.011):0;
-        float sleeve=smoothstep(cuff-.020,cuff+.023,y);
-        float drape=(sleeve*volume+roll*.009)*(1-smoothstep(1.19,1.314,y));
+        float side=sign(p.x-.026);
         if(onDuty)
         {
             float under=smoothstep(.822,.956,y);
-            float x=.026+sign(p.x-.026)*(.171+(1.38-y)*.12);
+            float x=.026+side*(.171+(1.38-y)*.12);
             p.x=lerp(p.x,x+(p.x-x)*.702,under);
             p.z=lerp(p.z,-.01+(p.z+.01)*.66,under);
         }
-        else
+        else if(!outer)
         {
-            p.xz+=v.fabric.xz*drape;
-            if(era<4u && cut==0u && !outer)
-                p.y-=.054*sleeve*(1-smoothstep(.88,1.15,y))*saturate(-v.fabric.z);
+            p+=hanSleeveEase(block,ticket,y,side,v.fabric.x,v.fabric.z);
+            if(block.w>=8u)
+                v.normal=normalize(v.normal-float3(0,.22*(1-smoothstep(.905,1.205,y)),0));
         }
-        // Preserve a common position domain across the raglan seam.
         v.fabric.xyz=float3(v.vertex.x-.026,y,v.vertex.z);
     }
     else if(kind==29 || kind==38)
     {
-        float t=smoothstep(1.56,1.68,y);
+        bool roots=kind==29;
+        bool temple=piece==4u || piece==5u;
+        bool crop=!woman && (cut==4u || (era>=4u && cut==2u));
+        bool curl=style==14u || style==15u || style==16u;
+        bool young=fmod(floor(max(0,look.w)*.1),4)>0 && !onDuty;
+        bool modernMan=!woman && era>=4u;
+        bool bob=woman && !curl && cut==4u;
+        bool fringe=piece==3u || piece==10u || piece==12u;
+        bool bangs=!curl && (cut==1u || (cut==3u && !modernMan) || young);
+        // Use a few short, low sweeps above the clippers' taper. Leave
+        // the very close cut and the sections inside a hat entirely smooth.
+        bool brushCut=crop && cut==4u && !curl && !covered &&
+            (piece==1u || piece==2u);
+        if(!roots && ((covered && !temple) || (crop && !brushCut) || (fringe && !bangs) ||
+            (temple && modernMan && !young) || (piece==5u && !woman && !young) ||
+            ((modernMan || bob) && (piece==8u || piece==9u))))
+        {
+            v.part.w=-1;
+            return;
+        }
+        float h=roots?y:v.fabric.z;
+        float2 axis=p.xz-float2(.026,0);
+        if(roots)
+        {
+            float r=length(v.fabric.xz);
+            float2 arc=v.fabric.xz/max(1,r);
+            float t=r<.5?1:r-1;
+            float3 unit=float3(12.5*axis.x,9.65*(h-1.566),10*axis.y);
+            bool bound=woman || (era<4u && style<=9u);
+            bool knot=cut==2u || (woman && cut==0u && finish==3u);
+            bool high=knot && era<4u && (style<=1u || style==4u || style==5u ||
+                style==25u || style==26u || curl);
+            bool braids=(woman && (cut==1u || cut==3u || (era==0u && finish==1u))) ||
+                (cut==3u && era<4u && (style==21u || style==7u || style==17u));
+            float2 comb=arc;
+            if(!covered && !crop && !bob)
+            {
+                float slope=high?.852:bound?knot?-.097:.103:.87;
+                comb.y=unit.z*slope+unit.y*(1-abs(slope)*.61);
+                comb.x=unit.x;
+                if(braids)
+                {
+                    comb.x=.51*unit.x+sign(unit.x)*unit.z*.856;
+                    comb.y=unit.y-.106*unit.z;
+                }
+            }
+            v.fabric.xyz=float3(comb.x,t,comb.y);
+        }
         if(covered)
         {
-            p.xz-=v.fabric.xz*t*.007;
-            p.y-=.017*t;
+            // Roll the crown into the lining. Keep the roots in front
+            // of the ears in place under both hats and duty headgear.
+            float fold=smoothstep(1.558,1.664,h);
+            float top=smoothstep(1.607,1.676,h);
+            float2 room=float2(.089,.102)-float2(.006,.008)*fold-float2(.028,.036)*top;
+            float2 ratio=axis/room;
+            float scale=rsqrt(max(1,dot(ratio,ratio)));
+            p.xz+=axis*(scale-1)*smoothstep(1.55,1.582,h);
+            p.y-=.016*fold;
         }
         else
         {
-            bool cropped=(!woman && (era>=4u || cut==4u)) || cut==2u;
-            float side=finish==1u?.008:finish==3u?-.011:0;
-            float crown=t*(1-t)*4;
-            float rise=cut==1u?.011:cut==3u?.014:cut==0u?.006:0;
-            p.x+=t*t*side+crown*v.fabric.x*(cropped?-.001:cut==1u?.010:.003);
-            p.z+=.005*t*t*(float(finish)-1.5)+crown*v.fabric.z*(cropped?-.002:.002);
-            p.y+=t*(cropped?-.005:rise)+crown*(v.fabric.x*side-.004);
-            // The part, brushed crown and nape each follow a different
-            // section of the skull. Keep the actual root and temples fixed.
-            float brow=smoothstep(.12,.92,v.fabric.z);
-            float ridge=smoothstep(1.595,1.661,y);
-            float ridgeX=v.fabric.x*(finish==1u || finish==3u?-1:1);
-            float lift=sin(3.14159*saturate((y-1.561)*7.86));
-            if(era>=4u && !woman)
+            // Apply the cut to the underlayer and the swept locks in
+            // the same coordinates so neither tears away at the part.
+            float2 radial=axis*rsqrt(max(.0004,dot(axis,axis)));
+            float front=smoothstep(.12,.92,radial.y);
+            float crest=smoothstep(1.57,1.673,h);
+            float sweep=smoothstep(1.598,1.657,h);
+            if(roots && bangs && !crop)
             {
-                if(cut==0u) // combed over, with lift to the side of the part
-                {
-                    p.y+=ridge*.010+brow*lift*(.018-.009*ridgeX);
-                    p.x-=ridge*(finish==1u || finish==3u?-.012:.012);
-                    p.z+=.010*lift*brow-.012*ridge;
-                }
-                else if(cut==1u) // swept fringe
-                {
-                    p.y+=.010*ridge+.013*lift*brow*(1-ridgeX);
-                    p.x+=.016*lift*brow;
-                    p.z+=.017*lift*brow;
-                }
-                else if(cut==2u) // a low brush cut; flatten the top profile
-                {
-                    p.y-=.29*max(0,p.y-1.649);
-                    p.x+=.006*lift*v.fabric.x;
-                }
-                else if(cut==3u) // lifted and combed towards the back
-                {
-                    p.z-=ridge*.012;
-                    p.y+=.012*ridge+.022*lift*brow;
-                    p.x+=lift*.007*v.fabric.x;
-                }
-                else p.z-=ridge*.006;
+                float edge=(1-smoothstep(.019,.41,v.fabric.y))*front;
+                p.y-=edge*(young?.015:.012);
+                p.xz+=.004*edge*radial;
             }
-            else if(woman && (cut==0u || cut==4u))
+            if(modernMan)
             {
-                float wave=.5+.5*cos(13*v.fabric.x+4*v.fabric.z+finish);
-                float volume=(.008+.007*wave)*(1-brow)*lift;
-                p.x+=volume*v.fabric.x;
-                p.z+=volume*v.fabric.z;
-                p.y+=.006*ridge;
+                float lower=1-smoothstep(1.502,1.589,h);
+                p.y+=.009*lower*saturate(-radial.y);
+                p.xz-=.004*lower*radial;
             }
-            // Cut the fringe separately from the hairline, without
-            // uncovering a hole at the crown. Sweep locks away from brows.
-            if(kind==38)
+            float bend=smoothstep(1.564,1.618,h)*(1-smoothstep(1.632,1.68,h));
+            float flow=finish==1u || finish==3u?-1:1;
+            float drift=(finish==0u?.004:finish==1u?-.012:finish==2u?.015:-.004);
+            float brush=crest*(1-crest)*4;
+            float fullness=woman?.002:0;
+            float lift=cut==2u?.002:cut==0u?.003:cut==3u?.007:.001;
+            if(bob && roots)
             {
-                if((cropped && cut!=1u && cut!=3u) || cut==0u && finish==3u)v.part.w=-1;
-                float tip=saturate((1.633-y)*20)*max(0,v.fabric.z);
-                p.x+=tip*side;
-                if(era>=4u && !woman)
+                // Open the nape into a bob using the same continuous
+                // surface. The innermost row stays tucked into the scalp.
+                float t=v.fabric.y;
+                float fall=smoothstep(.001,.035,t)*(1-smoothstep(.16,.51,t));
+                fall*=1-smoothstep(.08,.57,radial.y);
+                float roll=.97+.07*smoothstep(.03,.16,t);
+                float2 ends=v.fabric.xz*float2(.102,.115)*roll;
+                // The two asymmetric shoulder wraps need a small extra
+                // clearance when this side of the head lowers during work.
+                float collar=block.x==9u?.043:
+                    (block.x==5u || block.x==6u || block.x==15u)?.018:
+                    (block.x==7u || block.x==12u)?.003:0;
+                float bottom=1.453+collar+.173*t+.006*sin(8*radial.x)+.009*radial.x*flow;
+                p.xz+=fall*(ends-axis);
+                p.y+=fall*(bottom-h);
+                v.normal=normalize(lerp(v.normal,float3(radial.x,-.19,radial.y),fall));
+            }
+            if(bob && temple)
+            {
+                float tip=smoothstep(.41,1,y);
+                p.y-=tip*.046;
+                p.xz+=tip*radial*.011;
+            }
+            if(crop)
+            {
+                drift*=.115;
+                lift=cut==2u?-.028:-.021;
+                fullness=cut==2u?-.007:-.005;
+                p.z+=.004*crest+.003*front*bend;
+                if(brushCut)
                 {
-                    p.z+=.008*tip*brow;
-                    p.x+=.013*tip*brow;
-                    if(cut==1u)p.y-=.010*tip*brow;
+                    p.xz-=.004*radial;
+                    p.y-=.002*crest;
                 }
-                p.y-=tip*(cut==1u?.012:cut==3u?.006:0);
+                else
+                {
+                    float templeFade=smoothstep(.19,.88,abs(radial.x));
+                    float napeFade=smoothstep(.43,.97,-radial.y);
+                    float graduation=(1-smoothstep(1.49,1.597,h))*max(templeFade,napeFade);
+                    p.y+=graduation*(modernMan?.009-.006*napeFade:.004);
+                    // At street scale, the coarse arc between two locks
+                    // must still clear the back of the head.
+                    float roll=napeFade*smoothstep(1.465,1.514,h)*(1-smoothstep(1.54,1.605,h));
+                    p.xz+=radial*(.003*roll+.0015*graduation*(1-2*napeFade));
+                }
+            }
+            else if(!woman && era>=4u)
+            {
+                drift*=cut==1u?.23:.52;
+                float quiff=cut==0u?.005:cut==3u?.017:.001;
+                p.y+=quiff*bend*front*(1-.35*flow*radial.x)*(.49+.51*sweep);
+                p.z+=.007*bend*front-(cut==3u?.018:.005)*crest;
+                p.x+=flow*(cut==1u?.014:.009)*bend*front*sweep;
+                lift-=cut==0u?.015:cut==1u?.021:.01;
+                fullness-=.006;
+                if(cut==3u)p.y+=.007*front*bend;
+            }
+            else if(cut==0u || cut==4u)
+            {
+                float wave=.5+.5*cos(11*radial.x+3*radial.y+finish);
+                fullness+=.009*wave*(1-front);
+            }
+            if(curl && !crop)
+            {
+                float curlWave=sin(13*radial.x+5*radial.y+89*h)*cos(14*radial.y-108*h);
+                fullness+=.006+.003*curlWave;
+                lift+=.005+.002*curlWave;
+            }
+            if(young)fullness+=.004;
+            p.xz+=brush*fullness*radial;
+            p.x+=drift*(crest+.52*bend*front)*sweep;
+            p.y+=lift*crest+drift*radial.x*brush*.52*sweep;
+            if(kind==38 && fringe)
+            {
+                float arc=4*y*(1-y);
+                p.y-=arc*(young?.009:cut==3u?.006:.004);
+                p.z+=arc*.003;
+                p.x+=flow*arc*.004;
             }
         }
     }
     else if(kind==32)
     {
-        // Curl the brim independently of the head socket. Cloth wraps
-        // remain close fitting, field straw shades the worker's face.
-        float brim=1-smoothstep(1.616,1.64,y);
-        float tipLift=smoothstep(1.649,1.712,y);
-        float brimShift=style<=6u || style==17u?.018:.006;
-        p.xz+=brim*v.fabric.xz*(brimShift*((float)finish-1));
-        p.y+=brim*(cut==0u?.016*v.fabric.x:cut==1u?-.018*v.fabric.z:
-            cut==3u?.011*abs(v.fabric.x):0)+tipLift*(.008*float(cut)-.013);
+        if(((uint)look.w&1u)!=0u)hanFittedHat(v,ticket,profile,modern);
+        return;
     }
     else if(kind==30 || kind==33)
     {
-        bool gathered=cut==1u || cut==2u || cut==3u || (woman && finish==3u && cut==0u) ||
-            (woman && era==0u && finish==1u);
-        if(covered || gathered || (!woman && (era>=4u || finish==3u)))v.part.w=-1;
-        float tip=saturate((1.594-y)*6);
-        p.x+=tip*(.014*(float)finish-.021);
-        p.y+=tip*(finish==2u?.037:finish==0u?-.022:0);
-        p.z-=tip*.016;
+        bool queue=style==2u && era>0u && era<4u && !woman;
+        bool tied=cut==0u || (!woman && cut==4u) || (queue && cut==2u);
+        if(covered || !tied || (woman && cut==0u && (finish==3u || (era==0u && finish==1u))) ||
+            (!woman && (era>=4u || finish==3u)))
+        {
+            v.part.w=-1;
+            return;
+        }
+        float tip=1-y;
+        float lengthen=woman?.026:queue?.124:-.047;
+        p.y-=tip*lengthen;
+        p.x+=tip*(.011*float(finish)-.012);
+        // Let the tied length curve out over a raised hood.
+        p.z-=tip*.015+(block.x==9u?.061*smoothstep(.125,.63,tip):block.x==6u?.018*tip:0);
+        if(queue)p.x=.026+.47*(p.x-.026);
     }
     else if(kind==35)
     {
-        bool braided=woman?(cut==1u || cut==3u || era==0u && finish==1u):
+        bool braided=woman?(cut==1u || cut==3u || (era==0u && finish==1u)):
             (cut==3u && era<4u && (style==21u || style==7u || style==17u));
-        if(covered || !braided)v.part.w=-1;
-        float t=1-y;
-        // Follow the cheek curves outside of the ears. Ends hang nearly
-        // vertically, stopping clear of the collar on moving shoulders.
-        p.x+=(cut==1u?.003:.007)*t*v.fabric.x;
-        p.z+=t*(cut==1u?-.049:-.003);
-        p.y+=t*(.038+.009*finish);
+        if(covered || !braided)
+        {
+            v.part.w=-1;
+            return;
+        }
+        float tip=1-y;
+        float side=piece==1u?1:-1;
+        bool longBraid=style==7u || style==8u || style==17u || style==21u;
+        bool young=fmod(floor(max(0,look.w)*.1),4)>0;
+        // The two braids follow the turn of the skull before falling
+        // across the back. Allow extra room for a folded hood or a cape.
+        bool mantle=block.x==6u || block.x==7u || block.x==12u || block.x==15u;
+        float room=block.x==9u?.116:mantle?.059:block.x==2u?.051:
+            block.x==8u || block.x==4u || block.x==5u?.037:longBraid?.012:0;
+        float swing=smoothstep(.359,.907,tip);
+        p.z-=(room+(cut==1u?.008:0))*swing;
+        p.y+=tip*(.006*float(finish)+(young?.037:longBraid?-.014:0));
+        p.x+=side*swing*(cut==1u?-.008:.014)+tip*(.003*finish-.004);
     }
     else if(kind==36 || kind==37)
     {
         bool knot=cut==2u || (finish==3u && cut==0u && woman);
-        if(covered || !knot || (!woman && (era>=4u || style>9u)) ||
-            (kind==37 && (!woman || era==0u)))v.part.w=-1;
-        p.z-=.016*(float)finish;
-        p.x+=.006*(float(finish)-1.5);
-        p.y-=.009*(float)finish;
+        if(woman && era==0u && finish==1u)knot=false;
+        bool pin=era>1u && era<4u && (style<=1u || style==4u || style==5u || style==25u || style==26u);
+        bool coil=era<4u && (style==14u || style==15u || style==16u);
+        bool tied=woman || (era<4u && (style<=1u || (style>=3u && style<=9u)));
+        bool young=fmod(floor(max(0,look.w)*.1),4)>0;
+        if(covered || !tied || !knot || (kind==37 && (!pin || young)))
+        {
+            v.part.w=-1;
+            return;
+        }
+        // Keep the coil and pin in one frame. Rotate that whole frame
+        // down at the nape for a low chignon, including the lighting normals.
+        uint build=(profile>>7)&3u;
+        float dy=build==0u?(woman?-.048:0):build==1u?(woman?.052:.095):(woman?-.049:-.08);
+        float3 centre=float3(.026,1.681+dy,-.060);
+        float3 q=p-centre;
+        float size=young?.73:woman?1:.74;
+        if(pin || coil)
+        {
+            centre.x+=.004*(float(finish)-1.5);
+            centre.y-=.004*finish;
+            centre.z+=.018-.013*finish;
+            if(era==2u)size*=.928;
+            if(coil)q.x*=1.17;
+        }
+        else
+        {
+            q.yz=float2(.5*q.y+.866*q.z,.5*q.z-.866*q.y);
+            v.normal.yz=float2(.5*v.normal.y+.866*v.normal.z,.5*v.normal.z-.866*v.normal.y);
+            centre.y-=.106+.011*finish;
+            centre.z=-.108;
+            size*=style==9u || style==19u?1.13:.9;
+        }
+        p=centre+q*size;
+    }
+    else if(kind==31)
+    {
+        // The closed top inside the jaw pulls the upper normals upward.
+        // Match the shadow under the jaw without changing the socket.
+        float shade=smoothstep(1.437,1.517,y);
+        v.normal=normalize(lerp(v.normal,float3(v.fabric.x*21,-.77,v.fabric.z*21+.14),shade));
     }
     else if(kind==28)
     {
-        // Independent jaw and cheek variation keeps the sculpted UV landmarks.
-        float jaw=1-smoothstep(1.445,1.537,y);
-        float bridge=smoothstep(.093,.11,v.fabric.z)*smoothstep(1.498,1.519,y)*(1-smoothstep(1.524,1.566,y));
-        float cheek=smoothstep(1.47,1.519,y)*(1-smoothstep(1.535,1.582,y));
-        float smile=smoothstep(.052,.081,v.fabric.z);
-        p.x=.026+(p.x-.026)*(1+jaw*(.045*(float(cut)-2))+
-            cheek*(.021*(float(finish)-1.5)));
-        p.z+=bridge*(.004*(float(finish)-1.5))+smile*jaw*(.002*(float(cut)-2));
-        p.y+=jaw*(.003*(float(cut)-2));
+        // Keep the socket, lids and the separate corneal surfaces together.
+        // The fitted body may have a different height from the original rig.
+        float x=p.x-.026,ax=abs(x),h=piece==2u?1.57:v.fabric.z;
+        float jaw=1-smoothstep(1.461,1.535,h);
+        float bridge=smoothstep(.091,.105,p.z)*smoothstep(1.498,1.519,h)*(1-smoothstep(1.524,1.557,h));
+        float cheek=smoothstep(1.474,1.523,h)*(1-smoothstep(1.566,1.596,h));
+        float age=fmod(floor(max(0,look.w)*.1),4);
+        bool child=age>0 && !onDuty;
+        float under=child?(age==2?.37:age==3?1:.79):0;
+        p.x+=x*(jaw*(.025*(float(cut)-2)-under*.085)+cheek*(.016*(float(finish)-1.5)+under*.04));
+        p.z+=bridge*(.0024*(float(finish)-1.5)-under*.006);
+        p.y+=jaw*(.0017*(float(cut)-2)+under*.008);
+        // The open lower ring of the head must stay inside the skinned
+        // neck even when the jaw is wide. Keep the chin's outline intact.
+        if(piece==0u && h<1.49)
+        {
+            float recess=(1-smoothstep(1.463,1.49,h))*(1-smoothstep(.024,.052,p.z));
+            p.xz-=float2(x,p.z+.008)*float2(.186,.142)*recess;
+        }
+        // The lid and cornea have coincident rim samples and identical
+        // heights. Move the rim once, sliding the iris below the upper lid.
+        // The ticket and original build de-synchronize nearby residents.
+        if(piece!=2u && ax<.065 && abs(h-1.551)<.024 && p.z>.036)
+        {
+            float seed=frac(.173*float(profile&511u)+.239*float(design)+.157*look.x);
+            float rhythm=_Time.y/(3.13+1.67*seed)+seed;
+            float pulse=1-smoothstep(.001,.024,abs(frac(rhythm)-.5));
+            float socket=smoothstep(.006,.015,ax)*(1-smoothstep(.046,.064,ax))
+                *(1-smoothstep(.007,.023,abs(h-1.551)))*smoothstep(.043,.068,p.z);
+            float dy=(h-1.5492)*socket*pulse*.931;
+            p.y-=dy;
+            p.z+=.001*socket*pulse;
+            if(piece==1u)
+            {
+                // Preserve the iris diameter even when the eye is almost shut.
+                v.fabric.z=length(v.fabric.xy*float2(.48,1.29))+.65*pulse;
+                v.fabric.y-=dy*160.51;
+                v.fabric.x-=.067*sin(6.283*rhythm+1.1*sin(11.3*rhythm));
+            }
+        }
+        if(piece==0u)
+        {
+            float2 warm=float2((ax-.047)*41,(h-1.532)*60);
+            v.fabric.z=smoothstep(.052,.081,p.z)*exp2(-1.44*dot(warm,warm))
+                +.42*bridge;
+            float beard=woman || child?0:fmod(look.y,10);
+            if(beard>.5)
+            {
+                float moustache=h+.010*smoothstep(.009,.032,ax);
+                float lip=(1-smoothstep(.019,.036,ax))*smoothstep(1.491,1.499,moustache)
+                    *(1-smoothstep(1.5,1.507,moustache))*smoothstep(.065,.084,p.z)
+                    *(.51+.43*smoothstep(.0,.007,ax));
+                float chin=1-smoothstep(1.47,1.486,h-ax*.417);
+                if(beard<1.5)chin*=1-smoothstep(.011,.029,ax);
+                float grain=.912+.048*sin(ax*462+173*h);
+                float whiskers=grain*max(lip,chin)*smoothstep(.004,.052,p.z)*(1-saturate(v.fabric.x*1.9));
+                v.fabric.z-=whiskers;
+                p.z+=whiskers*.006;
+                p.y-=whiskers*jaw*(beard<1.5?.006:.011);
+                p.x+=x*whiskers*.061;
+            }
+        }
     }
     v.vertex.xyz=p;
 }
 
-// Analytic pigment strokes on the sculpted surface. All distances are in
-// bind-space metres, filtered at the projected width of the stroke. No
-// protruding eyeballs, intersecting brows, discontinuous lip or eye holes.
 float hanPaint(float distance,float blur)
 {
     return 1-smoothstep(-blur,blur,distance);
 }
-half3 hanPortrait(float3 p,half3 skin,float4 look,uint profile)
-{
-    bool female=(profile&32u)!=0u;
-    uint sampleIndex=hanSample(hanTicket(look.z));
-    bool duty=(profile&64u)!=0u;
-    uint build=(profile>>7)&3u;
-    if(duty)sampleIndex=(sampleIndex+build*7u+(profile&31u)*3u+(uint)look.x*5u)%20u;
-    float seed=(float)(sampleIndex&3u)-1.5;
-    float group=(float)(sampleIndex>>2)-2.0;
-    float expression=(float)((sampleIndex*7u)%5u)-2.0;
-    float ax=abs(p.x),y=p.y;
-    float blur=clamp(.54*max(fwidth(p.x),fwidth(y)),.00045,.015);
-    float front=smoothstep(.043,.073,p.z);
-    half3 ink=half3(.145,.095,.083);
-    half3 colour=skin*half3(1.084,1.062,1.052);
-    // Slightly compressed lids, a pronounced brow plane and a wider jaw
-    // survive the three-quarter view. Identity comes from the existing
-    // renderer look, so a formation still shares its cached body meshes.
-    if(duty)
-    {
-        float visor=1-smoothstep(1.537,1.593,y);
-        float cheek=saturate(1-abs(y-1.531)*29)*saturate((ax-.019)*24);
-        colour=lerp(colour,half3(.94,.68,.47),.091+.027*seed);
-        colour*=.87+.185*visor+.083*cheek;
-        ink=lerp(ink,half3(.285,.176,.102),.125*(group+2));
-    }
-    float dx=ax-(.032+.00121*seed+.00035*group);
-    float eyeWidth=(female?.0171:.0157)+seed*.00046+group*.00045;
-    if(duty)eyeWidth+=.0025;
-    float t=dx/eyeWidth;
-    float arc=max(0,1-t*t);
-    float centre=1.551+dx*(.066+.039*seed+.025*group)+.00085*seed;
-    if(duty)centre+=.0019*clamp(t,-1.,1.);
-    float eyeY=y-centre;
-    float upper=((female?.0073:.0059)+expression*.00049)*arc;
-    float lower=(female?-.0051:-.0042)*arc;
-    if(duty){upper*=.83;lower-=arc*.0009;}
-    float outside=abs(dx)-eyeWidth;
-    float eye=hanPaint(max(outside,max(eyeY-upper,lower-eyeY)),blur);
-    float lid=hanPaint(max(outside-.0015,abs(eyeY-upper)-(duty?.0024:.00142)),blur);
-    float socket=1-smoothstep(.52,1.6,length(float2(dx/.020,eyeY/.013)));
-    colour*=1-(duty?.192:.052)*socket;
-    float flush=1-smoothstep(.004,.023,length(float2((ax-.046)*.84,(y-1.527)*1.48)));
-    colour=lerp(colour,colour*half3(1.10,.875,.895),flush*(female?.38:.22));
-    float r=length(float2(dx+.0018,eyeY-.0009));
-    half3 iris=lerp(half3(.21,.132,.085),half3(.39,.243,.147),1-smoothstep(-.004,0,eyeY));
-    iris=lerp(iris,ink*.52,hanPaint(r-.0038,blur));
-    half3 white=lerp(half3(.925,.86,.782),iris,hanPaint(r-.0064,blur));
-    colour=lerp(colour,white,eye);
-    float glint=hanPaint(length(float2(dx+.0034,eyeY-.002))-.00145,blur);
-    colour=lerp(colour,half3(1,.976,.90),eye*glint);
-    colour=lerp(colour,ink,lid*.96);
-    float brow=1.571+(.0046+.00082*group)*(1-pow(min(1.0,abs((dx-.002)*49)),2))+.001*seed+
-        clamp(t,-1.0,1.0)*.00164*expression;
-    float browWidth=((female?.00215:.00287)-group*.00028)*saturate(1-.47*t);
-    if(duty)
-    {
-        brow-=.0052-(.0038+.00062*group)*clamp(t,-1.,1.);
-        browWidth+=.00112;
-    }
-    float hair=hanPaint(max(abs(dx)-(duty?.024:.0195),abs(y-brow+.004*max(0,t-.57))-browWidth),blur);
-    colour=lerp(colour,ink,hair*(duty?.966:.79));
-    float nose=length(float2((ax-.007)*.63,y-1.512));
-    colour=lerp(colour,ink,hanPaint(nose-.0018,blur)*.64);
-    float lipWidth=.0222+seed*.00126+group*.00064;
-    float lipT=ax/lipWidth;
-    float lipShape=saturate(1-lipT*lipT);
-    float lipY=1.487+(.0026+.00156*expression)*min(1.0,lipT*lipT)-.0006*seed;
-    if(duty)lipY-=.0045*min(1.,lipT*lipT)+.001*seed;
-    float lip=hanPaint(max(ax-lipWidth,abs(y-lipY)-lipShape*(female?.0053:.0038)),blur);
-    colour=lerp(colour,skin*half3(1.015,.642,.71),lip*(female?.9:.68));
-    float smile=hanPaint(max(ax-lipWidth,abs(y-lipY)-.00104),blur);
-    colour=lerp(colour,half3(.328,.153,.125),smile*.85);
-    float beard=fmod(look.y,10);
-    if(duty && !female)
-    {
-        uint cut=(sampleIndex+build*3u)%6u;
-        float chin=1.458+.063*smoothstep(.014,.075,ax);
-        float jaw=hanPaint(y-chin,blur+.004);
-        float salt=1-smoothstep(.0025,.009,blur);
-        float grain=sin(624*p.x+152*y)*cos(372*y-132*p.x);
-        float shade=cut==1u?.63:cut==3u?.42:cut==4u?.25:.089;
-        colour=lerp(colour,ink,jaw*shade*(1+.109*salt*grain));
-        if(cut==1u||cut==2u||beard>.5)
-        {
-            float curl=y-1.500+.32*max(0.,ax-.006);
-            float upperLip=max(abs(ax-.016)-.014,abs(curl)-.0041+.00074*seed);
-            float tuft=max(ax-.011-(1.469-y)*.29,y-1.47+.21*ax);
-            float beardLine=cut==2u?min(tuft,upperLip):upperLip;
-            colour=lerp(colour,ink,hanPaint(beardLine,blur+.0008)*.87);
-        }
-    }
-    else if(!female && beard>.5)
-    {
-        float jawline=1.463+.052*smoothstep(.023,.078,ax);
-        float edge=beard<1.5?max(ax-.014-(y-1.448)*.32,y-1.466+ax*.29):y-jawline;
-        float moustache=max(abs(ax-.011)-.011,abs(y-1.498+.20*ax)-.0022);
-        float mask=hanPaint(min(edge,moustache),blur+.001);
-        colour=lerp(colour,ink,mask*(beard>1.5?.69:.86));
-    }
-    return lerp(skin*1.036,colour,front);
-}
 
-// Baked into the same surface as the moving chest, forearms and coat
-// panels. No rigid rectangle is attached to a bending spine.
-half3 hanUniform(uint garment,float kind,float3 p,half3 baseColour,uint era)
+// Pigment is interpolated over the reduced MakeHuman topology. Lip colour
+// and occlusion are sampled from the original loops, not projected in XY.
+half3 hanPortrait(float3 p,half3 skin,uint profile)
 {
-    bool lap=kind==34;
-    float x=lap?p.x*.189:p.x,ax=abs(x);
-    float h=lap?1.016-p.y*.336:p.y;
-    bool sleeve=kind==25;
-    bool front=p.z>.012;
-    // Keep the surface colour defined on both sides of every seam. FXC
-    // cannot prove that the nested early exits cover the whole apron.
-    half3 finish=baseColour;
-    if(garment==1u || garment==3u)
+    uint piece=profile>>9;
+    uint style=profile&31u;
+    bool female=(profile&32u)!=0u;
+    half3 ink=style==21u?half3(.328,.208,.118):style==26u?half3(.379,.317,.256):
+        style==20u || style==23u?half3(.254,.165,.118):half3(.142,.097,.082);
+    if(piece==2u)
     {
-        bool work=garment==3u;
-        half3 cloth=work?(era>=4u?half3(.182,.281,.378):half3(.386,.245,.163)):
-            half3(.91,.844,.714);
-        half3 tie=work?(era>=4u?half3(.942,.573,.126):half3(.226,.144,.107)):half3(.154,.401,.396);
-        if(!sleeve && (lap || h>=.965))
-        {
-            if(abs(h-.996)<.022)finish=tie;
-            else if(!front || h>1.295)
-            {
-                float centre=h>1.295?.052:.042+max(0,1.34-h)*.23;
-                if(h>1 && abs(ax-centre)<.012)finish=cloth;
-            }
-            else
-            {
-                float edge=h>1.016?.127-(h-1.016)*.183:.17;
-                if(ax<=edge)
-                {
-                    if(ax>edge-.006 || abs(h-1.291)<.007)finish=tie;
-                    else if(h>1.107 && h<1.174 && ax<.062 && work)
-                        finish=h>1.162?tie:cloth*.86;
-                    else if(h>.813 && h<.962 && ax<.113)
-                        finish=h>.953 || ax<.004?tie:cloth*.929;
-                    else finish=lap && p.y>.948?tie:cloth;
-                }
-            }
-        }
+        float taper=smoothstep(.79,1,p.x)+.76*(1-smoothstep(0,.14,p.x));
+        return lerp(ink,skin,(.159+.277*abs(p.y)+.38*taper));
     }
-    else if(garment==2u && (lap || sleeve || h>=.986))
+    if(piece==1u)
     {
-        half3 teal=half3(.175,.469,.46);
-        half3 linen=half3(.907,.923,.894);
-        float placket=ax-.062+.46*(1.401-h);
-        if(sleeve)finish=linen;
-        else if(lap)finish=p.y>.913?teal:linen;
-        else if(front && placket<.013)finish=placket<0?teal:linen*.87;
-        else if(front && (abs(x-.079)<.01 && abs(h-1.208)<.041 ||
-            abs(x-.079)<.038 && abs(h-1.208)<.01))finish=teal;
-        else if(front && ax<.006 && h<1.237)finish=frac(h*17)<.16?teal:linen*.8;
-        else finish=linen;
+        // Coordinates live on a convex cap stitched to the eyelids.
+        float2 uv=p.xy;
+        uv.y-=.091;
+        float radius=length(uv);
+        float blur=clamp(.39*max(fwidth(uv.x),fwidth(uv.y)),.017,.68);
+        half3 sclera=lerp(half3(.923,.869,.794),skin,.308);
+        half3 iris=style==21u||style==26u?half3(.223,.401,.39):half3(.329,.202,.116);
+        iris*=1.036-.409*uv.y;
+        float low=1-smoothstep(.031,.195,abs(radius-.743));
+        iris+=low*max(0,-uv.y)*half3(.173,.112,.042);
+        iris=lerp(iris,ink*.38,hanPaint(radius-.571,blur));
+        iris=lerp(iris,ink*.52,smoothstep(.76,1,radius));
+        half3 result=lerp(sclera,iris,hanPaint(radius-1,blur));
+        result*=1-.232*smoothstep(.59,1.03,p.z)-.185*smoothstep(-.1,.9,uv.y);
+        float glint=hanPaint(length(uv-float2(-.34,.31))-.193,blur);
+        glint+=.491*hanPaint(length(uv-float2(.431,-.495))-.093,blur);
+        result=lerp(result,half3(1,.973,.881),glint*.82*(1-smoothstep(.27,.65,blur)));
+        return lerp(result,ink,.83*smoothstep(1.23,1.63,p.z));
     }
-    else if(garment==4u || garment==5u)
-    {
-        half3 team=garment==4u?half3(.131,.369,.631):half3(.764,.226,.178);
-        if(!sleeve && h<.962)finish=half3(.124,.16,.21);
-        else if(abs(h-1.394)<.026 || abs(h-1.083)<.009 || abs(h-1.115)<.008 ||
-            (!sleeve && h>1.132 && h<1.274 && abs(x+.026)<.013))finish=half3(.96,.93,.83);
-        else finish=team;
-    }
-    else if(garment==6u)
-    {
-        half3 black=half3(.131,.153,.184);
-        if(!sleeve && front && h>1.163 && ax<.393*(h-1.16))
-        {
-            bool knot=abs(h-1.34)<.011+ax*.228 && ax<.036;
-            finish=knot?black:half3(.963,.941,.883);
-        }
-        else finish=!sleeve && front && ax<.009 && frac(h*14)<.18 && h>.993?
-            half3(.673,.538,.329):black;
-    }
-    return finish;
+    float warmth=saturate(p.z);
+    half3 base=skin*half3(1.056,1.044,1.028);
+    base*=1+warmth*half3(.082,-.052,-.034);
+    half3 lip=skin*(female?half3(.981,.614,.652):half3(.95,.724,.759));
+    half3 colour=lerp(base,lip,saturate(p.x));
+    colour=lerp(colour,ink,saturate(-p.z)*.87);
+    return colour*lerp(half3(.113,.057,.031),half3(1,1,1),saturate(p.y));
 }
 
 // Field dress uses the unused lining slot for a lossless RGB24 dye. The
@@ -621,12 +818,19 @@ half3 hanArmour(float kind,float dye,float3 p)
     }
     if(kind==54)
     {
-        // The crown is forged in gores. Their broad two-tone planes remain
-        // legible from above after the narrow edge highlights fade away.
-        float seam=abs(frac(atan2(p.x,p.z+.009)*1.27324+.5)-.5);
-        float band=1-smoothstep(.036,.073,seam);
-        float glint=1-smoothstep(.021,.048,abs(seam-.088));
-        c*=1+broad*(.07-.149*seam-.24*band+.146*glint);
+        // Raised ribs separate the forged gores. Peened fasteners sit on
+        // both sides of each rib, above the enamelled brow binding.
+        float theta=atan2(p.x,p.z+.009);
+        float seam=abs(frac(theta*1.27324+.5)-.5);
+        float bevel=hanHatLine(seam,.036,.022);
+        float lip=hanHatLine(seam-.064,.016,.012);
+        float edge=hanHatLine(p.y-1.643,.0024,.001);
+        float stud=length(float2((seam-.132)*.092,p.y-1.651));
+        float mark=hanHatLine(stud,.004,.0017);
+        float alloy=sin(289*p.y+118*p.x+1.3*sin(theta*11));
+        c*=1+broad*(.077-.171*seam-.251*bevel+.169*lip-.118*edge)
+            +fine*(.027*alloy-.25*hanHatLine(stud-.005,.0016,.001));
+        c=lerp(c,half3(.892,.723,.408),mark*broad*.91);
     }
     if(kind==55)
     {
@@ -649,6 +853,8 @@ half3 hanArmour(float kind,float dye,float3 p)
     return c;
 }
 
+#include "HanTextiles.cginc"
+
 half3 hanResidentColour(float4 part,float3 p,float4 look,half3 rgb,half3 skin)
 {
     float kind=part.w;
@@ -657,10 +863,10 @@ half3 hanResidentColour(float4 part,float3 p,float4 look,half3 rgb,half3 skin)
     uint profile=(uint)part.z,style=profile&31u;
     uint ticket=hanTicket(look.z),design=hanSample(ticket);
     uint cut=design>>2,finish=design&3u;
-    uint era=(ticket>>5)&7u, job=(ticket>>8)&15u;
-    bool modern=era==5u,industrial=era==4u;
+    uint era=(ticket>>5)&7u;
+    bool modern=era==5u;
     bool female=(profile&32u)!=0u;
-    if(kind==28)return hanPortrait(p,skin,look,profile);
+    if(kind==28)return hanPortrait(p,skin,profile);
     if(kind==26 || kind==31)
     {
         if(kind==26 && (profile&64u)!=0u && p.y<.809)
@@ -677,20 +883,26 @@ half3 hanResidentColour(float4 part,float3 p,float4 look,half3 rgb,half3 skin)
         }
         return skin*1.036;
     }
-    if(kind==37)return p.x>.061?half3(.801,.347,.217):half3(.911,.72,.374);
+    if(kind==37)
+    {
+        half3 gold=era==2u?half3(.844,.633,.337):half3(.929,.735,.397);
+        half3 stone=finish==0u?half3(.374,.624,.565):finish==1u?half3(.792,.274,.197):
+            finish==2u?half3(.853,.826,.726):half3(.247,.453,.512);
+        if((profile>>9)==2u)return p.y<.023?gold:stone*(1.036+.12*p.z);
+        if((profile>>9)==1u)return stone*(.91+.21*p.y+.067*p.z);
+        float ring=1-smoothstep(.33,.43,abs(frac(p.y*.239)-.5));
+        return gold*(.81+.149*p.z+.13*ring);
+    }
     if(kind==29 || kind==30 || kind==35 || kind==36 || kind==38)
     {
-        half3 hair=style==21u?half3(.53,.355,.20):style==20u||style==23u?half3(.345,.228,.161):
-            style==26u?half3(.69,.65,.52):half3(.184,.139,.133);
+        half3 hair=style==21u?half3(.508,.338,.192):style==20u || style==23u?half3(.331,.222,.174):
+            style==26u?half3(.651,.609,.475):half3(.174,.133,.128);
         if((profile&64u)!=0u)
         {
             uint shade=(design+((profile>>7)&3u)*7u+style)%5u;
             hair=lerp(hair,shade==0u?half3(.265,.195,.14):shade==1u?half3(.368,.279,.18):
                 shade==2u?half3(.133,.097,.076):half3(.182,.136,.12),.51);
-            return hair*(.95+.113*cos(32*p.x+42*p.z+16*p.y));
         }
-        if(kind==35 && p.y<.175 && p.y>.087)return half3(.854,.558,.209);
-        if(kind==36 && p.y<.185)return half3(.396,.176,.151);
         if(era>=4u && cut==4u)hair=lerp(hair,half3(.346,.231,.193),.47);
         if(era>=4u && (style==20u || style==23u || style==24u))
         {
@@ -698,30 +910,121 @@ half3 hanResidentColour(float4 part,float3 p,float4 look,half3 rgb,half3 skin)
                 half3(.25,.178,.154):finish==2u?half3(.578,.451,.300):half3(.156,.126,.123);
             hair=lerp(hair,tone,.74);
         }
-        if(era>=4u && !female && cut==2u && kind==29)
-            hair=lerp(hair,skin,.42*(1-smoothstep(1.536,1.613,p.y)));
-        float strand=kind==35?sin(p.y*49+p.z*2.4):sin(p.x*43+p.y*34+p.z*17);
-        return hair*(.89+.092*(float)finish+.057*strand)*(kind==38?1.102:1);
+        // Each sweep carries a local coordinate across the lock. Keep
+        // the grain parallel to its curved edge, through braids and turns.
+        bool curl=style==14u || style==15u || style==16u;
+        float t=p.y;
+        float angle=atan2(p.x,p.z+.00001);
+        float phase=angle;
+        float gloss;
+        float depth=1;
+        if(kind==29)
+        {
+            float wave=.041*sin(5*angle+6*t)+.14*sin(3*t+finish)*t;
+            phase=16*(angle+wave);
+            float arc=.41+.082*cos(3*angle+finish);
+            gloss=1-smoothstep(.0,.163,abs(t-arc));
+            float edge=1-smoothstep(.018,.124,t);
+            depth=.974-.113*edge;
+            if(era>=4u && !female && ((ticket&8192u)!=0u || (profile&64u)!=0u))
+                hair=lerp(hair,skin,(cut==2u?.42:.22)*(1-smoothstep(.03,.24,t)));
+            else if(era>=4u && !female)
+            {
+                // Fade grows higher above the ear than on the forehead.
+                float side=1-smoothstep(.06,.84,p.z);
+                float edgeVar=.015*sin(37*angle+4*finish)+.009*cos(15*angle-3*t);
+                float taper=1-smoothstep(.044,.139+.241*side,t+edgeVar);
+                float grade=cut==2u?.64:cut==4u?.56:.226;
+                hair=lerp(hair,skin,grade*taper*(.39+.61*side));
+                if(cut==2u || cut==4u)
+                {
+                    float brushScale=1-smoothstep(.32,.7,t);
+                    phase+=.53*sin(11*angle-16*t+.62*sin(7*angle))+
+                        brushScale*(1.35*sin(3*angle+3*t)+2.83*sin(2*angle)*t);
+                    depth*=1-.038*brushScale*sin(25*angle+45*t);
+                    gloss*=cut==2u?.4:.7;
+                }
+            }
+            if(curl)phase+=1.54*sin(46*t+2*sin(phase));
+        }
+        else if(kind==38 && curl)
+        {
+            float r=length(p.xy);
+            phase=4*atan2(p.x,p.y+.00001)+8*r;
+            gloss=1-smoothstep(.019,.29,abs(r-.294));
+            depth=1.066-.154*r;
+        }
+        else if(kind==38)
+        {
+            float seed=float(profile>>9);
+            float path=p.x+.14*sin(5*t+seed)+.23*t;
+            phase=6.64*path+seed;
+            float arc=.364+.12*sin(seed+path*.53);
+            gloss=1-smoothstep(.0,.205,abs(t-arc));
+            depth=1.008-.094*smoothstep(.41,1,abs(p.x))-.036*smoothstep(.68,1,t);
+        }
+        else
+        {
+            phase=(kind==30?9:kind==35?4:6)*angle+1.08*sin(8*t);
+            float turns=kind==35?8.82:kind==36?3.41:1.42;
+            gloss=.5+.5*cos(t*turns*6.283+.69*p.x);
+            depth=.97+.052*cos(phase);
+            if(kind==35)
+            {
+                float tie=.117;
+                float dist=abs(t-tie);
+                float trim=.037;
+                if(dist<trim)
+                {
+                    half3 binding=finish==0u?half3(.148,.351,.341):half3(.541,.219,.142);
+                    if(dist>trim*.64 || finish==2u)binding=half3(.876,.621,.295);
+                    return binding*(.931+.071*p.z+.051*sin(536*t));
+                }
+            }
+        }
+        float spread=fwidth(phase);
+        float broad=1-smoothstep(1.05,3.22,spread);
+        float fine=1-smoothstep(.287,.783,spread);
+        float flow=phase+.23*sin(2*phase+2*t);
+        float strands=.059*cos(flow)+.032*sin(flow*2-.34);
+        float fibre=.057*cos(4*flow)+.034*sin(7*flow+2*t);
+        float shine=gloss*(.79+.24*cos(phase)*broad+fine*.16*cos(5*flow));
+        hair*=depth*(.93+.05*finish+broad*strands+fine*fibre+.143*shine);
+        return hair+half3(.041,.042,.051)*shine;
     }
-    if(kind==33)return half3(.55,.236,.136);
+    if(kind==33)
+    {
+        half3 tie=finish==0u?half3(.164,.388,.371):half3(.531,.201,.134);
+        float edge=abs(p.y-.81);
+        if(edge>.032 || finish==2u)tie=half3(.837,.612,.31);
+        return tie*(.949+.042*sin(392*p.y)+.068*p.z);
+    }
     if(kind==32)
     {
-        if(style==8u && era<4u)return p.y<1.654?half3(.346,.255,.194):half3(.612,.491,.376);
-        float band=abs(p.y-1.648);
-        return band<.008?rgb*.63:rgb*(.961+.037*sin((p.z+.31*p.x)*71));
+        uint cap=hanHatCut(ticket,style,((uint)look.y/10u)%10u);
+        return hanHatDye(cap,style,ticket,p);
     }
     if((profile&64u)!=0u)return rgb;
-    float y=p.y,x=p.x,ax=abs(x);
-    uint outfit=((uint)look.y/10u)%10u,uniformCut=(uint)look.y/100u;
+    float y=p.y;
+    uint outfit=((uint)look.y/10u)%10u;
     if(outfit!=0u)
     {
-        float height=kind==27?.06:kind==25 || kind==34?1.071:y;
+        float height=kind==27?.06:kind==25 || kind==34 || kind==39?1.071:y;
         rgb=modernGarment((float)outfit,height);
     }
     if(kind==27)
     {
         if(y<.021)return modern && finish==3u?half3(.77,.74,.68):half3(.158,.124,.112);
-        if(modern && p.z>.06 && abs(p.x)<.35 && frac(y*140)<.24)return half3(.76,.74,.72);
+        if(modern && p.z>.062 && p.z<.131 && abs(p.x)<.41)
+        {
+            bool formal=(uint)look.y/100u==6u || outfit==1u || outfit==5u;
+            // Short diagonal laces taper at the instep and fade in the street.
+            float span=.41-2*(p.z-.062);
+            float row=abs(frac(p.z*80+.23*p.x)-.5);
+            float cord=(1-smoothstep(.092,.183,row))*(1-smoothstep(.0,.07,abs(p.x)-span));
+            float fine=1-smoothstep(.004,.018,fwidth(p.z));
+            return lerp(rgb,formal?half3(.221,.179,.157):half3(.79,.76,.692),cord*fine);
+        }
         if(style!=8u && (era<=1u || style==13u || style==19u) && era<4u && p.z>.045)
         {
             // Leather cross straps and a woven toe piece on light sandals.
@@ -729,299 +1032,9 @@ half3 hanResidentColour(float4 part,float3 p,float4 look,half3 rgb,half3 skin)
             if(abs(crossed)<.011 || (p.z>.144 && finish==2u))return half3(.422,.263,.155);
             return skin*.86;
         }
-        return era>=4u?rgb:lerp(half3(.258,.196,.15),half3(.408,.314,.219),(float)finish/4);
+        if(era==4u || (modern && outfit==0u))return lerp(half3(.164,.129,.112),half3(.319,.213,.158),.236*finish);
+        return modern?rgb:lerp(half3(.258,.196,.15),half3(.408,.314,.219),(float)finish/4);
     }
-    bool wrap=style<=4u || style==7u || style==8u || style==9u || style==26u;
-    bool woven=style>=13u && style<=19u;
-    bool robe=style==10u || style==11u || style==12u || style==14u || style==25u;
-    bool field=job==1u || job==2u || job==3u || job==4u || job==5u || job==7u || job==14u;
-    half3 edge=finish==0u?half3(.624,.261,.182):finish==1u?half3(.168,.343,.366):
-        finish==2u?half3(.717,.501,.221):half3(.26,.29,.42);
-    half3 piping=era==0u?half3(.712,.556,.384):era==1u?half3(.82,.688,.46):
-        era==2u?half3(.835,.755,.622):era==3u?half3(.804,.629,.373):half3(.845,.849,.821);
-    if(modern || industrial)
-    {
-        edge=lerp(rgb*.54,edge,.32);
-        if(modern && !field && uniformCut==0u && (cut==0u || cut==3u) &&
-            (kind==25 || kind==34 || y>.96))
-        {
-            half3 suiting=finish==0u?half3(.19,.231,.281):finish==1u?half3(.318,.315,.30):
-                finish==2u?half3(.461,.383,.32):half3(.134,.197,.272);
-            rgb=lerp(suiting,rgb,female?.39:.19);
-        }
-        if(industrial)rgb=lerp(rgb,half3(.349,.322,.268),.31);
-    }
-    else
-    {
-        // Dye the cloth separately from the trim. Each warp has a
-        // light/dark companion, preserving the local fibre and trade tint.
-        uint vat=(cut*3u+finish*5u+style*3u+era*4u)%9u;
-        half3 thread=vat==0u?half3(.73,.30,.202):vat==1u?half3(.297,.499,.54):
-            vat==2u?half3(.902,.754,.561):vat==3u?half3(.514,.285,.417):
-            vat==4u?half3(.203,.31,.48):vat==5u?half3(.686,.528,.253):
-            vat==6u?half3(.476,.572,.372):vat==7u?half3(.886,.866,.754):half3(.248,.159,.112);
-        float dyeLoad=era==0u?.20:field?.27:job==8u||job==9u?.59:.442;
-        if(kind==34)dyeLoad*=.75;
-        rgb=lerp(rgb,thread,dyeLoad)*(.975+.021*(float)cut);
-        if(cut==4u || cut==1u)edge=lerp(edge,thread,.33);
-        if(woven)piping=lerp(piping,half3(.927,.754,.34),.5);
-    }
-    if(kind==25 && y<cuffLevel(ticket,style))return skin*1.036;
-    if(uniformCut!=0u)return hanUniform(uniformCut,kind,p,rgb,era);
-    if(style==8u && era<4u)
-    {
-        half3 felt=lerp(rgb,half3(.422,.292,.221),.54);
-        half3 fleece=lerp(half3(.905,.813,.67),felt,.19*(float)finish);
-        if(kind==25)return y<cuffLevel(ticket,style)+.078?fleece:felt;
-        if(kind==34)return y>.861?fleece:y<.16?edge:
-            p.z>.12 && abs(x-.258)<.073?edge:felt;
-        if(y<.677)return y>.57?fleece*.79:felt*.62;
-        if(y<.983)return felt*.86;
-        if(y<1.07)return ax<.032 && p.z>.056?piping:edge;
-        float band=abs(x-clamp((1.22-y)*.759,-.085,.082));
-        if(cut==1u)band=abs(ax-.071);
-        if(cut==2u)band=abs(x+.041);
-        if(cut==3u)band=abs(ax-max(0,(y-1.245)*.63));
-        if(cut==4u)band=abs(x+.572*(1.298-y));
-        if(y>1.373-.009*float(cut) || (p.z>.02 && band<.024+.003*float(finish)))return fleece;
-        if(cut==2u && p.z>.068 && band<.089 && abs(frac(y*12)-.5)<.08)return piping;
-        if(p.z>.066 && band<.046)return edge;
-        return felt;
-    }
-    if(era==0u)
-    {
-        // Hide wraps stitched on one shoulder. Keep the back covered,
-        // vary the lacing and shoulder according to the resident's cut.
-        half3 hide=lerp(rgb,finish<2u?half3(.517,.35,.211):half3(.69,.548,.354),.69);
-        half3 leather=hide*.655;
-        if(kind==34)
-        {
-            float grain=.967+.044*sin(p.x*22+p.z*13+p.y*6);
-            float angle=abs(p.x-.226+p.y*.317);
-            if(p.y<.132)return leather;
-            if(p.y>.91)return finish==0u?leather:hide*1.149;
-            if(cut==1u && p.y>.68)return p.y>.786?leather:hide*1.15;
-            if(cut==2u && abs(p.x)<.35 && p.z>.4)return abs(p.x)>.28?leather:hide*.76;
-            if(cut==3u && p.z>.34 && abs(abs(x)-.58)<.06)return piping;
-            if(cut==4u && p.y>.23)return hide*(.947+.063*cos(21*x-3*p.y));
-            if(p.z>.45 && angle<.093)return frac(11*p.y)<.29?piping:leather;
-            return hide*grain;
-        }
-        if(kind==25)return y<cuffLevel(ticket,style)+.029?leather:cut==3u?hide*.83:hide;
-        if(y<.479)return skin*.946;
-        if(y<.904)return leather;
-        if(y<1.036+.006*(float)cut)
-        {
-            if(cut==4u && p.z>.048 && ax<.046)return piping;
-            return y<1.023?leather:hide*1.18;
-        }
-        float diagonal=y-1.199+(finish<2u?x:-x)*.76;
-        if(cut==1u)
-        {
-            // V notch, rawhide ties below the throat.
-            float neck=1.241+ax*1.58;
-            if(p.z>.02 && y>neck-.019)return y>neck?skin:leather;
-            if(ax<.031 && p.z>.052 && y>1.132)return frac(y*26)<.24?piping:leather;
-            return hide;
-        }
-        if(cut==2u)diagonal=abs(1.203-y)-.73*ax;
-        if(cut==3u)
-        {
-            float shoulder=1.291+.018*cos(x*24);
-            if(y>shoulder)return y<shoulder+.018?piping:hide*.812;
-            return hide;
-        }
-        if(cut==4u)
-        {
-            if(p.z>.031 && ax<.046 && y>1.205)return y>1.33?skin:leather;
-            return y>1.32?leather:hide*(.954+.035*cos(x*86+y*6));
-        }
-        if(abs(diagonal)<.026)
-            return abs(diagonal)<.021 && frac(abs(x)*36)<.266?piping:leather;
-        if(y>1.348 && ax<.107 && abs(p.z)>.027)return skin;
-        return diagonal>0?hide*1.12:hide;
-    }
-    if(kind==34)
-    {
-        float t=p.y;
-        float stripe=.5+.5*cos(24*x+4*p.z+finish*.8);
-        float seam=abs(x-(cut==0u?-.23:cut==1u?.34:0));
-        if(modern && uniformCut==0u && (cut==0u || cut==3u))
-        {
-            // Centre vent, topstitched lower edge and two pocket flaps.
-            float opening=abs(x-.016);
-            if(p.z>.41 && abs(ax-.382)<.179 && t>.21 && t<.38)
-                return t>.334?rgb*.69:rgb*1.105;
-            if(p.z>0 && opening<.021+.09*smoothstep(.68,1,t))return rgb*.66;
-            if(t>.964)return rgb*.76;
-            return rgb*(.995+.018*stripe);
-        }
-        half3 skirt=lerp(rgb,edge,female?.24:.09);
-        skirt*=.939+.081*stripe;
-        if(era<4u && t>.12 && t<.94)
-        {
-            if(cut==1u && ax<.315 && p.z>.35)skirt=lerp(skirt,piping,.4);
-            if(cut==2u && t>.785)skirt=t>.839 && t<.868?piping:lerp(edge,skirt,.33);
-            if(cut==3u && x>.13 && x<.36 && p.z>.4)skirt=lerp(edge,piping,x>.304?.75:.13);
-            if(cut==4u && t>.188 && ax>.722)skirt*=.816;
-            if(woven && t>.67 && t<.79)
-                skirt=abs(frac(x*5)-.5)*.126<abs(t-.727)?piping:edge;
-        }
-        if(t<.115)
-        {
-            if(ax<.15 && p.z>.75)return lerp(piping,edge,.22);
-            return t>.094?piping:edge*.74;
-        }
-        if(era==3u && t>.865 && t<.933 && !field)
-        {
-            float zig=abs(frac((x+1)*8)-.5);
-            return abs(t-.899)<.012+zig*.028?piping:edge;
-        }
-        if(t>.94 && !modern)return t>.978?piping*.89:edge;
-        if(p.z>0 && seam<.041 && cut!=2u)return edge*.85;
-        if(part.y==6 && (era>=4u && (cut!=2u || !female)))return rgb*.98;
-        if(part.y==6 && cut==2u)return lerp(skirt,edge,.20)*(.9+.10*stripe);
-        return skirt;
-    }
-    if(kind==25)
-    {
-        float cuff=cuffLevel(ticket,style);
-        if(y<cuff+.048)return y<cuff+.007 || y>cuff+.041?piping:edge;
-        if(era==3u && y<cuff+.081 && !field)return y<cuff+.067?edge:piping;
-        if(cut==1u && y<cuff+.124)return rgb*.716;
-        if(!modern && cut==2u && abs(y-1.172)<.018)return edge;
-        if(cut==4u && y<1.111)return lerp(rgb,edge,.51);
-        return rgb;
-    }
-    float waist=modern?.96:industrial?.982:1.012+.008*(float)cut;
-    float width=modern?.019:industrial?.027:style==1u?.062:.031+.004*(float)finish;
-    float belt=abs(y-waist);
-    float blur=clamp(.46*max(fwidth(y),fwidth(x)),.00075,.018);
-    if(modern && uniformCut==0u && !field && (cut==0u || cut==3u) && y>.936 && y<1.034)
-        return ax<.005 && p.z>.066?rgb*.65:rgb;
-    if(belt<width)
-    {
-        if(p.z>.075 && ax<.026 && belt<width*.71)return lerp(piping,edge,.27);
-        return belt>width-.005?piping*.88:modern||industrial?half3(.245,.183,.147):edge*.79;
-    }
-    if(y<waist)
-    {
-        if(modern||industrial)return rgb;
-        // Legs only carry trousers and boots. There is a single hem on the
-        // separately skinned coat, including during lunges and high steps.
-        if(y<.31 && !woven)return y>.288?edge:half3(.294,.214,.187);
-        if(y<.917)return lerp(rgb,half3(.196,.19,.213),.67);
-        return rgb*(.926+.045*cos(x*76+y*4));
-    }
-    float drop=1.409-y;
-    float seam=0,inside=0;
-    if(era==1u)
-    {
-        float neck=abs(length(float2(x,drop*.827))-.088);
-        if(neck<.021)return neck<.008?piping:edge;
-        if(drop>.075 && drop<.192 && ax<.02 && p.z>.045)
-            return frac(y*30)<.188?piping:edge;
-        if(cut==2u && ax>.084 && ax<.108 && p.z>.033)return edge;
-        return rgb;
-    }
-    if(modern||industrial)
-    {
-        if(p.z>.042 && modern && cut==1u)
-        {
-            // Crewneck, a contrast yoke and the pouch of a hooded top.
-            float radius=length(float2(x,drop*1.29));
-            if(radius<.076)return radius>.062?edge:piping;
-            if(finish==1u && abs(ax-.037)<.004 && drop<.174)return piping;
-            if(finish==2u && drop>.103 && drop<.147)return edge;
-            if(finish==3u && drop>.224 && drop<.333 && ax<.091+(drop-.224)*.18)
-                return drop<.234?edge:rgb*.894;
-            return rgb;
-        }
-        if(p.z>.042 && cut==4u)
-        {
-            if(ax<.049)return ax<.039?piping:edge;
-            if(y>1.22 && y<1.29 && ax>.061 && ax<.114)return y>1.28?edge:rgb*.842;
-        }
-        float lapel=ax-(.096-.56*drop);
-        inside=hanPaint(lapel,blur);
-        seam=abs(lapel);
-        if(p.z>.049)
-        {
-            if(cut==0u || cut==3u || industrial)
-            {
-                if(drop>-.013 && inside>.5)
-                {
-                    if(!female && ax<.012 && drop<.185)return edge;
-                    return piping;
-                }
-                if(seam<.013 && drop<.185)return edge;
-            }
-            if(cut==2u && abs(ax-.075)<.041 && y>1.19 && y<1.259)
-                return y>1.247?edge:rgb*.90;
-            if(ax<.005 && cut!=1u)return frac(y*14)<.156?piping:edge;
-        }
-        if(modern && field && abs(y-1.14)<.016)return piping;
-        return rgb;
-    }
-    if(p.z>0)
-    {
-        if(wrap)
-        {
-            // Upright frog closures, paired open fronts and crossed
-            // collars belong to different patterns, not just colourways.
-            if(cut==3u || cut==4u)
-            {
-                float opening=abs(x-(cut==3u?.03:0));
-                if(cut==4u && ax<.048)return ax<.034?piping:edge;
-                if(cut==3u)
-                {
-                    if(y>1.372)return y>1.393?piping:edge;
-                    if(opening<.047 && abs(frac(y*13.25)-.5)<.078)return piping;
-                    if(opening<.008)return edge;
-                }
-                if(cut==4u && ax>.063 && ax<.105 && abs(y-1.119)<.033)return rgb*.86;
-                return rgb;
-            }
-            if(cut==1u)
-            {
-                float round=length(float2(x,drop*1.07));
-                if(round<.085)return round<.061?lerp(piping,skin,.25):edge;
-                float angle=x+.059-.34*drop;
-                if(drop>.046 && abs(angle)<.018 && round>.076)return abs(angle)<.011?edge:piping;
-                return rgb;
-            }
-            float fold=-.082+drop*(.538+.083*(float)cut);
-            seam=min(abs(x-fold),fold<=0?abs(x+fold):1);
-            inside=hanPaint(ax+fold,blur);
-            if(inside>.5)return cut==2u?lerp(piping,edge,.41):piping;
-        }
-        else if(woven)
-        {
-            seam=abs(length(float2(x,.78*drop))-.112);
-            if(seam<.045)return frac(seam*78)<.47?edge:piping;
-        }
-        else
-        {
-            if(cut==3u && y>1.122)
-            {
-                float sash=x-.122+.848*drop;
-                if(abs(sash)<.041)return abs(sash)<.034?edge:piping;
-            }
-            if(cut==4u && (ax<.027 || robe && ax<.044))return ax<.019?piping:edge;
-            float opening=.073-drop*(cut==2u?.86:.52);
-            seam=abs(ax-max(0,opening));
-            if(ax<opening)return piping;
-            if(y<1.24 && cut!=1u && !robe)
-                seam=abs(length(float2(x,1.24-y)));
-            if(seam<.009 && frac(y*14)<.21)return piping;
-        }
-        if(seam<.024)return seam<.006 || seam>.019?piping:edge;
-    }
-    if(job==7u || job==13u)
-    {
-        if(y<1.272 && ax<.129 && p.z>.036)
-            return job==7u?half3(.417,.277,.189):piping;
-    }
-    return rgb;
+    return hanTextiles(part,p,look,rgb,skin);
 }
 #endif

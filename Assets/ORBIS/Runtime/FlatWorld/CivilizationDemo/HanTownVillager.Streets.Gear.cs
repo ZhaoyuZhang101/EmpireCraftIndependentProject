@@ -54,6 +54,36 @@ namespace Orbis.Flat
                 return m;
             }
 
+            // All headwear sits above the last knot of the identity curve.
+            // Fit both diameters, not just the height of the attachment.
+            public Matrix4x4 HeadwearFit(int look)
+            {
+                var fit=look==0 || bodyShapes==null ? new Vector3(1,1,0)
+                    : bodyShapes[look][bodyShapes[look].Length-1];
+                return Matrix4x4.TRS(new Vector3(.026f,1.60f+fit.z,-.003f*fit.y),
+                    Quaternion.identity,new Vector3(fit.x,1,fit.y));
+            }
+
+            // Use the same shoulder width, chest depth and shoulder-to-waist
+            // length as the identity mesh. Only the pose changes each frame.
+            Matrix4x4[] courtFit;
+            public Matrix4x4 CourtDressFit(int look)
+            {
+                var origin=new Vector3(.026f,1.306f,-.005f);
+                if (look==0 || bodyShapes==null) return Matrix4x4.Translate(origin);
+                courtFit??=new Matrix4x4[bodyShapes.Length];
+                ref var fit=ref courtFit[look];
+                if(fit.m33==0)
+                {
+                    var shoulder=FitSocket(origin,look);
+                    var edge=FitSocket(new Vector3(.226f,1.26f,.15f),look);
+                    var waist=FitSocket(new Vector3(.026f,.906f,0),look);
+                    var scale=new Vector3((edge.x-.026f)/.2f,(shoulder.y-waist.y)/.4f,edge.z/.15f);
+                    fit=Matrix4x4.TRS(shoulder,Quaternion.identity,scale);
+                }
+                return fit;
+            }
+
             public Vector3 FitSocket(Vector3 point,int look)
             {
                 if (look==0 || bodyShapes==null) return point;
@@ -77,23 +107,24 @@ namespace Orbis.Flat
                 GearQueue=null;
             }
 
-            void Dress(TownCrowdResident p,Matrix4x4 model,int fit,bool gestures,bool rain,bool mantle)
+            // Bit 3 of the body code in _HanLook.w. Same packing as HanTownPose.
+            internal const float CourtDressFlag=80f;
+
+            void Dress(TownCrowdResident p,Matrix4x4 model,int fit,bool gestures,bool rain)
             {
-                // A hood and cape occupy the head and shoulder sockets. An
-                // umbrella leaves the chest free but owns the right hand.
-                if(mantle)return;
+                // An umbrella leaves the chest free but owns the right hand.
                 bool reigns=(p.Roles&LifeRole.Ruler)!=0;
                 if (p.IsRoyal)
                 {
-                    if (!Modern) Wear(reigns?StreetGear.Diadem:StreetGear.Tiara,Socket.Head,new Vector3(.028f,1.608f,.012f));
-                    Wear(Modern ? StreetGear.Sash : StreetGear.Collar,Socket.Chest,new Vector3(.027f,1.306f,-.005f));
+                    if (!Modern) Wear(reigns?StreetGear.Diadem:StreetGear.Tiara,Socket.Head,default);
+                    Wear(Modern ? StreetGear.Sash : StreetGear.Collar,Socket.Chest,default);
                     if (reigns && !Modern && !rain && !gestures)
                         Wear(StreetGear.Order,Socket.Right,new Vector3(.284f,.788f,.025f));
                 }
                 else if (p.IsOfficial)
                 {
-                    if (!Modern) Wear(StreetGear.Cap,Socket.Head,new Vector3(.028f,1.606f,.008f));
-                    Wear(StreetGear.Pendant,Socket.Chest,new Vector3(.124f,1.243f,.108f));
+                    if (!Modern) Wear(StreetGear.Cap,Socket.Head,default);
+                    Wear(StreetGear.Pendant,Socket.Chest,default);
                 }
                 else if (p.IsScholar)
                 {
@@ -111,8 +142,11 @@ namespace Orbis.Flat
                         if (piece.isReadable)piece.UploadMeshData(true);
                         gear.Add(key,piece);
                     }
-                    var point=assets.FitSocket(bind,fit);
-                    var mat=model*assets.SocketPose(bone,p.Pose,gestures)*Matrix4x4.Translate(point);
+                    bool head=bone==Socket.Head;
+                    bool court=kind is StreetGear.Collar or StreetGear.Sash or StreetGear.Pendant;
+                    var socket=head ? assets.HeadwearFit(fit) : court ? assets.CourtDressFit(fit)
+                        : Matrix4x4.Translate(assets.FitSocket(bind,fit));
+                    var mat=model*assets.SocketPose(bone,p.Pose,gestures)*socket;
                     if(kind==StreetGear.Diadem) CrownPosition=mat.GetColumn(3);
                     GearQueue(piece,mat);
                     GearPieces++;

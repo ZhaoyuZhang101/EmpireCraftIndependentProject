@@ -16,9 +16,9 @@ namespace Orbis.Flat
                 var pose=batch.Poses[batch.Count-1];
                 var cloth=TownArchitecture.RainFabric(wardrobeFamily,RainEra);
                 int tone=RainEra<2?0:RainEra>=5?6+(uniform&1):uniform&3;
-                var head=model*assets.SocketPose(Socket.Head,pose)*Matrix4x4.Translate(new Vector3(.027f,1.6f,.005f));
                 var chest=model*assets.SocketPose(Socket.Chest,pose)*Matrix4x4.Translate(new Vector3(.026f,1.307f,-.014f));
-                GearQueue(RainMesh(RainPiece.Hat,cloth,tone),head);
+                // The sentry already wears a fitted helmet. A second hood
+                // would cut through its crest and cover the cheek guards.
                 GearQueue(RainMesh(RainPiece.Mantle,cloth,tone),chest);
             }
 

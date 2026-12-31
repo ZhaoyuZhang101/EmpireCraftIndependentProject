@@ -11,7 +11,9 @@ namespace Orbis.Flat
     // 战争、宗族、史书三个窗口，版式照模组的 WarInfoWindow、SpecificClanWindow、AnnalsPage
     public sealed partial class FlatWorldApp
     {
-        static readonly Color32 AttackTone = ShellColors.Hex(0xA5432F), DefendTone = ShellColors.Hex(0x4A6FA5), AttackInk = ShellColors.Hex(0xE0806C), DefendInk = ShellColors.Hex(0x8FB0E0);
+        // 战争窗口按军旗标记攻守，文字用同色系的亮色。世界地图仍以国色标明归属。
+        static readonly Color32 AttackTone = BattleArtAtlas.StandardInk(0), DefendTone = BattleArtAtlas.StandardInk(1),
+            AttackInk = ShellColors.Hex(0x8FB0E0), DefendInk = ShellColors.Hex(0xE0806C);
 
         // 两边对比的一行：左数、从图标往两边伸的条、右数。份额按大的一方算满格
         static void Versus(Pane card, float y, string icon, string label, double left, double right, string leftText, string rightText, Color32 leftTone, Color32 rightTone)
@@ -41,6 +43,7 @@ namespace Orbis.Flat
                 x.SetTitle("战争"); x.SetNation(w, null);
                 var none = ShellRail.Of("swords", "天下战事", w == null ? "" : w.LiveWars.Count == 0 ? "四海无战" : w.LiveWars.Count + " 场正在打");
                 if (w != null) none.Nav("list", "globe", "天下战事", w.LiveWars.Count.ToString());
+                if (w != null && w.LiveRealms.Count > 0) none.Nav("military", "shield", "驻军港防");
                 return none;
             }
             x.SetTitle(WarName(v)); x.SetNation(w, v.MainAttacker);
@@ -62,7 +65,7 @@ namespace Orbis.Flat
         {
             var w = CoreHere();
             if (w == null) return NoCore(page);
-            if (x.Page == "military") return false;
+            if (x.Page == "military") return DrawWarMilitary(w, page, x);
             if (activeWar == null || x.Page == "list") DrawWars(w, page, x);
             else if (x.Page == "sides") DrawWarSides(w, activeWar, page);
             else if (x.Page == "reports") DrawWarReports(w, activeWar, page);

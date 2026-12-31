@@ -46,6 +46,7 @@ namespace Orbis.Flat
             if (running) notableClock += Time.deltaTime;
 
             Array.Clear(notableActive,0,notableActors.Count);
+            int wardrobeEra = Town.WardrobeEra;
 
             for (int i = 0; i < notableActors.Count; i++)
             {
@@ -61,9 +62,7 @@ namespace Orbis.Flat
                     continue;
                 }
 
-                int wantOutfit = builtModern ? HanTownVillager.ModernOutfitFor(
-                    item.Member.IsChild ? TownProfession.Child : TownProfession.Scholar, item.MemberIndex + item.Group.GroupIndex * 3) : 0;
-                if (item.Actor.ModernOutfit != wantOutfit) item.Actor.SetModernOutfit(wantOutfit);
+                item.Actor.SetWardrobeEra(wardrobeEra,item.Member.PersonId);
 
                 ComputeFamilyMemberPose(item.Group, item.MemberIndex, notableClock, out notablePos[i], out notableWalk[i], out notableYaw[i]);
                 notableActive[i] = true;
@@ -139,13 +138,13 @@ namespace Orbis.Flat
                 {
                     var m = g.Members[mi];
                     displayedKin.Add(m.PersonId);
-                    var actor = HanTownVillager.CreateRecorded(people,world,world.PersonByKey(m.PersonId),Site.Family);
+                    var likeness = new ResidentLikeness(world,world.PersonByKey(m.PersonId));
+                    var actor = HanTownVillager.CreateRecorded(people,likeness,Site.Family,portrait:false);
                     actor.name = $"名望 · {g.HouseholdTitle} · {m.KinshipTitle} {m.Name}";
                     actor.SetGuardRole(TownGuardRole.Civilian);
-                    // Life stage & dress: children get child proportions; heads of household dress as scholars/merchants.
-                    var job = m.IsChild ? TownProfession.Child
-                        : (mi == 0 ? ((gi & 1) == 0 ? TownProfession.Scholar : TownProfession.Merchant) : TownProfession.Commoner);
-                    actor.SetLife(job, m.IsChild ? HanTownVillager.AgeClassFor(m.Age) : 0, Town.AcceptedEra);
+                    // Moving up in the household list must not change a person's trade.
+                    var job = TownCrowdResident.RecordedTrade(likeness.Seed,likeness.Roles);
+                    actor.SetLife(job, HanTownVillager.AgeClassFor(likeness.Age), Town.WardrobeEra);
                     notableActors.Add(new NotableMemberActor
                     {
                         Group = g,
@@ -426,9 +425,11 @@ namespace Orbis.Flat
             if (notableFamilies.Count == 0 && Site.City != null && Site.City.World != null)
                 notableFamilies = CityNotableFamilyRegistry.Collect(Site.City.World, Site.City, maxFamilies: 4, maxMembersPerFamily: 5);
 
-            return BuildingInteriorBuilder.Build(
+            var snapshot = BuildingInteriorBuilder.Build(
                 Site.City?.World, Site.City, lotIndex, kind, lot.Name,
                 Site.ArchitectureFamily, Site.Family, notableFamilies, locals, Town.IsNight, Site.Key, Site.Tile);
+            snapshot.WardrobeEra = Town.WardrobeEra;
+            return snapshot;
         }
 
         static BuildingInteriorKind MapBuildingKind(TownBuildingKind kind) => kind switch

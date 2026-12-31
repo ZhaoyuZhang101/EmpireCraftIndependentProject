@@ -74,7 +74,6 @@ namespace Orbis.Flat
         sealed class ConstructionWorker
         {
             public HanTownVillager Actor;
-            public GameObject Helmet;
             public Vector2 Pos;
             public Vector2 Facing;
             public int AssignedBlock = -1;
@@ -376,16 +375,13 @@ namespace Orbis.Flat
                 int idx = builders.Count;
                 var actor = HanTownVillager.Create(workersRoot, 9100 + idx, site.Family, site.Key ^ (7717 + idx * 53));
                 actor.name = $"现代建筑工人_{idx + 1}";
-                actor.SetModernOutfit(2); // Modern workwear jacket & jeans
-                var helmet = TownArchitecture.WorkerHardHatObject(actor.transform);
-                helmet.transform.localPosition = new Vector3(0f, 1.56f, 0f);
+                actor.SetConstructionEra(5);
                 var siteTarget = activeSites[idx % activeSites.Count];
                 float ang = (idx * 1.37f) % (Mathf.PI * 2f);
                 Vector2 spawn = siteTarget.LocalPos + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * 10.2f;
                 builders.Add(new ConstructionWorker
                 {
                     Actor = actor,
-                    Helmet = helmet,
                     Pos = spawn,
                     Facing = (siteTarget.LocalPos - spawn).normalized,
                     AssignedBlock = siteTarget.BlockIndex,

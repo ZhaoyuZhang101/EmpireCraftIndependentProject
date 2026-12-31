@@ -324,8 +324,10 @@ void applyPose(inout HanVertex v, float4 pose)
     v.normal = n * rsqrt(max(dot(n, n), 1e-12));
 
     // Body code packed in the tens of _HanLook.w (units keep the hat/basket flags):
-    //   bits 0-1 age class (0 adult, 1 child, 2 teen, 3 small child), bit 2 running lean.
+    //   bits 0-1 age class (0 adult, 1 child, 2 teen, 3 small child),
+    //   bit 2 running lean, bit 3 fitted court mantle or sash (handled by tailoring).
     float bodyCode = floor(max(0, UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanLook).w) / 10);
+    bodyCode=fmod(bodyCode,8);
     UNITY_BRANCH if (bodyCode > 0)
     {
         float ageClass = fmod(bodyCode, 4);

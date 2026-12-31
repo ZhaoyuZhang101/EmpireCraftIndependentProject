@@ -83,7 +83,31 @@ namespace Orbis.Flat
                 if(!mesh || mesh.vertexCount!=sewn.Points.Length || mesh.GetIndexCount(0)!=sewn.Faces.Length ||
                     mesh.vertexCount==n || !Array.TrueForAll(sewn.Points,mesh.bounds.Contains))
                     throw new InvalidDataException("wrong sewn model after first use");
-                return $"base={mesh.vertexCount}/{mesh.GetIndexCount(0)} sockets={sockets.Length}";
+                // Use one face in both views concurrently, as when entering a shop.
+                // A lease for the higher detail level must never replace its street mesh.
+                const int look=3;
+                IdentityLease street=null, portrait=null, repeat=null;
+                try
+                {
+                    street=AcquireIdentity("Huaxia",look,TownGuardRole.Civilian);
+                    portrait=AcquireIdentity("Huaxia",look,TownGuardRole.Civilian,portrait:true);
+                    repeat=AcquireIdentity("Huaxia",look,TownGuardRole.Civilian,portrait:true);
+                    var expected=new ResidentPattern("Huaxia",look,true,portrait:true);
+                    if(!street.Mesh || !portrait.Mesh || street.Mesh==portrait.Mesh ||
+                        portrait!=repeat || portrait.Users<2 ||
+                        portrait.Mesh.vertexCount<=street.Mesh.vertexCount ||
+                        portrait.Mesh.vertexCount!=expected.Points.Length ||
+                        portrait.Mesh.GetIndexCount(0)!=expected.Faces.Length ||
+                        !Array.TrueForAll(expected.Points,portrait.Mesh.bounds.Contains))
+                        throw new InvalidDataException("resident detail levels share an invalid mesh or lease");
+                    return $"base={mesh.vertexCount}/{mesh.GetIndexCount(0)} sockets={sockets.Length} portrait={portrait.Mesh.vertexCount}";
+                }
+                finally
+                {
+                    ReturnIdentity(repeat);
+                    ReturnIdentity(portrait);
+                    ReturnIdentity(street);
+                }
             }
 
             internal int VerifyStagedArt()

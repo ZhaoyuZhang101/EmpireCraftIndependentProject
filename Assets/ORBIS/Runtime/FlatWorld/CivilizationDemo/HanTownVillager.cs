@@ -65,33 +65,47 @@ namespace Orbis.Flat
 
         public static HanTownVillager Create(Transform parent, int variant, string family) => Create(parent, variant, family, 0);
 
-        public static HanTownVillager Create(Transform parent, int variant, string family, int settlementKey)
+        public static HanTownVillager Create(Transform parent, int variant, string family, int settlementKey) =>
+            Create(parent,variant,family,settlementKey,false);
+
+        internal static HanTownVillager Create(Transform parent, int variant, string family, int settlementKey, bool portrait)
         {
             if (assets == null) assets = new SharedAssets();
             var identity = new TownResidentIdentity(settlementKey, variant);
             uint seed = unchecked((uint)identity.Subject * 2654435761u);
             int style = (int)((settlementKey == 0 ? (uint)variant : seed >> 8) % 6u);
-            return CreateResident(parent,family,seed,style,identity.Appearance,identity.Female);
+            return CreateResident(parent,family,seed,style,identity.Appearance,identity.Female,portrait);
         }
 
         internal static HanTownVillager CreateRecorded(Transform parent,EmpireCraft.Core.EmpireWorld world,
             EmpireCraft.Core.Person person,string localFamily)
         {
-            assets ??= new SharedAssets();
-            var record=world.Lives.For(person);
-            string family=string.IsNullOrEmpty(record?.AppearanceOrigin)?localFamily:record.AppearanceOrigin;
-            uint seed=world.Lives.Appearance(person);
-            int style=(int)(TownCrowdResident.Hash(seed+3)%6);
-            bool female=person.Sex==EmpireCraft.Core.Sex.Female;
-            return CreateResident(parent,family,seed,style,style%3*2+(female?1:0),female);
+            return CreateRecorded(parent,new ResidentLikeness(world,person),localFamily,false);
         }
 
-        static HanTownVillager CreateResident(Transform parent,string family,uint seed,int style,int appearance,bool female)
+        internal static HanTownVillager CreateRecorded(Transform parent, ResidentLikeness likeness,
+            string localFamily, bool portrait)
+        {
+            string family=string.IsNullOrEmpty(likeness.Origin)?localFamily:likeness.Origin;
+            return CreateStreetResident(parent,family,likeness.Seed,likeness.Female,portrait);
+        }
+
+        internal static HanTownVillager CreateStreetResident(Transform parent,string family,uint seed,
+            bool female,bool portrait)
+        {
+            assets ??= new SharedAssets();
+            int style=TownCrowdResident.StyleFor(seed);
+            int shape=style%3*2+(female?1:0);
+            return CreateResident(parent,family,seed,style,shape,female,portrait);
+        }
+
+        static HanTownVillager CreateResident(Transform parent,string family,uint seed,int style,int appearance,bool female,bool portrait=false)
         {
             using var resident=buildResident.Auto();
-            assets.Model(family, style, appearance == 0, out var mesh, out var look, out var familyName);
+            assets.Model(family, style, appearance == 0 && !portrait, out var mesh, out var look, out var familyName);
             string normalized = familyName == "Han RT" ? "Huaxia" : familyName;
-            var lease = appearance == 0 ? null : assets.AcquireIdentity(normalized, appearance, TownGuardRole.Civilian);
+            var lease = appearance == 0 && !portrait ? null :
+                assets.AcquireIdentity(normalized, appearance, TownGuardRole.Civilian, portrait);
             look.y=FacialHair(seed,female,0);
             var root = new GameObject(familyName + " · 平民");
             root.transform.SetParent(parent, false);
@@ -103,6 +117,7 @@ namespace Orbis.Flat
             actor.civilianLease = lease;
             actor.AppearanceIndex = appearance;
             actor.residentSeed = seed;
+            actor.residentStyle = style;
             actor.cultureFamily = normalized;
             actor.body.sharedMaterial = assets.Material;
             actor.body.shadowCastingMode = ShadowCastingMode.On;
@@ -175,12 +190,14 @@ namespace Orbis.Flat
             properties.SetVector(ClipId, clip);
             properties.SetVector(PoseId, new Vector4(clockStart, 1f / TransitionSeconds, blend ? 0 : 1, fieldClock==null?1:2));
             body.SetPropertyBlock(properties);
+            if(studioCrown)studioCrown.SetPropertyBlock(properties);
         }
 
         private void OnDestroy()
         {
             if (properties == null) return;
             ClearWallPose();
+            if(studioCrownMesh)ReleaseStudioCrown(ownerDestroyed:true);
             assets.ReturnEpoch(epochLease);
             assets.ReturnIdentity(civilianLease);
             assets.ReturnIdentity(dutyLease);
@@ -320,14 +337,51 @@ namespace Orbis.Flat
                 civilianPalette = palette;
                 ramps = Texture(4, palette.Length / 16, TextureFormat.RGBA32, palette, "Town resident pigments");
                 var motion=bytes.GetSubArray(checked(baseOffset+baseBytes),checked(controls*3*frames*16));
-                ReadSockets(motion.AsReadOnlySpan(),controls,frames);
                 poses=CreateTexture(controls*3,frames,TextureFormat.RGBAFloat,"Han RT pose atlas");
                 poses.LoadRawTextureData(motion);
+                // Adjust the writable upload buffer, leaving the shared TextAsset intact.
+                var upload=poses.GetRawTextureData<byte>().AsSpan();
+                FitWorkReach(upload,controls*48);
+                ReadSockets(upload,controls,frames);
                 poses.Apply(false,true);
                 Material = new Material(shader) { name = "Town residents · 地表光照像素", enableInstancing = true };
                 Material.SetTexture("_HanAtlas", poses);
                 Material.SetTexture("_HanPalette", ramps);
                 TownArchitecture.ApplyMapLighting(Material);
+            }
+
+            // The original work clip curls both palms through the front of a
+            // full apron. Turn each arm as a unit about its animated shoulder
+            // before extracting prop sockets. The left grip starts further back.
+            // Only the five civilian arm controls on each side move. Mounted
+            // channels use the same frame numbers for a different animation.
+            void FitWorkReach(Span<byte> atlas,int stride)
+            {
+                var work=Clips[(int)Motion.Work];
+                for(int frame=work.First;frame<work.First+work.Count;frame++)
+                {
+                    var rows=MemoryMarshal.Cast<byte,Vector4>(atlas.Slice(frame*stride,stride));
+                    Swing(rows,23,-.155f,LabourPose.LeftBind,.283f);
+                    Swing(rows,28,.203f,LabourPose.RightBind,.203f);
+                }
+                static void Swing(Span<Vector4> rows,int arm,float shoulderX,Vector3 grip,float arc)
+                {
+                    var palm=new Vector4(grip.x,grip.y,grip.z,1);
+                    float reach=Vector4.Dot(rows[3*(arm+4)+2],palm);
+                    float angle=arc*Mathf.SmoothStep(0,1,Mathf.InverseLerp(.019f,.149f,reach));
+                    if(angle<=0)return;
+                    var shoulder=new Vector4(shoulderX,1.382f,-.014f,1);
+                    float py=Vector4.Dot(rows[3*arm+1],shoulder),pz=Vector4.Dot(rows[3*arm+2],shoulder);
+                    float c=Mathf.Cos(angle),s=Mathf.Sin(angle);
+                    for(int j=3*arm;j<3*(arm+5);j+=3)
+                    {
+                        var y=rows[j+1];var z=rows[j+2];
+                        y.w-=py;z.w-=pz;
+                        rows[j+1]=c*y+s*z;
+                        rows[j+2]=c*z-s*y;
+                        rows[j+1].w+=py;rows[j+2].w+=pz;
+                    }
+                }
             }
 
             private byte[] ReadOutfitIndex(byte[] wardrobe)

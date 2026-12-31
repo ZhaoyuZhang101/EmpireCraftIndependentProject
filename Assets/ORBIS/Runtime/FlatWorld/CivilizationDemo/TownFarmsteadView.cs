@@ -172,12 +172,12 @@ namespace Orbis.Flat
                 {
                     node.Farmer = HanTownVillager.Create(node.Root, 9000 + i * 2, site.Family, site.Key ^ (7717 + i * 131));
                     var prof = farm.Crop == FarmCrop.Orchard ? TownProfession.Woodcutter : TownProfession.Farmer;
-                    node.Farmer.SetLife(prof, 0);
+                    node.Farmer.SetLife(prof, 0, town.WardrobeEra);
                     if (builtModern) node.Farmer.SetModernOutfit(HanTownVillager.ModernOutfitFor(prof, 9000 + i * 2));
                     if (i % 3 == 1)
                     {
                         node.Helper = HanTownVillager.Create(node.Root, 9001 + i * 2, site.Family, site.Key ^ (9119 + i * 37));
-                        node.Helper.SetLife(TownProfession.Child, 1);
+                        node.Helper.SetLife(TownProfession.Child, 1, town.WardrobeEra);
                         if (builtModern) node.Helper.SetModernOutfit(HanTownVillager.ModernOutfitFor(TownProfession.Child, 9001 + i * 2));
                     }
                 }
@@ -231,6 +231,7 @@ namespace Orbis.Flat
             var north = actor.transform.forward;
             var face = walking ? b - a : depthAxis;
             if (face.sqrMagnitude > 1e-4f) actor.transform.rotation *= Quaternion.Euler(0f, Mathf.Atan2(face.x, face.y) * Mathf.Rad2Deg, 0f);
+            actor.SetWardrobeEra(town.WardrobeEra);
             actor.SetMotion(walking ? (child ? 1.6f : .8f) : 0f, !walking);
             var up = PlanetCoordinateSystem.SurfaceNormal(loc);
             var radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z);

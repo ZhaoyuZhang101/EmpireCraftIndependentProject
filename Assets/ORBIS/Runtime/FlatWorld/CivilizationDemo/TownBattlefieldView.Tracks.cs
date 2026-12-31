@@ -52,9 +52,9 @@ namespace Orbis.Flat
             nextPress=Sim.Elapsed+.16f;
         }
 
-        void StampWear(Vector2 at,float radius,float pressure,bool fire=false)
+        void StampWear(Vector2 at,float radius,float pressure,bool impact=false,bool scorch=false)
         {
-            if(wearPixels==null || !recording && !fire)return;
+            if(wearPixels==null || !recording && !impact)return;
             float x=(at.x/ (2*wearX)+.5f)*WearWidth-.5f;
             float y=(at.y/ (2*wearZ)+.5f)*WearHeight-.5f;
             float rx=radius*WearWidth/(2*wearX), ry=radius*WearHeight/(2*wearZ);
@@ -68,7 +68,11 @@ namespace Orbis.Flat
                 int index=row*WearWidth+col;
                 var c=wearPixels[index];
                 int amount=Mathf.RoundToInt(pressure*k*k);
-                if(fire)c.g=(byte)Mathf.Min(255,c.g+amount);
+                if(impact)
+                {
+                    c.r=(byte)Mathf.Min(255,c.r+Mathf.RoundToInt(pressure*k));
+                    if(scorch)c.g=(byte)Mathf.Min(255,c.g+amount);
+                }
                 else c.r=(byte)Mathf.Min(255,c.r+amount);
                 wearPixels[index]=c;
                 dirty=true;

@@ -11,6 +11,7 @@ namespace Orbis.Flat
     {
         bool builtModern;
         HanTownVillager[] modernDressedActors;
+        int dressedEra = -1;
         TownModernTransitView transit;
         TownHistoricMetropolisView historicCity;
 
@@ -77,21 +78,20 @@ namespace Orbis.Flat
                 if (!modern) { transit?.Dispose(); transit = null; Town.ModernSprawlAreaSqM = 0f; Town.ModernSprawlBuildingCount = 0; }
             }
 
-            // Residents adopt contemporary clothing (re-applied whenever the actor roster is rebuilt).
-            if (Actors != null && modernDressedActors != Actors)
+            // The same crew can survive multiple pre-industrial upgrades.
+            int era = Town.WardrobeEra;
+            if (Actors != null && (modernDressedActors != Actors || dressedEra != era))
             {
                 for (int i = 0; i < Actors.Length; i++)
                 {
                     var actor = Actors[i];
                     if (!actor) continue;
                     var person = Town.People[i];
-                    actor.SetModernOutfit(builtModern
-                        ? HanTownVillager.ModernOutfitFor(HanTownVillager.ProfessionOf(person.Trade, person.Index), person.Index)
-                        : 0);
+                    actor.SetWardrobeEra(era,modernOverride:HanTownVillager.ModernOutfitFor(actor.Profession,person.Index));
                 }
                 modernDressedActors = Actors;
+                dressedEra = era;
             }
-            if (streetArt != null) streetArt.Modern = builtModern;
         }
 
         void RefreshModernTransit(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows, float dt)

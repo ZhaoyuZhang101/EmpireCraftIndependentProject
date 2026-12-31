@@ -90,8 +90,37 @@ namespace EmpireCraft.Core
         public string CurrentTask = "";
     }
 
+    // Transient presentation data. Take a copy of a recorded person's
+    // identity so a second view never draws a new face from a name or slot.
+    public readonly struct ResidentLikeness
+    {
+        public readonly int PersonId;
+        public readonly LifeRole Roles;
+        public readonly uint Seed;
+        public readonly string Origin;
+        public readonly bool Female;
+        public readonly int Age;
+
+        public ResidentLikeness(EmpireWorld world, Person person)
+        {
+            PersonId = person.Id;
+            Roles = PersonRegister.Roles(world, person);
+            Seed = world.Lives.Appearance(person);
+            Origin = world.Lives.For(person)?.AppearanceOrigin;
+            Female = person.Sex == Sex.Female;
+            Age = world.AgeOf(person);
+        }
+
+        internal static ResidentLikeness? Find(EmpireWorld world, int id)
+        {
+            var person = world?.PersonByKey(id);
+            return person == null ? null : new ResidentLikeness(world, person);
+        }
+    }
+
     public sealed class InteriorOccupant
     {
+        public ResidentLikeness? Likeness;
         public int SlotIndex;
         public int RecordedPersonId = -1; // >= 0 means real EmpireWorld.People[id]
         public int LocalResidentId = -1;
@@ -114,6 +143,8 @@ namespace EmpireCraft.Core
 
     public sealed class BuildingInteriorSnapshot
     {
+        public int WardrobeEra = 2;
+        public int? SettlementKey;
         public int CityId = -1;
         public string CityName = "";
         public string RealmName = "";
@@ -408,6 +439,12 @@ namespace EmpireCraft.Core
     /// </summary>
     public static class BuildingInteriorBuilder
     {
+        // Interior windows opened without a TownSettlement still follow
+        // the same city technology and population thresholds as the street.
+        internal static int WardrobeEra(City city) => city == null ? 2 :
+            DistrictFootprint.CapitalEra(TechnologySystem.GetEraTier(TechnologySystem.GetCultureOf(city)),
+                city.PopulationCount());
+
         static readonly uint[] CivilianRobes = { 0x5C6F5Au, 0x7A5E48u, 0x4E6478u, 0x84544Au, 0x6A5C72u, 0x6E6C48u };
 
         public static BuildingInteriorSnapshot Build(
@@ -428,6 +465,8 @@ namespace EmpireCraft.Core
 
             var snap = new BuildingInteriorSnapshot
             {
+                WardrobeEra = WardrobeEra(city),
+                SettlementKey = siteKey,
                 CityId = city?.Id ?? -1,
                 CityName = cityName,
                 RealmName = realmName,
@@ -510,6 +549,8 @@ namespace EmpireCraft.Core
                 _ => "地方议事官署"
             };
             snap.Subtitle = $"{cityName} · {kindLabel} · 室内 {snap.Occupants.Count} 人";
+            foreach (var occupant in snap.Occupants)
+                occupant.Likeness = ResidentLikeness.Find(world, occupant.RecordedPersonId);
             snap.AtmosphereNote = BuildAtmosphere(kind, snap, isNight);
             return snap;
         }

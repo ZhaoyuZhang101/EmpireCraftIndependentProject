@@ -274,22 +274,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
                 : pigment.rgb;
             if(i.part.w>=24)rawRgb=hanResidentColour(i.part,p,i.look,rawRgb,palette(i.look.x,2).rgb);
             #ifdef HAN_FIELD_COLOURS
-                // Colour cloth only. Preserve the face, hands, horse, weapon
-                // and metal fittings of each period kit.
-                if(i.dye.a>0)
-                {
-                    bool cloth=sourceRow==6 || i.part.w==41 || i.part.w==24 || i.part.w==34 ||
-                        (i.part.w==25 && p.y>.86);
-                    bool band=(i.part.w==32 && p.y>1.61 && p.y<1.67);
-                    if(cloth || band)
-                    {
-                        half fold=clamp(.57h+dot(rawRgb,half3(.35,.70,.21)),.62h,1.28h);
-                        half3 clothDye=i.dye.rgb*fold;
-                        if(i.part.w==24 && (abs(p.y-.95)<.029 || abs(p.y-1.34)<.017))
-                            clothDye=lerp(clothDye,half3(.97,.80,.48),.82h);
-                        rawRgb=lerp(rawRgb,clothDye,band?1:i.dye.a);
-                    }
-                }
+                rawRgb=hanRegimentalCloth(rawRgb,sourceRow,i.part.w,p.y,i.dye);
             #endif
             half3 albedo = GammaToLinearSpace(GongbiPigment(rawRgb));
             half3 colour = albedo * (indirect + direct * shadow + watch);

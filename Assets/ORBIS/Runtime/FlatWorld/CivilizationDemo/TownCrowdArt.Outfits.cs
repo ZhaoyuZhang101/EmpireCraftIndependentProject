@@ -17,6 +17,8 @@ namespace Orbis.Flat
                 internal Outfits(string family,bool background=true)
                 {
                     Family=TownArchitecture.StyleOf(family).ToString();
+                    // Materialise immutable head samples before entering Task.Run.
+                    _=ResidentHeads.Get(0,false);
                     ResidentPattern[] Cut()=>new[]{
                         new ResidentPattern(Family,0,false),
                         new ResidentPattern(Family,1,false)

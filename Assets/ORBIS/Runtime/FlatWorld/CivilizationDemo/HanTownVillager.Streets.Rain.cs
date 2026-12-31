@@ -100,11 +100,9 @@ namespace Orbis.Flat
             // HanTownPose. A small child gets a fitted hood, not an adult pole.
             static Matrix4x4 RainFit(TownCrowdResident p,bool head)
             {
-                (float torso,float skull,float width)=p.AgeClass switch
-                {
-                    1=>(.64f,.82f,.70f), 2=>(.84f,.92f,.86f), 3=>(.52f,.76f,.62f),
-                    _=>(1f,1f,1f)
-                };
+                float torso=LabourPose.HeightFor(p.AgeClass);
+                float skull=LabourPose.HeadScaleFor(p.AgeClass);
+                float width=LabourPose.WidthFor(p.AgeClass);
                 var fit=Matrix4x4.Scale(head ? Vector3.one*skull : new Vector3(width,torso,width));
                 if(head)fit.m13=1.42f*(torso-skull);
                 if(p.Running)
@@ -124,6 +122,7 @@ namespace Orbis.Flat
                 ref readonly var pref=ref p.RainGearPref;
                 // Never test neighbouring submissions to choose an outfit. A
                 // slightly different pole length and tilt stagger nearby rims.
+                if(p.Running)model*=RainFit(p,false);
                 var handle=model*assets.SocketPose(Socket.Chest,p.Pose,job!=LabourCycle.None)*
                     Matrix4x4.Translate(batch.RainArm.Grip);
                 float extent=Mathf.SmoothStep(0,1,p.Outside01);
@@ -176,9 +175,9 @@ namespace Orbis.Flat
                 }
                 int tone=era<=1 ? 0 : p.RainGearPref.Colour;
                 if(era>=5 && p.RainGearPref.HandsFree && p.AgeClass==0)tone=6+tone%2;
-                var head=assets.FitSocket(new Vector3(.027f,1.600f,.005f),fit);
+                var head=assets.HeadwearFit(fit);
                 var headPose=assets.SocketPose(Socket.Head,p.Pose,job!=LabourCycle.None);
-                GearQueue(RainMesh(RainPiece.Hat,cloth,tone),model*RainFit(p,true)*headPose*Matrix4x4.Translate(head));
+                GearQueue(RainMesh(RainPiece.Hat,cloth,tone),model*RainFit(p,true)*headPose*head);
                 RainHatsDrawn++;
                 var neck=assets.FitSocket(new Vector3(.026f,1.307f,-.014f),fit);
                 var pose=assets.SocketPose(Socket.Chest,p.Pose,job!=LabourCycle.None);

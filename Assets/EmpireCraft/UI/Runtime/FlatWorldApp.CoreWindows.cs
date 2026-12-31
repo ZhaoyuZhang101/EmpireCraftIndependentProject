@@ -219,7 +219,6 @@ namespace Orbis.Flat
                     case "cities": BuildStateCitiesV5(w, r, into); break;
                     case "lineage": BuildStateLineageV5(w, r, into); break;
                     case "foreign": BuildStateForeignV5(w, r, into); break;
-                    case "military": BuildMilitaryForces(w, r, into); break;
                     case "culture": BuildStateCultureV5(w, r, into); break;
                     default: BuildStateOverviewV5(w, r, into); break;
                 }
@@ -247,18 +246,12 @@ namespace Orbis.Flat
             if (war != null) activeWar = war;
             if (w0 != null && (activeWar == null || !w0.Wars.Contains(activeWar))) activeWar = w0.LiveWars.Count > 0 ? w0.LiveWars[0] : null;
             var win = new ArchiveWindow("战争", "swords", CloseHudWindow, "overview", "sides", "reports", "list", "military");
+            militaryDefender = false;
             win.Rail = WarRail;
             win.Draw = DrawWar;
             win.Main = (x, page) =>
             {
                 var w = CoreHere(); if (w == null) { NoCore(w, page); return; }
-                if (x.Page == "military")
-                {
-                    var targetRealm = activeWar?.MainAttacker ?? StateRealm(w);
-                    if (targetRealm != null) BuildMilitaryForces(w, targetRealm, page);
-                    else NoCore(w, page, "尚未选中国家。");
-                    return;
-                }
                 if (activeWar == null || x.Page == "list") { if (warListPast) BuildWarPastV5(w, page, x); else BuildWarsV5(w, page, x); return; }
                 switch (x.Page)
                 {

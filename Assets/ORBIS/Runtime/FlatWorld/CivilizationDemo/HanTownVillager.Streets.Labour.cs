@@ -603,6 +603,7 @@ namespace Orbis.Flat
                 handTool.transform.SetLocalPositionAndRotation(point,rotation);
             properties.SetVector(PoseId,sample);
             body.SetPropertyBlock(properties);
+            if(studioCrown)studioCrown.SetPropertyBlock(properties);
         }
 
         void EndLabour()
@@ -612,6 +613,7 @@ namespace Orbis.Flat
             if(handTool) handTool.SetActive(false);
             properties=baseBlock; baseBlock=null;
             body.SetPropertyBlock(properties);
+            if(studioCrown)studioCrown.SetPropertyBlock(properties);
         }
 
         internal sealed partial class StreetArt
@@ -633,8 +635,17 @@ namespace Orbis.Flat
                 return labour[slot];
             }
 
-            internal Matrix4x4 UniformSocket(TownCrowdResident person,LabourCycle job,bool head=false) =>
-                assets.SocketPose(head?Socket.Head:Socket.Chest,person.Pose,job!=LabourCycle.None);
+            internal Matrix4x4 UniformSocket(TownCrowdResident person,LabourCycle job,bool head=false)
+            {
+                var pose=assets.SocketPose(head?Socket.Head:Socket.Chest,person.Pose,job!=LabourCycle.None);
+                if(!head)return pose;
+                // Match the batch actually submitted, including the first
+                // distant frame while a detailed outfit is being prepared.
+                int sex=person.Female?1:0;
+                int look=sex+2*(person.Style%3);
+                int fit=detailed && near[look]!=null?near[look].Shape:batches[sex].Shape;
+                return pose*assets.HeadwearFit(fit);
+            }
 
             void PoseWork(TownCrowdResident person,Matrix4x4 model,LabourCycle job,float time)
             {

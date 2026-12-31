@@ -30,6 +30,8 @@ namespace EmpireCraft.Core
 
     public sealed class AW3DebateScript
     {
+        public int WardrobeEra = 2;
+        public ResidentLikeness? FirstLikeness, SecondLikeness;
         public long DebateId;
         public long AcademyId = -1;
         public string AcademyName = "";
@@ -112,8 +114,13 @@ namespace EmpireCraft.Core
             float sFinal = Math.Max(10f, d.SecondScore);
             float mid = (fFinal + sFinal) * 0.5f;
 
+            int cityId = acad?.CityId ?? d.CityId;
+            var host = w != null && cityId >= 0 && cityId < w.Cities.Count ? w.Cities[cityId] : null;
             var script = new AW3DebateScript
             {
+                WardrobeEra = BuildingInteriorBuilder.WardrobeEra(host),
+                FirstLikeness = ResidentLikeness.Find(w, d.FirstSpeakerId),
+                SecondLikeness = ResidentLikeness.Find(w, d.SecondSpeakerId),
                 DebateId = d.DebateId,
                 AcademyId = acad != null ? acad.AcademyId : d.AcademyId,
                 AcademyName = acadName,

@@ -186,7 +186,7 @@ namespace Orbis.Flat
                     new Vector2(u.X, u.Z) + right * lat + fwd * dep;
                 if(rv.Engines!=null)
                     pos=rv.Engines[i].Follow(pos,played,Mathf.Clamp(u.Speed*1.55f,3.3f,9.45f));
-                if(recording && u.Domain==EeDomain.Land)
+                if(recording && u.Domain==EeDomain.Land && u.HullSpeed>.08f)
                 {
                     StampWear(pos+right*.55f,.71f,41);
                     StampWear(pos-right*.55f,.71f,41);
@@ -413,6 +413,7 @@ namespace Orbis.Flat
                 d.SetActive(true);
             }
 
+            DrawLodgedArrows(nav,ref projUsed);
             for (int i = projUsed; i < projectilePool.Count; i++) projectilePool[i].SetActive(false);
             for (int i = smokeUsed; i < smokePool.Count; i++) smokePool[i].SetActive(false);
             for (int i = dustUsed; i < dustPool.Count; i++) dustPool[i].SetActive(false);

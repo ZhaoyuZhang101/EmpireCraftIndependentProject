@@ -140,72 +140,215 @@ namespace Orbis.Flat
 
         static void StrawHat(Form f,uint body,uint light,uint edge)
         {
-            int sides=f.simple?8:16;
+            // A rain cape has its own shoulder socket. Only the lining, split
+            // bamboo, bound rim and the tie under the chin follow the head.
+            int sides=f.simple?8:32;
             for(int i=0;i<sides;i++)
             {
                 float a=i*2*Mathf.PI/sides,b=(i+1)*2*Mathf.PI/sides;
-                var p=FoldAt(a,.123f,.184f,.184f);
-                var q=FoldAt(b,.123f,.184f,.184f);
-                var r=FoldAt(a,.023f,.351f,.351f);
-                var s=FoldAt(b,.023f,.351f,.351f);
-                var tip=Vector3.up*.226f;
-                uint cane=(i&1)==0 ? body : light;
-                f.Tri(tip,p,q,Vector3.up,cane);
-                f.Quad(p,q,s,r,Vector3.up,cane);
-                f.Quad(r,s,s-Vector3.up*.018f,r-Vector3.up*.018f,r+s,edge);
-                if(f.simple)continue;
-                f.Tri(tip-Vector3.up*.015f,r-Vector3.up*.018f,s-Vector3.up*.018f,Vector3.down,body);
-                f.Quad(FoldAt(a,.077f,.268f,.268f),FoldAt(b,.077f,.268f,.268f),
-                    FoldAt(b,.068f,.285f,.285f),FoldAt(a,.068f,.285f,.285f),Vector3.up,edge);
+                Vector3 Straw(float angle,float h,float r)
+                {
+                    float c=Mathf.Cos(angle);
+                    float lift=.012f*c*(1-Mathf.Clamp01((r-.10f)*7))*Mathf.Clamp01(r*13);
+                    float curl=.011f*(1-c*c)*Mathf.Clamp01((r-.12f)*8);
+                    return FoldAt(angle,h+lift+curl,r,r*.947f);
+                }
+                var l=Straw(a,-.019f,.077f);
+                var r=Straw(b,-.019f,.077f);
+                void Weave(float h,float radius,uint dye)
+                {
+                    var u=Straw(a,h,radius);var v=Straw(b,h,radius);
+                    f.Quad(l,r,v,u,Vector3.zero,dye);
+                    l=u;r=v;
+                }
+                // Recess the split-cane panels behind concentric bindings.
+                uint cane=(i%4)==0?light:body;
+                if(!f.simple)Weave(.006f,.119f,edge);
+                Weave(-.013f,.244f,body);
+                Weave(-.005f,.248f,edge);
+                if(!f.simple)Weave(.001f,.243f,light);
+                if(!f.simple)
+                {
+                    Weave(.009f,.227f,body);
+                    Weave(.012f,.224f,i%2==0?light:edge);
+                }
+                Weave(.028f,.183f,cane);
+                if(!f.simple)
+                {
+                    Weave(.034f,.177f,edge);
+                    Weave(.038f,.171f,light);
+                }
+                Weave(.084f,.102f,cane);
+                if(!f.simple)
+                {
+                    Weave(.087f,.100f,edge);
+                    Weave(.095f,.092f,body);
+                    Weave(.142f,.030f,i%4==2?light:body);
+                }
+                f.Tri(Vector3.up*.164f,l,r,Vector3.up,cane);
             }
             if(f.simple)return;
-            f.Round(0,.208f,0,.039f,.039f,.024f,.62f,edge);
+            f.Round(0,.149f,0,.025f,.025f,.017f,.55f,edge,10);
             for(int side=-1;side<=1;side+=2)
-                f.Beam(new Vector3(side*.13f,.073f,0),new Vector3(0,-.157f,.082f),.008f,.008f,edge);
+            {
+                var a=new Vector3(side*.106f,.011f,.037f);
+                var b=new Vector3(side*.076f,-.105f,.072f);
+                var c=new Vector3(0,-.165f,.056f);
+                f.Beam(a,b,.005f,.005f,edge);
+                f.Beam(b,c,.005f,.005f,edge);
+            }
+            f.Round(0,-.172f,.056f,.008f,.008f,.014f,1,edge,6);
         }
 
-        // Leave a face opening. The brow shades the forehead, while the
-        // two side panels hang behind the jaw instead of covering the eyes.
         static void HeadWrap(Form f,RainCloth cloth,uint body,uint light,uint edge)
         {
             bool linen=cloth==RainCloth.Flax;
-            float depth=linen?.143f:.171f;
-            int sides=f.simple?8:12;
-            f.Round(0,.006f,0,.137f,depth,.073f,.95f,body,sides);
-            f.Round(0,.079f,0,.131f,depth*.95f,.046f,.61f,light,sides);
-            f.Round(0,.012f,.008f,.141f,depth+.011f,.018f,1,edge,sides);
-            if(!f.simple)
+            bool waxed=cloth==RainCloth.Waxed;
+            bool shell=cloth==RainCloth.Shell;
+            bool hood=waxed || shell;
+            int sides=f.simple?8:24;
+            float lip=f.simple?(hood?.041f:.012f):shell?.048f:waxed?.037f:linen?.015f:.009f;
+            Vector3 Hood(float angle,float h,float width,float depth,float pitch,float brow)
             {
-                f.Round(0,.125f,0,.080f,depth*.58f,.012f,.32f,body);
-                if(linen)f.Round(0,.049f,0,.141f,depth,.016f,1,light,12);
-            }
-            Vector3 Drape(int i,float t)
-            {
-                float a=.80f+(2*Mathf.PI-1.6f)*i/sides;
-                float length=linen?.286f:.212f;
-                var p=FoldAt(a,.034f-t*length,.133f+t*.028f,depth+t*.024f);
-                p.z-=t*.037f;
-                return p;
+                float c=Mathf.Cos(angle);
+                float peak=brow*Mathf.Clamp01((c-.28f)*1.79f);
+                return new Vector3(width*Mathf.Sin(angle),h+pitch*c-peak*.17f,
+                    depth*c+peak-.008f);
             }
             for(int i=0;i<sides;i++)
             {
+                float a=i*2*Mathf.PI/sides,b=(i+1)*2*Mathf.PI/sides;
+                var l=Hood(a,-.017f,.078f,.093f,.012f,0);
+                var r=Hood(b,-.017f,.078f,.093f,.012f,0);
+                void Fold(float h,float width,float depth,float pitch,float brow,uint dye,float tilt=0)
+                {
+                    var u=Hood(a,h,width,depth,pitch,brow);
+                    var v=Hood(b,h,width,depth,pitch,brow);
+                    u.y+=tilt*Mathf.Sin(a);v.y+=tilt*Mathf.Sin(b);
+                    f.Quad(l,r,v,u,Vector3.zero,dye);
+                    l=u;r=v;
+                }
+                Fold(-.015f,.118f,.134f,.015f,lip,body);
+                Fold(-.004f,.121f,.137f,.015f,lip,edge);
+                int k=Mathf.Min(i,sides-1-i);
+                uint seam=shell && k==2?light:body;
+                if(f.simple)
+                {
+                    Fold(.044f,.117f,.131f,.008f,0,body);
+                    Fold(.082f,.094f,.104f,.001f,0,body);
+                }
+                else if(linen)
+                {
+                    // A separate rolled band crosses over the front fold.
+                    Fold(.004f,.124f,.138f,.014f,.008f,light);
+                    Fold(.019f,.124f,.138f,.011f,.004f,body,.012f);
+                    Fold(.025f,.119f,.133f,.011f,.002f,light,.012f);
+                    Fold(.029f,.125f,.139f,.009f,0,body,.011f);
+                    Fold(.048f,.123f,.136f,.008f,0,body,-.005f);
+                    Fold(.053f,.115f,.131f,.006f,0,light,-.005f);
+                    Fold(.078f,.100f,.113f,.003f,0,body);
+                }
+                else if(hood)
+                {
+                    // A shell has a stiff peak and two welded side seams.
+                    // The waxed hood rolls into a broader, sloping brim.
+                    Fold(.001f,.122f,.138f,.013f,lip*.99f,light);
+                    Fold(.014f,.117f,.134f,.016f,lip*(shell?.42f:.65f),body);
+                    Fold(.031f,.115f,.131f,.014f,0,seam);
+                    Fold(.061f,.107f,.121f,.005f,0,seam);
+                    Fold(.085f,.091f,.105f,0,0,seam);
+                }
+                else
+                {
+                    // A doubled, turned wool hem and a long peaked back.
+                    Fold(.003f,.125f,.139f,.014f,0,light);
+                    Fold(.021f,.125f,.139f,.012f,0,body);
+                    Fold(.028f,.120f,.134f,.011f,0,light);
+                    Fold(.032f,.115f,.131f,.011f,0,edge);
+                    Fold(.060f,.110f,.123f,.002f,0,body);
+                    Fold(.092f,.084f,.104f,-.009f,0,body);
+                }
+                bool wool=cloth==RainCloth.Wool && !f.simple;
+                if(!f.simple)Fold(wool?.121f:.105f,.055f,.069f,wool?-.011f:0,0,seam);
+                f.Tri(new Vector3(0,wool?.137f:.117f,wool?-.039f:-.017f),l,r,Vector3.up,body);
+            }
+
+            // The open rim, curtain and raised piping share their edge
+            // stations. The folds gather behind the ears, not over the eyes.
+            int opening=sides/8;
+            Vector3 Drape(int i,float t)
+            {
+                float a=i*2*Mathf.PI/sides,c=Mathf.Cos(a),s=Mathf.Sin(a);
+                float reach=(linen?.236f:.194f)+.018f*c*c;
+                var p=Hood(a,-.015f,.118f,.134f,.015f,lip*(1-t));
+                float fold=(i%3==0?.009f:0)*t;
+                float sway=0;
+                if(!f.simple)
+                {
+                    float arc=t*(1-t)*4;
+                    fold+=(i%2==0?.009f:-.004f)*arc;
+                    sway=(hood?.023f:linen?.012f:.008f)*arc;
+                    float back=Mathf.Max(0,-c);
+                    reach=(linen?.216f:hood?.207f:.214f)-.030f*c+.024f*back*back+.008f*t*Mathf.Cos(6*a);
+                    p.x+=s*t*t*t*(linen?.053f:.043f);
+                    p.z+=.012f*t*t*c;
+                }
+                p.x+=s*(.031f*t*t+fold-sway*.42f);
+                p.y+=(.024f-p.y-reach)*t;
+                p.z+=c*(.028f*t+fold)-t*.037f+sway;
+                return p;
+            }
+            for(int i=opening;i<sides-opening;i++)
+            {
                 var a=Drape(i,0);var b=Drape(i+1,0);
-                var c=Drape(i,.90f);var d=Drape(i+1,.90f);
-                f.Quad(a,b,d,c,a+b,linen && (i&1)==0?light:body);
-                f.Quad(c,d,Drape(i+1,1),Drape(i,1),a+b,edge);
+                void Course(float t,uint dye)
+                {
+                    var c=Drape(i,t);var d=Drape(i+1,t);
+                    f.Quad(a,b,d,c,new Vector3(a.x,0,a.z),dye);
+                    a=c;b=d;
+                }
+                uint panel=linen && i%4==0?light:body;
+                if(!f.simple)
+                {
+                    Course(.24f,panel);
+                    Course(.58f,panel);
+                    Course(.87f,panel);
+                    Course(.908f,shell?light:panel);
+                }
+                Course(f.simple?.93f:.95f,panel);
+                Course(1,edge);
             }
             if(f.simple)return;
-            for(int side=0;side<=sides;side+=sides)
-                f.Beam(Drape(side,0),Drape(side,1),.016f,.016f,edge);
+            for(int side=opening;side<=sides-opening;side+=sides-2*opening)
+            {
+                var p=Drape(side,0);
+                void Bind(float t)
+                {
+                    var q=Drape(side,t);
+                    f.Beam(p,q,.010f,.010f,edge);
+                    p=q;
+                }
+                Bind(.24f);Bind(.58f);Bind(.87f);Bind(1);
+                if(!hood)continue;
+                // A cord emerges from each edge channel. Its toggle sits
+                // in front of the opening and stays clear of the chin.
+                var start=Drape(side,.58f);
+                var tip=start+new Vector3(start.x<0?-.006f:.006f,-.055f,.008f);
+                f.Beam(start,tip,.004f,.004f,light);
+                f.Round(tip.x,tip.y-.004f,tip.z,.007f,.007f,.015f,.85f,edge,6);
+            }
         }
 
         static void RainMantle(Form f,RainCloth cloth,uint body,uint light,uint edge)
         {
-            bool straw=cloth==RainCloth.Reed;
-            int sides=f.simple?8:16;
+            bool straw=cloth==RainCloth.Reed, shell=cloth==RainCloth.Shell;
+            bool reflective=shell && edge is 0xf6efbe or 0xcbebbf;
+            int sides=f.simple?8:straw?32:24;
+            float opening=f.simple?.21f:straw?.141f:.109f;
+            float Angle(int i)=>opening+(2*Mathf.PI-2*opening)*i/sides;
             Vector3 Panel(int i,float t)
             {
-                float a=.21f+(2*Mathf.PI-.42f)*i/sides;
+                float a=Angle(i);
                 float back=.5f*(1-Mathf.Cos(a));
                 float drop=cloth switch
                 {
@@ -213,36 +356,103 @@ namespace Orbis.Flat
                     RainCloth.Shell=>.44f+.11f*back,
                     _=>.16f+.37f*back*back
                 };
-                float fold=(i&1)==0 ? .019f : 0;
-                var p=FoldAt(a,.023f-t*drop,.286f+t*(.033f+fold),.165f+t*(.042f+fold));
+                float fold=(i&1)==0?.019f:0;
+                float bow=0;
+                if(!f.simple)
+                {
+                    float arc=4*t*(1-t);
+                    bow=.018f*arc;
+                    fold+=(i%3==0?.015f:-.008f)*arc;
+                    drop+=.015f*Mathf.Sin(6*a+t);
+                }
+                var p=FoldAt(a,.023f-t*drop,.286f+bow+t*(.033f+fold),.165f+bow+t*(.042f+fold));
                 p.z-=t*.064f;
                 return p;
             }
-            Vector3 Collar(int i)=>FoldAt(.21f+(2*Mathf.PI-.42f)*i/sides,.139f,.119f,.116f);
+            // A turned collar and a curved yoke carry the folds out over
+            // the shoulders. Both sides of the front opening finish at the clasp.
+            Vector3 Collar(int i)=>FoldAt(Angle(i),.139f,.119f,.116f);
+            Vector3 Shoulder(int i)
+            {
+                float a=Angle(i);
+                float flute=(i&1)==0?.009f:0;
+                return FoldAt(a,.079f+.004f*Mathf.Abs(Mathf.Sin(a)),.237f+flute,.159f+flute);
+            }
+            Vector3 Yoke(int i)
+            {
+                float a=Angle(i);
+                float flute=(i%2==0?.006f:0);
+                return FoldAt(a,.112f,.178f+flute,.146f+flute);
+            }
             for(int i=0;i<sides;i++)
             {
                 var a=Panel(i,0);var b=Panel(i+1,0);
                 var c=Panel(i,.91f);var d=Panel(i+1,.91f);
                 var e=Panel(i,1);var g=Panel(i+1,1);
-                var shade=(i&1)==0?light:body;
-                f.Quad(Collar(i),Collar(i+1),b,a,Vector3.up,shade);
-                f.Quad(a,b,d,c,a+b,body);
+                uint shade=(i&1)==0?light:body;
+                if(f.simple)
+                {
+                    f.Quad(Collar(i),Collar(i+1),b,a,Vector3.up,shade);
+                    f.Quad(a,b,d,c,a+b,body);
+                }
+                else
+                {
+                    var u=Collar(i);var v=Collar(i+1);
+                    var l=Shoulder(i);var r=Shoulder(i+1);
+                    uint facing=straw && i%4==0 ? light:body;
+                    f.Quad(FoldAt(Angle(i),.131f,.086f,.089f),
+                        FoldAt(Angle(i+1),.131f,.086f,.089f),v,u,Vector3.up,edge);
+                    f.Quad(u,v,Yoke(i+1),Yoke(i),Vector3.up,facing);
+                    f.Quad(Yoke(i),Yoke(i+1),r,l,Vector3.up,facing);
+                    f.Quad(l,r,b,a,Vector3.up,facing);
+                    var p=a;var q=b;
+                    void Run(float t,uint dye)
+                    {
+                        var x=Panel(i,t);var y=Panel(i+1,t);
+                        f.Quad(p,q,y,x,a+b,dye);
+                        p=x;q=y;
+                    }
+                    Run(.31f,body);
+                    if(reflective)Run(.41f,edge);
+                    Run(.66f,straw?shade:body);
+                    Run(.91f,body);
+                    if(!straw)
+                    {
+                        p=Panel(i,.966f);q=Panel(i+1,.966f);
+                        f.Quad(c,d,q,p,a+b,light);
+                        c=p;d=q;
+                    }
+                }
                 f.Quad(c,d,g,e,a+b,edge);
-                if(cloth==RainCloth.Shell && edge is 0xf6efbe or 0xcbebbf)
+                if(f.simple && reflective)
                     f.Quad(Panel(i,.31f)*1.015f,Panel(i+1,.31f)*1.015f,Panel(i+1,.41f)*1.015f,
                         Panel(i,.41f)*1.015f,a+b,edge);
                 if(straw)
                 {
                     var tip=(e+g)*.5f+Vector3.down*((i&1)==0?.077f:.046f);
                     f.Tri(e,g,tip,a+b,shade);
-                    if(!f.simple)f.Beam(a,e,.013f,.013f,shade);
+                    if(!f.simple && i%2==0)
+                    {
+                        f.Beam(Shoulder(i),a,.007f,.007f,light);
+                        f.Beam(a,Panel(i,.31f),.007f,.007f,light);
+                    }
                 }
             }
             if(f.simple)return;
-            f.Beam(Collar(0),Panel(0,0),.018f,.018f,edge);
-            f.Beam(Collar(sides),Panel(sides,0),.018f,.018f,edge);
-            f.Beam(Panel(0,0),Panel(sides,0),.019f,.019f,edge);
-            f.Box(0,.013f,.17f,.045f,.027f,.017f,cloth==RainCloth.Shell?0xecebe4u:0xc69856u);
+            for(int i=0;i<=sides;i+=sides)
+            {
+                var a=Collar(i);var b=Shoulder(i);var c=Panel(i,0);
+                f.Beam(a,Yoke(i),.011f,.012f,edge);
+                f.Beam(Yoke(i),b,.011f,.012f,edge);
+                f.Beam(b,c,.012f,.013f,edge);
+                f.Beam(c,Panel(i,.31f),.010f,.011f,edge);
+                f.Beam(Panel(i,.31f),Panel(i,.66f),.010f,.011f,edge);
+                f.Beam(Panel(i,.66f),Panel(i,1),.010f,.011f,edge);
+            }
+            f.Beam(Panel(0,0),Panel(sides,0),.018f,.022f,edge);
+            uint clasp=shell?0xecebe4u:0xc69856u;
+            f.Box(0,.010f,.173f,.036f,.027f,.012f,clasp);
+            f.Box(0,.016f,.179f,.021f,.015f,.006f,edge);
         }
     }
 }

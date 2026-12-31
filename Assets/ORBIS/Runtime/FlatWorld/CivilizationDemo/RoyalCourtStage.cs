@@ -97,10 +97,11 @@ namespace Orbis.Flat
             // 1. Real rigged HanTownVillager Monarch standing proudly before the golden Throne!
             rulerRig = TownArchitecture.CreateStudioCharacter(
                 root.transform, "Monarch_" + session.RulerName,
-                loadedCulture, (session.RulerName?.GetHashCode() ?? 11) & 0x7fff,
+                loadedCulture, TownArchitecture.StudioNameSeed(session.RulerName,11,0x7fff),
                 robeRgb: 0xB82420u, accentRgb: 0xF0CA5Cu,
                 isFemale: session.RulerFemale, isChild: false, isMonarch: true, isGuard: false, isScholar: false,
-                guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
+                guardRole: TownGuardRole.Civilian, layer: InteriorLayer,
+                era: session.WardrobeEra, likeness: session.RulerLikeness);
             rulerRig.BaseLocalPos = new Vector3(0f, 0.76f, 2.55f);
             rulerRig.BaseLocalRot = Quaternion.Euler(0f, 0f, 0f); // Faces -Z down the red carpet!
             rulerRig.Root.localPosition = rulerRig.BaseLocalPos;
@@ -115,9 +116,10 @@ namespace Orbis.Flat
                 float rz = i < 2 ? 2.45f : 2.15f;
                 var rig = TownArchitecture.CreateStudioCharacter(
                     root.transform, $"Royal_{i}_{m.Name}",
-                    loadedCulture, 100 + i * 37 + ((m.Name?.GetHashCode() ?? i) & 0xfff),
+                    loadedCulture, 100 + i * 37 + TownArchitecture.StudioNameSeed(m.Name,i),
                     m.RobeRgb, m.AccentRgb, m.Female, m.IsChild, isMonarch: false, isGuard: false, isScholar: false,
-                    guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
+                    guardRole: TownGuardRole.Civilian, layer: InteriorLayer,
+                    era: session.WardrobeEra, likeness: m.Likeness);
                 rig.BaseLocalPos = new Vector3(rx, 0.66f, rz);
                 rig.BaseLocalRot = Quaternion.Euler(0f, rx < 0 ? -18f : 18f, 0f);
                 rig.Root.localPosition = rig.BaseLocalPos;
@@ -140,9 +142,10 @@ namespace Orbis.Flat
                 float cz = 0.55f - row * 1.35f;
                 var rig = TownArchitecture.CreateStudioCharacter(
                     root.transform, $"Courtier_{i}_{c.Name}",
-                    loadedCulture, 500 + i * 43 + ((c.Name?.GetHashCode() ?? i) & 0xfff),
+                    loadedCulture, 500 + i * 43 + TownArchitecture.StudioNameSeed(c.Name,i),
                     c.RobeRgb, c.AccentRgb, c.Female, c.IsChild, isMonarch: false, isGuard: c.IsMilitary, isScholar: false,
-                    guardRole: c.IsMilitary ? TownGuardRole.Infantry : TownGuardRole.Civilian, layer: InteriorLayer);
+                    guardRole: c.IsMilitary ? TownGuardRole.Infantry : TownGuardRole.Civilian, layer: InteriorLayer,
+                    era: session.WardrobeEra, likeness: c.Likeness);
                 rig.BaseLocalPos = new Vector3(cx, 0.05f, cz);
                 rig.BaseLocalRot = Quaternion.Euler(0f, rightSide ? 68f : -68f, 0f);
                 rig.Root.localPosition = rig.BaseLocalPos;
@@ -173,10 +176,11 @@ namespace Orbis.Flat
             float px = ev.HasCounterPetitioner ? -0.68f : 0f;
             petitionerRig = TownArchitecture.CreateStudioCharacter(
                 root.transform, "Petitioner_" + ev.PetitionerName,
-                loadedCulture, 811 + ((ev.PetitionerName?.GetHashCode() ?? 3) & 0xfff),
+                loadedCulture, 811 + TownArchitecture.StudioNameSeed(ev.PetitionerName,3),
                 ev.PetitionerRobeRgb, 0xD4B268u,
                 isFemale: ev.PetitionerFemale, isChild: false, isMonarch: false, isGuard: false, isScholar: false,
-                guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
+                guardRole: TownGuardRole.Civilian, layer: InteriorLayer,
+                era: sitting?.WardrobeEra ?? 2, likeness: ev.PetitionerLikeness);
             petitionerRig.BaseLocalPos = new Vector3(px, 0.09f, -0.55f);
             petitionerRig.BaseLocalRot = Quaternion.Euler(0f, ev.HasCounterPetitioner ? 166f : 180f, 0f);
             petitionerRig.Root.localPosition = new Vector3(px, 0.09f, Mathf.Lerp(-3.6f, -0.55f, petitionerApproach));
@@ -186,10 +190,11 @@ namespace Orbis.Flat
             {
                 counterRig = TownArchitecture.CreateStudioCharacter(
                     root.transform, "Counter_" + ev.CounterName,
-                    loadedCulture, 887 + ((ev.CounterName?.GetHashCode() ?? 5) & 0xfff),
+                loadedCulture, 887 + TownArchitecture.StudioNameSeed(ev.CounterName,5),
                     ev.CounterRobeRgb, 0xC8A866u,
                     isFemale: false, isChild: false, isMonarch: false, isGuard: false, isScholar: false,
-                    guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
+                    guardRole: TownGuardRole.Civilian, layer: InteriorLayer,
+                    era: sitting?.WardrobeEra ?? 2, likeness: ev.CounterLikeness);
                 counterRig.BaseLocalPos = new Vector3(0.72f, 0.09f, -0.65f);
                 counterRig.BaseLocalRot = Quaternion.Euler(0f, -166f, 0f);
                 counterRig.Root.localPosition = new Vector3(0.72f, 0.09f, Mathf.Lerp(-3.8f, -0.65f, petitionerApproach));

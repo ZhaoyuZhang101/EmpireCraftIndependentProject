@@ -172,7 +172,7 @@ namespace Orbis.Flat
                             headScr,
                             null,
                             RtsArmType.Artillery,
-                            Mathf.Clamp01(fleet.org / 100f));
+                            Mathf.Clamp01(fleet.org / 100f), fleet: true);
                     }
                 }
             }

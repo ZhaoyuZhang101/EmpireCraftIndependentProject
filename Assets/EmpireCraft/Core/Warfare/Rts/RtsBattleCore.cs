@@ -106,6 +106,33 @@ namespace EmpireCraft.Core
             return new RtsFormationSpec(RtsFormationTier.GrandPhalanx, arm, 5, 3, 15, 0.76f, 0.80f, "重型大方阵 (5×3)");
         }
 
+        // Keep all four faces occupied after losses. Each file stands at
+        // the centre of its segment, leaving half a stride at the corners.
+        // Positive lateral lies to the left of forward in field coordinates.
+        public static float SquareExtent(int count) => Math.Max(.7f, ((count + 3) / 4) * .5f);
+
+        public static int SquareSlot(int index, int count, out float lateral, out float depth, out float yaw)
+        {
+            int baseCount = count / 4, extra = count % 4;
+            int side = 0;
+            while (side < 3 && index >= baseCount + (side < extra ? 1 : 0))
+            {
+                index -= baseCount + (side < extra ? 1 : 0);
+                side++;
+            }
+            int files = Math.Max(1, baseCount + (side < extra ? 1 : 0));
+            float extent = SquareExtent(count);
+            float across = ((index + .5f) * 2f / files - 1f) * extent;
+            switch (side)
+            {
+                case 0: lateral = across; depth = extent; yaw = 0; break;
+                case 1: lateral = extent; depth = -across; yaw = -90; break;
+                case 2: lateral = -across; depth = -extent; yaw = 180; break;
+                default: lateral = -extent; depth = across; yaw = 90; break;
+            }
+            return side;
+        }
+
         public void SlotOffset(int index, out float lateral, out float depth)
         {
             if (ModelCount <= 1 || index <= 0 && Arm == RtsArmType.Artillery)
@@ -1356,6 +1383,7 @@ namespace EmpireCraft.Core
             if (u == null || u.Side != 0 || !u.IsCombatCapable || WinnerSide >= 0 ||
                 float.IsNaN(worldX) || float.IsNaN(worldZ)) return;
             u.OrderOverride = null;
+            u.CycleOutTimer = 0;
             ClearMission(u);
             u.TargetX = ClampDomainX(u, worldX);
             u.TargetZ = ClampArenaZ(worldZ);
@@ -1374,6 +1402,7 @@ namespace EmpireCraft.Core
                 (EeUnitCatalog.CounterMultiplier(u.EeSpec,t.EeSpec)<=0f ||
                  u.EeSpec.Trajectory==EeWeaponTrajectory.Melee && t.Domain!=u.Domain)) return;
             u.OrderOverride = null;
+            u.CycleOutTimer = 0;
             ClearMission(u);
             u.ManualTargetUnitId = targetUnitId;
             u.HasManualMoveOrder = false;
@@ -1708,36 +1737,62 @@ namespace EmpireCraft.Core
             }
         }
 
+        // A ready file halts to loose a volley. A screening line buys the
+        // same opportunity even while the archers are still reloading.
+        bool TrySkirmish(RtsUnit u, RtsTacticalOrder order, RtsUnit threat, float dt, float pace)
+        {
+            if (threat == null || threat.Domain != EeDomain.Land || !Autonomous(u) ||
+                order is RtsTacticalOrder.Hold or RtsTacticalOrder.Charge ||
+                u.ReloadTimer >= u.ReloadSeconds * .9f) return false;
+            float distance = Distance(u, threat);
+            if (distance <= 2.05f) return false;
+            float x = (u.X - threat.X) / distance, z = (u.Z - threat.Z) / distance;
+            foreach (var ally in Units)
+            {
+                if (ally.Side != u.Side || ally == u || !ally.IsCombatCapable || ally.IsDisrupted ||
+                    ally.Arm != RtsArmType.Infantry || ally.Domain != EeDomain.Land) continue;
+                float ax = ally.X - threat.X, az = ally.Z - threat.Z;
+                float along = ax*x + az*z;
+                if (along > .35f && along < distance-.5f && Math.Abs(ax*z-az*x) < 1.45f)
+                    return false;
+            }
+
+            // Prefer a straight withdrawal. If blocked by the field edge,
+            // slide along it on the safer side. Never keep running in place.
+            float tx = ClampDomainX(u, u.X+x*3.2f), tz = ClampArenaZ(u.Z+z*3.2f);
+            if ((tx-u.X)*x+(tz-u.Z)*z < .55f)
+            {
+                float best = .5f;
+                for (int side=-1; side<=1; side+=2)
+                {
+                    float sx = ClampDomainX(u,u.X+x-z*side*3f);
+                    float sz = ClampArenaZ(u.Z+z+x*side*3f);
+                    float gain = (sx-threat.X)*(sx-threat.X)+(sz-threat.Z)*(sz-threat.Z)-distance*distance;
+                    if (gain <= best) continue;
+                    bool clear = true;
+                    foreach (var other in Units)
+                        if (other.Side!=u.Side && other.IsCombatCapable && other.Domain==EeDomain.Land &&
+                            (sx-other.X)*(sx-other.X)+(sz-other.Z)*(sz-other.Z)<4.5f) { clear=false; break; }
+                    if (clear) { best=gain; tx=sx; tz=sz; }
+                }
+                if (best <= .5f) return false;
+            }
+            if (u.Action != RtsUnitAction.Skirmishing)
+            {
+                TotalSkirmishes++;
+                LastTacticalEvent = $"{u.Name} 避开近敌，边退边装填";
+            }
+            u.TargetUnitId = threat.UnitId;
+            u.Action = RtsUnitAction.Skirmishing;
+            StepMoveSteered(u, tx, tz, u.Speed*pace, dt, .25f);
+            u.ReloadTimer = Math.Min(u.ReloadSeconds*.9f, u.ReloadTimer+dt*.7f);
+            return true;
+        }
+
         void TickArcher(RtsUnit u, RtsTacticalOrder order, float dt)
         {
             u.ChargeMomentum = 0f;
-            var closeThreat = NearestEnemy(u, 5.4f);
-
-            // Smart Skirmish Kiting (0 A.D. / Total War skirmish mode):
-            // Fall back smoothly when enemy melee/cavalry closes within 5.4m, unless already pinned in melee (<2.0m)!
-            if (closeThreat != null && u.Ammo > 0 && order != RtsTacticalOrder.Charge && order != RtsTacticalOrder.Hold)
-            {
-                float tdx = closeThreat.X - u.X, tdz = closeThreat.Z - u.Z;
-                float tdist = (float)Math.Sqrt(tdx * tdx + tdz * tdz);
-                if (tdist > 2.05f && tdist < 5.4f)
-                {
-                    float awayX = -tdx / Math.Max(0.01f, tdist);
-                    float awayZ = -tdz / Math.Max(0.01f, tdist);
-                    float backBiasX = u.Side == 0 ? -1f : 1f;
-                    float destX = ClampArenaX(u.X + (awayX * 0.65f + backBiasX * 0.55f) * 3.4f);
-                    float destZ = ClampArenaZ(u.Z + awayZ * 2.6f);
-                    if (u.Action != RtsUnitAction.Skirmishing)
-                    {
-                        TotalSkirmishes++;
-                        LastTacticalEvent = $"{u.Name} 遇敌逼近，灵活避锋后撤拉射！";
-                    }
-                    u.Action = RtsUnitAction.Skirmishing;
-                    StepMoveSteered(u, destX, destZ, u.Speed * 1.06f, dt, 0.25f);
-                    // Keep reloading while kiting so they loose parting shots!
-                    u.ReloadTimer = Math.Min(u.ReloadSeconds * 0.92f, u.ReloadTimer + dt * 0.7f);
-                    return;
-                }
-            }
+            if (u.Ammo > 0 && TrySkirmish(u, order, NearestEnemy(u, 5.4f), dt, 1.06f)) return;
 
             var enemy = PickSmartTarget(u, order);
             if (enemy == null) { u.Action = RtsUnitAction.Idle; return; }
@@ -1907,7 +1962,7 @@ namespace EmpireCraft.Core
             }
 
             // Smart Cycle-Charge: after 3.4s bogged down against intact infantry, pull out to charge again!
-            if (u.MeleeElapsed >= 3.4f && enemy.Arm == RtsArmType.Infantry && enemy.IsCombatCapable && u.HpRatio > 0.35f)
+            if (order != RtsTacticalOrder.Hold && u.MeleeElapsed >= 3.4f && enemy.Arm == RtsArmType.Infantry && enemy.IsCombatCapable && u.HpRatio > 0.35f)
             {
                 u.MeleeElapsed = 0f;
                 u.CycleOutTimer = 1.9f;
@@ -1926,19 +1981,20 @@ namespace EmpireCraft.Core
                 u.Formation = RtsFormation.Square;
                 u.Action = RtsUnitAction.Bracing;
                 u.ChargeMomentum = 0f;
+                u.TargetUnitId = cavThreat.UnitId;
                 float cdx = cavThreat.X - u.X, cdz = cavThreat.Z - u.Z;
                 u.FacingX = cdx; u.FacingZ = cdz; Normalize(ref u.FacingX, ref u.FacingZ);
                 return;
             }
-            if (u.Formation == RtsFormation.Square && cavThreat == null)
+            if (u.Formation == RtsFormation.Square && (cavThreat == null || u.Cohesion < 50f))
                 u.Formation = RtsFormation.Line;
 
             // 2. Backline Interception (护翼截骑): protect friendly archers/artillery from flanking cavalry!
             RtsUnit enemy = null;
             if (!inMeleeNow && u.BattleDuty==BattleDuty.Intercept && Autonomous(u))
             {
-                var raider = FindThreatToBackline(u.Side);
-                if (raider != null && Distance(u, raider) < 9.5f) enemy = raider;
+                var raider = FindUnit(u.PriorityTarget);
+                if (raider != null && raider.IsCombatCapable && Distance(u, raider) < 9.5f) enemy = raider;
             }
             enemy ??= PickSmartTarget(u, order);
             if (enemy == null) { u.Action = RtsUnitAction.Idle; return; }
@@ -2229,7 +2285,7 @@ namespace EmpireCraft.Core
             return best;
         }
 
-        RtsUnit FindChargingEnemyCavalry(RtsUnit u, float maxRange)
+        RtsUnit FindChargingEnemyCavalry(RtsUnit u, float maxRange, bool includePistols=false)
         {
             RtsUnit best = null;
             float bestD2 = maxRange * maxRange;
@@ -2237,25 +2293,18 @@ namespace EmpireCraft.Core
             {
                 var e = Units[i];
                 if (!e.IsCombatCapable || e.Side == u.Side || e.Arm != RtsArmType.Cavalry) continue;
-                if (e.Action is not (RtsUnitAction.Charging or RtsUnitAction.Flanking)) continue;
-                float dx = e.X - u.X, dz = e.Z - u.Z;
+                if (!e.Mounted || e.CycleOutTimer>0 || e.Action is not (RtsUnitAction.Charging or RtsUnitAction.Flanking)
+                    && !(includePistols && e.Action==RtsUnitAction.CaracoleAdvance)) continue;
+                float dx = u.X - e.X, dz = u.Z - e.Z;
                 float d2 = dx * dx + dz * dz;
-                if (d2 < bestD2) { bestD2 = d2; best = e; }
+                // Project the horse's actual heading onto the defended frontage.
+                // A crossing wing or a departing squadron should not pin the line.
+                if (d2>=bestD2 || dx*e.FacingX+dz*e.FacingZ<=0) continue;
+                if (Math.Abs(dx*e.FacingZ-dz*e.FacingX) > 2.15f && e.TargetUnitId!=u.UnitId) continue;
+                bestD2 = d2;
+                best = e;
             }
             return best;
-        }
-
-        RtsUnit FindThreatToBackline(int side)
-        {
-            for (int i = 0; i < Units.Count; i++)
-            {
-                var back = Units[i];
-                if (!back.IsCombatCapable || back.Side != side) continue;
-                if (back.Arm != RtsArmType.Artillery && back.Arm != RtsArmType.Archer) continue;
-                var raider = NearestEnemy(back, 6.8f);
-                if (raider != null) return raider;
-            }
-            return null;
         }
 
         RtsUnit FindNearestRoutingEnemy(RtsUnit u, float maxRange)

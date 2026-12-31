@@ -522,7 +522,7 @@ namespace EmpireCraft.Core
 
             // 1. Auto Hollow Square vs Charging/Approaching Cavalry (空心防骑方阵 — Classic Napoleon/Empire Total War rock-paper-scissors!)
             //    Note: Spanish Tercio & Ming War-Wagon Cheying already resist cavalry natively with their central pike core!
-            var cavThreat = FindApproachingEnemyCavalry(u, 11.8f);
+            var cavThreat = FindChargingEnemyCavalry(u, 11.8f, includePistols:true);
             bool inMeleeNow = HasEnemyWithin(u, 2.2f);
             bool canSquare = u.Weapon is RtsWeaponClass.FlintlockLine or RtsWeaponClass.OrientalMatchlock;
             if (canSquare && cavThreat != null && !inMeleeNow && u.Cohesion >= 38f && u.FireDrill != RtsFireDrill.BayonetCharge)
@@ -534,6 +534,7 @@ namespace EmpireCraft.Core
                     LastTacticalEvent = $"{u.Name} 遇敌骑逼近，迅速结成【空心防骑方阵】枪林拒马！";
                 }
                 u.Action = RtsUnitAction.Bracing;
+                u.TargetUnitId = cavThreat.UnitId;
                 float cdx = cavThreat.X - u.X, cdz = cavThreat.Z - u.Z;
                 u.FacingX = cdx; u.FacingZ = cdz; Normalize(ref u.FacingX, ref u.FacingZ);
                 // Hollow square STILL fires 360-degree muskets at the oncoming horsemen!
@@ -555,28 +556,8 @@ namespace EmpireCraft.Core
             }
 
             // 2. Light Infantry Skirmisher Kiting (散兵线灵活后撤拉射!)
-            if (u.Weapon == RtsWeaponClass.RifleSkirmisher && u.Ammo > 0 && !inMeleeNow)
-            {
-                var closeThreat = NearestEnemy(u, 8.8f);
-                if (closeThreat != null)
-                {
-                    float tdx = closeThreat.X - u.X, tdz = closeThreat.Z - u.Z;
-                    float tdist = (float)Math.Sqrt(tdx * tdx + tdz * tdz);
-                    if (tdist > 2.4f && tdist < 8.8f)
-                    {
-                        float awayX = -tdx / Math.Max(0.01f, tdist);
-                        float awayZ = -tdz / Math.Max(0.01f, tdist);
-                        float backX = u.Side == 0 ? -1f : 1f;
-                        float destX = ClampArenaX(u.X + (awayX * 0.65f + backX * 0.55f) * 4.5f);
-                        float destZ = ClampArenaZ(u.Z + awayZ * 3.8f);
-                        if (u.Action != RtsUnitAction.Skirmishing) TotalSkirmishes++;
-                        u.Action = RtsUnitAction.Skirmishing;
-                        StepMoveSteered(u, destX, destZ, u.Speed * 1.08f, dt, 0.3f);
-                        u.ReloadTimer = Math.Min(u.ReloadSeconds * 0.94f, u.ReloadTimer + dt * 0.72f);
-                        return;
-                    }
-                }
-            }
+            if (u.Weapon == RtsWeaponClass.RifleSkirmisher && u.Ammo > 0 && !inMeleeNow &&
+                TrySkirmish(u, order, NearestEnemy(u, 8.8f), dt, 1.08f)) return;
 
             // 3. Pick optimal gunpowder target (counter-line, charging cavalry, wavering blocks)
             var enemy = PickGunpowderTarget(u, order);
@@ -1270,22 +1251,6 @@ namespace EmpireCraft.Core
             }
         }
 
-        RtsUnit FindApproachingEnemyCavalry(RtsUnit u, float maxRange)
-        {
-            RtsUnit best = null;
-            float bestD2 = maxRange * maxRange;
-            for (int i = 0; i < Units.Count; i++)
-            {
-                var e = Units[i];
-                if (!e.IsCombatCapable || e.Side == u.Side || e.Arm != RtsArmType.Cavalry) continue;
-                if (e.Action is not (RtsUnitAction.Charging or RtsUnitAction.Flanking or RtsUnitAction.CaracoleAdvance)) continue;
-                float dx = e.X - u.X, dz = e.Z - u.Z;
-                float d2 = dx * dx + dz * dz;
-                if (d2 < bestD2) { bestD2 = d2; best = e; }
-            }
-            return best;
-        }
-
         void AddGroundMark(RtsGroundMarkKind kind, float x, float z, float yawDeg, float scale, uint teamRgb, bool isCav)
         {
             if (OverWater(x)) return;
@@ -1382,22 +1347,7 @@ namespace EmpireCraft.Core
 
             if (u.Formation == RtsFormation.Square && u.IsFirearmInfantry)
             {
-                // True 4-sided Hollow Square (空心防骑方阵): soldiers line all 4 faces pointing 0/+90/-90/180 deg!
-                int perSide = Math.Max(1, (totalAlive + 3) / 4);
-                int side = Math.Min(3, index / perSide);
-                int slot = index - side * perSide;
-                int countOnSide = side == 3 ? Math.Max(1, totalAlive - 3 * perSide) : perSide;
-                float uPos = countOnSide <= 1 ? 0f : (slot / (float)(countOnSide - 1) - 0.5f);
-                float halfSpan = Math.Max(1.35f, perSide * 0.42f);
-                switch (side)
-                {
-                    case 0: lat = uPos * halfSpan * 1.9f; dep = halfSpan; extraYawDeg = 0f; break;
-                    case 1: lat = halfSpan; dep = -uPos * halfSpan * 1.9f; extraYawDeg = 90f; break;
-                    case 2: lat = -uPos * halfSpan * 1.9f; dep = -halfSpan; extraYawDeg = 180f; break;
-                    default: lat = -halfSpan; dep = uPos * halfSpan * 1.9f; extraYawDeg = -90f; break;
-                }
-                rank = 0;
-                platoon = side;
+                platoon = RtsFormationSpec.SquareSlot(index, totalAlive, out lat, out dep, out extraYawDeg);
                 return;
             }
 

@@ -135,3 +135,11 @@ NVIDIA GPU Gems is used as a conceptual reference, not copied as a complete shad
 Active atmospheric formulas are adapted from GLtracy code supplied by the user; credit retained in Reference/GLtracy_User_V4_2.glsl. No license was supplied for that source, and no license is inferred. The old Dimas reference is preserved as historical material and is not the active optical include.
 
 HPWater, HPVolumeCloud and 3DTextureExportTools are referenced for concepts/data semantics as documented in Documentation/V4_2_Repair.md. This package does not redistribute their complete HDRP pipelines or external DDS executable toolchains. The reduced Built-in optical routines and the supplied LUT/noise baker are independent adaptations, not a claim of upstream feature parity. Existing third-party notices above continue to apply to inherited files.
+
+## 10. MakeHuman hm08 head geometry and shape targets
+
+The resident head meshes in `ResidentHeads.bytes` and `ResidentPortraits.bytes` are derived from MakeHuman's hm08 base and six MPFB adult shape targets. The mesh header credits Data Collection AB, Joel Palmius and Jonas Hauquier (2020). The assets were dedicated to the public domain under [CC0 1.0 Universal](MakeHuman-CC0.md). See [MPFB asset terms, section C](https://github.com/makehumancommunity/mpfb2/blob/33c2ef9af463d4e3c245026dfb5e27902584102c/LICENSE.md#c-the-license-for-the-bundled-assets).
+
+- [Upstream base mesh](https://github.com/makehumancommunity/mpfb2/blob/33c2ef9af463d4e3c245026dfb5e27902584102c/src/mpfb/data/3dobjs/base.obj)
+- [Upstream target directory](https://github.com/makehumancommunity/mpfb2/tree/33c2ef9af463d4e3c245026dfb5e27902584102c/src/mpfb/data/targets/macrodetails)
+- The project extracts the head, mixes and refits the targets to its own rig, simplifies the topology and adds eyes, brows and surface pigment data. See `Tools/CivilizationDemo/bake_resident_heads.py` for input names and checksums. No MPFB program code is bundled.

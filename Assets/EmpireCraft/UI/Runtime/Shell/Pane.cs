@@ -358,6 +358,23 @@ namespace EmpireCraft.UI
         {
             if (target == null || string.IsNullOrEmpty(title) && string.IsNullOrEmpty(body)) return;
             target.RegisterCallback<PointerEnterEvent>(e => Show(target, title, body, e.position));
+            Track(target);
+        }
+
+        // Reused map pins and live orders change without being detached. Read the
+        // current text on entry instead of registering another handler every tick.
+        internal static void Attach(VisualElement target, Func<(string title, string body)> read)
+        {
+            target.RegisterCallback<PointerEnterEvent>(e =>
+            {
+                var (title, body) = read();
+                if (!string.IsNullOrEmpty(title) || !string.IsNullOrEmpty(body)) Show(target, title, body, e.position);
+            });
+            Track(target);
+        }
+
+        static void Track(VisualElement target)
+        {
             target.RegisterCallback<PointerMoveEvent>(e => { if (owner == target) Move(e.position); });
             target.RegisterCallback<PointerLeaveEvent>(_ => Hide(target));
             // 窗口每秒重画，旧的被摘掉、指针下的新一块会马上接着显示

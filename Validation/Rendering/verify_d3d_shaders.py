@@ -215,7 +215,7 @@ def main():
                     # colour. Treat that diagnostic as a failed fitting.
                     diagnostics = blob_bytes(errors).decode("utf-8", errors="replace")
                     if result < 0 or re.search(
-                        r"warning X4000:.*\((?:hanUniform|hanResidentColour|fitHanGarment|hanPortrait)\)",
+                        r"warning X4000:.*\((?:hanUniform|hanResidentColour|fitHanGarment|hanPortrait|hanHatDye|hanTextiles|hanDyes)\)",
                         diagnostics,
                     ):
                         (OUTPUT / "failed.hlsl").write_bytes(data)

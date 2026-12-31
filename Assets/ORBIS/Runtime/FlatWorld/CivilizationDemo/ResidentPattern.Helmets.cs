@@ -9,156 +9,196 @@ namespace Orbis.Flat
     {
         void Headpiece()
         {
+            bool shako=troop==Unit.LineMusketeer && !Eastern && !Desert;
+            int count=early || shako || light || modern || industrial || Desert && !heavy ||
+                culture==Culture.Roma || troop==Unit.CuirassierDragoon?16:18;
+            int[] last=null;
+            Surface previous=default;
+
+            // Turn the lining over the brow before rising to the crown.
+            // A change of dye splits the normal at an actual material seam.
+            // Duplicate only that boundary so every triangle has one pigment.
+            void Turn(Surface dye,float y,float w,float d,float back=-4,
+                float pitch=0,float curl=0,float tilt=0)
+            {
+                if(last!=null && (dye.Rgb!=previous.Rgb || dye.Pattern!=previous.Pattern))
+                    for(int i=0;i<count;i++)last[i]=KitPoint(points[last[i]],Helm,dye);
+                var strip=new int[count];
+                for(int i=0;i<count;i++)
+                {
+                    float a=i*Tau/count,s=Mathf.Sin(a),c=Mathf.Cos(a);
+                    float h=y+pitch*c+curl*s*s+tilt*s;
+                    var p=Mid(.001f*h,.001f*(back+d*Ease(c,.069f)))+
+                        Vector3.right*(.001f*w*Ease(s,.069f));
+                    strip[i]=KitPoint(p,Helm,dye);
+                }
+                if(last!=null)Join(last,strip);
+                previous=dye;
+                last=strip;
+            }
+
+            Turn(Strap,1584,75,88,-2,11,-3);
+            Turn(Strap,1586,101,116,-2,11,-3);
             if(early || troop==Unit.SimpleBowman)
             {
-                // Head cloth is a closed silhouette over the scalp rather
-                // than the old floating torus. Two loose ends fall behind.
                 var clothHat=early?coat.Tint(.83f):backing;
-                var band=Hoop(16,Helm,clothHat,Mid(1.582f,-.002f),.093f,.109f);
-                band=Hoop(16,Helm,clothHat,Mid(1.622f,-.002f),.098f,.115f,band);
-                band=Hoop(16,Helm,clothHat,Mid(1.671f,-.007f),.072f,.081f,band);
-                band=Hoop(16,Helm,clothHat,Mid(1.693f,-.016f),.038f,.047f,band);
-                Close(band,true);
-                Cuff(Helm,accent,Mid(1.602f,-.002f),.102f,.119f,.024f,1.019f,16);
-                Cuff(Helm,coat,Mid(1.625f,-.002f),.101f,.118f,.022f,.957f,16);
-                if(!Woodlands && culture!=Culture.Egypt)
-                {
-                    var knot=Mid(1.661f,-.051f);
-                    Rod(Helm,Strap,knot,knot+new Vector3(.011f,.068f,-.031f),.037f,.046f,8);
-                    Rod(Helm,accent,knot+new Vector3(.003f,.023f,-.011f),knot+new Vector3(.005f,.038f,-.019f),.043f);
-                }
+                Turn(clothHat,1590,105,119,-2,10,0,3);
+                Turn(accent,1601,109,122,-3,9,0,6);
+                Turn(coat,1621,108,122,-3,6,0,8);
+                Turn(clothHat,1634,104,117,-3,5,0,5);
+                Turn(clothHat,1658,94,105,-6,4,0,-5);
+                Turn(clothHat,1680,71,80,-9,3,0,-3);
+                Turn(clothHat,1697,34,43,-16);
+                Close(last,true);
+                // Tie the two tails to the back of the band.
+                var knot=Mid(1.609f,-.115f)+Vector3.right*.032f;
+                Rod(Helm,coat,knot,knot+Vector3.back*.023f,.025f,.018f,7);
+                // Both tails lift clear of the nape. On horseback they
+                // stream further back, above the moving shoulder guard.
+                float breeze=mounted?.018f:0;
                 for(int side=-1;side<=1;side+=2)
                 {
-                    var origin=Mid(1.605f,-.117f)+Vector3.right*.046f;
-                    RibbonStrip(Helm,side<0?accent:clothHat,Vector3.right*.019f,origin,
-                        origin+new Vector3(.035f*side,-.079f,-.029f),
-                        origin+new Vector3(.046f*side,-.131f-side*.033f,-.041f));
+                    var seam=new Vector3(.016f,side*.005f,.002f);
+                    HelmFold(side<0?accent:clothHat,seam,Vector3.back*.006f,
+                        knot+Vector3.back*.013f,
+                        knot+new Vector3(.022f*side,-.036f,-.028f-breeze*.18f),
+                        knot+new Vector3(.037f*side,-.068f,-.036f-breeze*.51f),
+                        knot+new Vector3(.052f*side,-.119f-side*.021f+breeze,-.047f-breeze));
                 }
                 if(Woodlands || culture==Culture.Egypt)Feathers(3);
                 return;
             }
-            bool line=troop==Unit.LineMusketeer || troop==Unit.CuirassierDragoon;
-            bool shako=line && !Eastern && !Desert && troop!=Unit.CuirassierDragoon;
             if(shako)
             {
-                Visor(Black,.091f,.066f);
-                var band=Hoop(14,Helm,Black,Mid(1.58f,-.002f),.096f,.116f);
-                band=Hoop(14,Helm,Black,Mid(1.744f,-.005f),.112f,.124f,band);
-                Close(band,true);
-                Cuff(Helm,Strap,Mid(1.6f),.101f,.118f,.035f,1.022f,14);
-                Cuff(Helm,trim,Mid(1.735f,-.005f),.115f,.128f,.016f,1,14);
-                Rod(Helm,Brass,Mid(1.659f,.117f),Mid(1.659f,.128f),.033f,.029f,6);
-                Rod(Helm,Vermilion,Mid(1.738f,.101f),Mid(1.821f,.09f),.023f,.036f,10);
+                Turn(Black,1593,105,119,-3,8);
+                Turn(Strap,1611,106,120,-3,6);
+                Turn(trim,1616,107,121,-3,6);
+                Turn(Black,1724,114,129,-6);
+                Turn(trim,1735,116,131,-6);
+                Turn(Black,1742,112,127,-6);
+                Close(last,true);
+                Visor(Black,.092f,.057f);
+                var boss=Mid(1.666f,.117f);
+                Rod(Helm,Brass,boss,boss+Vector3.forward*.014f,.032f,.026f,8);
+                Rod(Helm,coat,boss+Vector3.forward*.012f,boss+Vector3.forward*.018f,.017f,.011f,6);
+                Rod(Helm,Vermilion.Finish(Fringe),Mid(1.72f,.107f),Mid(1.807f,.089f),.014f,.027f,8);
+                // Cords sag along the surface of the shako. A straight chord
+                // cuts through the body of the cap between its two fasteners.
                 for(int side=-1;side<=1;side+=2)
-                    RibbonStrip(Helm,Linen,new Vector3(0,.006f,0),Mid(1.679f,.118f),
-                        Mid(1.649f,.094f)+Vector3.right*side*.07f,Mid(1.681f,.047f)+Vector3.right*side*.105f);
+                {
+                    Vector3 Cord(float t)
+                    {
+                        float a=t*1.24f;
+                        float y=1.666f+.014f*t-.032f*Mathf.Sin(t*Mathf.PI);
+                        float contact=1-.083f*t*t*t;
+                        return Mid(y,.132f*contact*Ease(Mathf.Cos(a),.075f)-.004f)+
+                            Vector3.right*(side*.118f*contact*Ease(Mathf.Sin(a),.075f));
+                    }
+                    HelmFold(Linen,Vector3.up*.004f,Vector3.forward*.003f,
+                        Cord(0),Cord(.25f),Cord(.5f),Cord(.75f),Cord(1));
+                }
                 return;
             }
             if(Desert && !modern && !industrial && !heavy || Steppe && light)
             {
                 var clothHat=Steppe?Hide:culture==Culture.India?coat:Linen;
-                var band=Hoop(14,Helm,clothHat,Mid(1.575f,-.003f),.097f,.116f);
-                band=Hoop(14,Helm,clothHat,Mid(1.64f,-.002f),.121f,.133f,band);
-                band=Hoop(14,Helm,clothHat,Mid(Steppe?1.737f:1.699f,-.014f),.061f,.078f,band);
-                Close(band,true);
-                for(int i=0;i<3;i++)
-                    Cuff(Helm,i==1?clothHat.Tint(.83f):clothHat,Mid(1.593f+.028f*i,-.003f),
-                        .111f+i*.005f,.126f+i*.005f,.026f,i==2?.9f:1.07f,14);
-                Cuff(Helm,coat,Mid(1.622f,-.003f),.12f,.138f,.019f,1.03f,14);
-                Nape(clothHat,.114f,.13f,.178f,false);
+                float side=culture==Culture.India?1:-1;
+                Turn(clothHat,1593,112,125,-3,11,0,6*side);
+                Turn(clothHat,1612,120,134,-3,7,0,12*side);
+                Turn(clothHat.Tint(.85f),1617,114,129,-4,7,0,12*side);
+                Turn(coat,1629,126,138,-4,6,0,7*side);
+                Turn(accent,1635,124,136,-4,5,0,6*side);
+                Turn(clothHat,1651,119,132,-6,4,0,-6*side);
+                Turn(clothHat.Tint(.82f),1656,115,128,-6,4,0,-6*side);
+                Turn(clothHat,1665,118,132,-7,2,0,-9*side);
+                Turn(clothHat,Steppe?1706:1694,90,102,-9,0,0,-5*side);
+                Turn(clothHat,Steppe?1741:1709,43,59,-13);
+                Close(last,true);
+                Nape(clothHat,.114f,.13f,.171f,false);
                 return;
             }
+
             bool eastern=Eastern||Steppe;
             bool japan=culture==Culture.Japan;
             bool ancient=culture==Culture.Roma;
             bool sabre=troop==Unit.CuirassierDragoon;
-            bool brimmed=industrial || japan || eastern && powder;
+            bool brimmed=industrial || !modern && (japan || eastern && powder);
             bool pointed=!modern && !industrial && !ancient && !sabre && !japan &&
                 (eastern||culture is Culture.Slavonic or Culture.Frankish or Culture.ElfFancy or Culture.Arab);
             var finish=modern?Olive:industrial?new Surface(0x787862,Metal):light?Hide:
                 ancient||sabre?Steel:mailedFinish();
             Surface mailedFinish()=>troop==Unit.BronzeSpearman?Bronze:
                 Woodlands?Buff:culture==Culture.Japan?Gunmetal:panels.Pattern==Leather?Iron:panels;
-            float brim=industrial?.146f:japan?.144f:brimmed?.162f:.112f;
-            if(!modern&&!industrial&&finish.Pattern==Metal)finish=finish.Finish(Shell);
-            float high=brimmed?1.607f:1.596f;
-            float r=modern?.115f:.111f;
-            float d=modern?.131f:.124f;
-            var cap=Hoop(16,Helm,finish,Mid(high-.006f,-.003f),brim,brim+.019f);
-            cap=Hoop(16,Helm,finish,Mid(high+.018f,-.006f),r,d,cap);
-            cap=Hoop(16,Helm,finish,Mid(1.657f,-.008f),r*.92f,d*.91f,cap);
-            cap=Hoop(16,Helm,finish,Mid(1.694f,-.012f),r*.644f,d*.645f,cap);
-            cap=Hoop(16,Helm,finish,Mid(pointed?1.736f:1.714f,-.012f),.023f,.027f,cap);
-            Close(cap,true);
-            var rim=modern?Olive.Tint(.61f):industrial?Strap:japan?Vermilion:trim;
-            Cuff(Helm,rim,Mid(high-.007f,-.003f),brim+.005f,brim+.024f,.012f,.989f,16);
-            if(!modern&&!industrial&&!Woodlands)
+            if(!modern && !industrial && finish.Pattern==Metal)finish=finish.Finish(Shell);
+            var rim=modern?Olive.Tint(.55f):industrial?Strap:japan?Vermilion:trim;
+            float brim=industrial?145:japan && !modern?142:brimmed?153:117;
+            float lift=brimmed?6:0;
+            float rise=modern?11:6;
+            float arc=japan && !modern?5:modern?-7:0;
+            Turn(finish.Tint(.71f),1586+lift,brim,brim+15,-4,rise,arc);
+            Turn(rim,1594+lift,brim+1,brim+16,-4,rise,arc);
+            Turn(finish,1601+lift,116,130,-4,6);
+            Turn(modern?Strap:industrial || Woodlands?finish:coat,1621+lift,115,129,-5,5);
+            Turn(modern || industrial?finish:rim,1627+lift,113,127,-5,5);
+            Turn(finish,1654,104,117,-7,3);
+            Turn(finish,pointed?1694:1688,78,89,-9);
+            Turn(finish,pointed?1722:1706,46,54,-11);
+            Turn(finish,pointed?1737:1713,19,23,-12);
+            Close(last,true);
+            if(!modern && !industrial && !Woodlands && !japan)
             {
-                // Lacquered brow binding and brass central escutcheon. The
-                // tapered folds remain distinct in foreshortened top views.
-                Cuff(Helm,coat,Mid(high+.012f,-.004f),r+.004f,d+.007f,.023f,.992f,16);
-                Cuff(Helm,rim,Mid(high+.026f,-.005f),r+.002f,d+.004f,.006f,.991f,16);
-                if(!japan)
-                {
-                    var centre=Mid(high+.015f,d+.001f);
-                    Rod(Helm,trim,centre,centre+Vector3.forward*.011f,.021f,.018f,4);
-                }
+                var centre=Mid(1.617f+lift*.001f,.119f);
+                Rod(Helm,trim,centre,centre+Vector3.forward*.014f,.019f,.015f,6);
+                Rod(Helm,accent,centre+Vector3.forward*.012f,centre+Vector3.forward*.018f,.011f,.007f,6);
             }
             if(modern || industrial)
             {
-                Nape(finish,.113f,.135f,.064f,false);
+                Nape(finish,.113f,.132f,.064f,false);
                 if(modern)
                 {
-                    Cuff(Helm,Strap,Mid(1.63f,-.006f),.115f,.131f,.031f,.987f,16);
-                    Case(Helm,Black,Mid(1.627f,.125f),new Vector3(.057f,.051f,.028f));
-                    Case(Helm,Gunmetal,Mid(1.631f,.139f),new Vector3(.033f,.031f,.009f));
+                    Case(Helm,Black,Mid(1.628f,.125f),new Vector3(.051f,.044f,.021f));
+                    Case(Helm,Gunmetal,Mid(1.632f,.136f),new Vector3(.032f,.029f,.008f));
                     for(int side=-1;side<=1;side+=2)
                     {
-                        var p=Mid(1.542f,-.004f)+Vector3.right*(side*.103f);
-                        Case(Helm,Black,p,new Vector3(.039f,.092f,.07f));
-                        Case(Helm,Olive.Tint(.79f),p+Vector3.right*(side*.019f),new Vector3(.029f,.077f,.053f));
+                        var p=Mid(1.548f,-.002f)+Vector3.right*(side*.095f);
+                        var pivot=Mid(1.602f,-.012f)+Vector3.right*(side*.109f);
+                        Rod(Helm,Gunmetal,pivot,p+Vector3.right*(.014f*side),.012f,.014f);
+                        Case(Helm,Black,p,new Vector3(.037f,.082f,.067f));
+                        Case(Helm,Olive.Tint(.79f),p+Vector3.right*(side*.019f),new Vector3(.024f,.065f,.052f));
+                        Rod(Helm,Strap,p+Vector3.right*(.029f*side),p+Vector3.right*(.034f*side),.015f,.011f);
                     }
                     if(troop==Unit.PulseLaserSquad)
-                        Case(Helm,new Surface(0x3f94a4,Metal),Mid(1.553f,.104f),new Vector3(.165f,.044f,.022f));
+                    {
+                        // The optics mount to the brow rail above the eyes.
+                        Case(Helm,Gunmetal,Mid(1.594f,.126f),new Vector3(.134f,.03f,.021f));
+                        Case(Helm,new Surface(0x3f94a4,Metal),Mid(1.594f,.139f),new Vector3(.116f,.018f,.011f));
+                    }
                 }
                 ChinStrap();
                 return;
             }
             if(Woodlands)
             {
-                // Two dyed seams across the crown remain visible between
-                // adjacent ranks in the elevated battle camera.
                 for(int side=-1;side<=1;side+=2)
-                    RibbonStrip(Helm,coat,Vector3.right*.012f,
-                        Mid(1.616f,.121f)+Vector3.right*side*.029f,
-                        Mid(1.668f,.098f)+Vector3.right*side*.027f,
-                        Mid(1.708f,.042f)+Vector3.right*side*.018f,
-                        Mid(1.718f,-.025f)+Vector3.right*side*.013f,
-                        Mid(1.694f,-.096f)+Vector3.right*side*.023f);
+                    HelmFold(coat,Vector3.right*.01f,Vector3.up*.008f,
+                        Mid(1.616f,.123f)+Vector3.right*side*.029f,
+                        Mid(1.66f,.109f)+Vector3.right*side*.027f,
+                        Mid(1.705f,.042f)+Vector3.right*side*.018f,
+                        Mid(1.714f,-.025f)+Vector3.right*side*.013f,
+                        Mid(1.691f,-.098f)+Vector3.right*side*.023f);
                 Feathers(culture==Culture.Aztec?9:5);
                 return;
             }
             if(ancient || sabre)
             {
-                Visor(Brass,.093f,.037f);
+                Visor(Brass,.093f,.031f);
                 Nape(finish,.108f,.13f,.082f,false);
                 Crest(sabre?Black:Vermilion,sabre);
             }
             else if(eastern)
             {
                 Nape(finish,.117f,.135f,japan?.159f:.132f,true);
-                if(japan)
-                {
-                    // Forked gilt ornament above the brow.
-                    for(int side=-1;side<=1;side+=2)
-                    {
-                        var a=Mid(1.646f,.125f);
-                        var b=a+new Vector3(.091f*side,.039f,.002f);
-                        var c=a+new Vector3(.139f*side,.124f,-.016f);
-                        Patch(Helm,Brass,a-Vector3.up*.018f,b-Vector3.up*.015f,b+Vector3.up*.021f,a+Vector3.up*.013f);
-                        Stitch(KitPoint(b-Vector3.up*.016f,Helm,Brass),KitPoint(c,Helm,Brass),KitPoint(b+Vector3.up*.021f,Helm,Brass));
-                    }
-                }
+                if(japan)Forecrest();
                 else
                 {
                     var tip=Mid(pointed?1.722f:1.709f,-.013f);
@@ -171,29 +211,84 @@ namespace Orbis.Flat
                 Nape(panels.Finish(Mail),.111f,.124f,.155f,false);
                 if(Nordic||culture==Culture.Frankish)
                 {
-                    var a=Mid(1.724f,-.012f);
-                    RibbonStrip(Helm,Brass,Vector3.right*.011f,Mid(1.537f,.121f),Mid(1.593f,.133f),
-                        Mid(1.655f,.113f),Mid(1.701f,.078f),pointed?Mid(1.742f,-.012f):a,
-                        Mid(1.699f,-.097f),Mid(1.59f,-.134f));
+                    HelmFold(Brass,Vector3.right*.009f,Vector3.forward*.006f,
+                        Mid(1.528f,.124f),Mid(1.601f,.133f),Mid(1.657f,.113f),
+                        Mid(1.69f,.085f),Mid(pointed?1.728f:1.709f,.042f),
+                        Mid(pointed?1.74f:1.717f,-.012f),Mid(1.697f,-.093f),Mid(1.59f,-.132f));
                 }
                 if(culture==Culture.Frankish)Crest(coat,false);
             }
-            if(!light)
+            if(!light)CheekGuards(finish);
+        }
+
+        // A folded or rolled strip with a triangular section. The ridge keeps
+        // a silhouette when seen along the original plane of the fabric.
+        void HelmFold(Surface dye,Vector3 width,Vector3 ridge,params Vector3[] path)
+        {
+            int a=0,b=0,c=0;
+            for(int i=0;i<path.Length;i++)
             {
-                for(int side=-1;side<=1;side+=2)
+                var p=path[i];
+                int l=KitPoint(p-width,Helm,dye);
+                int m=KitPoint(p+ridge,Helm,dye);
+                int r=KitPoint(p+width,Helm,dye);
+                if(i==0)Stitch(l,m,r);
+                else {Panel(a,l,m,b);Panel(b,m,r,c);Panel(c,r,l,a);}
+                a=l;b=m;c=r;
+            }
+            Stitch(c,b,a);
+        }
+
+        void Forecrest()
+        {
+            var boss=Mid(1.646f,.115f);
+            Rod(Helm,Brass,boss,boss+Vector3.forward*.019f,.029f,.024f,8);
+            Rod(Helm,Vermilion,boss+Vector3.forward*.017f,boss+Vector3.forward*.024f,.017f,.011f,6);
+            for(int side=-1;side<=1;side+=2)
+            {
+                int[] last=null;
+                void Edge(float x,float y,float z,float width,float depth)
                 {
-                    Vector3 At(float x,float y,float z)=>Mid(y,z)+Vector3.right*(x*side);
-                    // Flared lower edge, raised cheek line and a padded inner lip.
-                    var plate=finish.Pattern==Shell?panels.Finish(Fluted):finish;
-                    var a=At(.103f,1.592f,-.012f);var b=At(.077f,1.593f,.082f);
-                    var c=At(.074f,1.532f,.077f);var d0=At(.101f,1.515f,-.009f);
-                    var e=At(.056f,1.466f,.073f);var f=At(.076f,1.475f,.012f);
-                    Patch(Helm,plate,a,b,c,d0);
-                    Patch(Helm,plate,d0,c,e,f);
-                    RibbonStrip(Helm,Strap,new Vector3(side*.003f,0,-.006f),b+Vector3.forward*.004f,
-                        c+Vector3.forward*.004f,e+Vector3.forward*.004f);
-                    Rod(Helm,trim,At(.092f,1.566f,.031f),At(.104f,1.566f,.031f),.013f);
+                    var centre=boss+new Vector3(side*x,y,z);
+                    var blade=new int[4];
+                    var normal=new Vector3(-side*y,x,0).normalized;
+                    for(int i=0;i<4;i++)
+                    {
+                        var p=centre+(i==0?normal*width:i==1?Vector3.forward*depth:
+                            i==2?-normal*width:Vector3.back*depth);
+                        blade[i]=KitPoint(p,Helm,Brass);
+                    }
+                    if(last==null)Close(blade,false);else Join(last,blade);
+                    last=blade;
                 }
+                Edge(.012f,.004f,.009f,.014f,.008f);
+                Edge(.064f,.025f,.014f,.021f,.009f);
+                Edge(.098f,.052f,.010f,.017f,.007f);
+                Edge(.126f,.093f,.001f,.010f,.005f);
+                Edge(.142f,.128f,-.013f,.002f,.002f);
+                Close(last,true);
+            }
+        }
+
+        void CheekGuards(Surface finish)
+        {
+            for(int side=-1;side<=1;side+=2)
+            {
+                Vector3 At(float x,float y,float z)=>Mid(y,z)+Vector3.right*(x*side);
+                var plate=finish.Pattern==Shell?panels.Finish(Fluted):finish;
+                var a=At(.108f,1.599f,-.012f);var b=At(.079f,1.600f,.084f);
+                var c=At(.075f,1.529f,.078f);var d=At(.103f,1.516f,-.009f);
+                var e=At(.056f,1.466f,.071f);var f=At(.076f,1.475f,.012f);
+                var g=At(.102f,1.600f,.041f);var h=At(.099f,1.523f,.037f);
+                var k=At(.076f,1.465f,.043f);
+                Patch(Helm,plate,a,g,h,d);Patch(Helm,plate,g,b,c,h);
+                Patch(Helm,plate,d,h,k,f);Patch(Helm,plate,h,c,e,k);
+                var offset=Vector3.right*(side*.006f);
+                Patch(Helm,Strap,b,b-offset,c-offset,c);
+                Patch(Helm,Strap,c,c-offset,e-offset,e);
+                Patch(Helm,trim.Tint(.74f),e,e-offset,k-offset,k);
+                Patch(Helm,trim.Tint(.74f),k,k-offset,f-offset,f);
+                Rod(Helm,trim,At(.094f,1.566f,.034f),At(.108f,1.566f,.034f),.011f,.008f);
             }
         }
 
@@ -228,9 +323,23 @@ namespace Orbis.Flat
 
         void Visor(Surface ink,float w,float length)
         {
-            var a=Mid(1.584f,.073f);
-            Patch(Helm,ink,a-Vector3.right*w,a+Vector3.right*w,
-                a+new Vector3(w*.79f,-.012f,length+.044f),a+new Vector3(-w*.79f,-.012f,length+.044f));
+            // A convex, leather-lined peak with an eased leading edge.
+            Vector3 lastA=default,lastB=default;
+            var under=Vector3.down*.006f;
+            for(int i=0;i<=8;i++)
+            {
+                float f=i*.25f-1,bow=1-f*f;
+                var a=Mid(1.588f+bow*.012f,.056f+bow*.056f)+Vector3.right*(w*f);
+                var b=Mid(1.581f+bow*.009f,.082f+bow*(length+.043f))+Vector3.right*(w*.91f*f);
+                if(i>0)
+                {
+                    Patch(Helm,ink,lastA,lastB,b,a);
+                    Patch(Helm,Strap,lastA+under,a+under,b+under,lastB+under);
+                    Patch(Helm,ink.Tint(.76f),lastB,lastB+under,b+under,b);
+                }
+                if(i==0 || i==8)Patch(Helm,ink,a,b,b+under,a+under);
+                lastA=a;lastB=b;
+            }
         }
         void ChinStrap()
         {
@@ -241,21 +350,29 @@ namespace Orbis.Flat
         void Nape(Surface ink,float w,float d,float length,bool plates)
         {
             int rows=plates?3:1;
+            int segments=plates?10:14;
             for(int j=0;j<rows;j++)
             {
                 int lo=0,hi=0;
-                for(int i=0;i<=12;i++)
+                for(int i=0;i<=segments;i++)
                 {
-                    float a=1.39f+(Tau-2.78f)*i/12;
-                    Vector3 At(float t)=>Mid(1.61f-length*t,-.007f)+
-                        new Vector3(Mathf.Sin(a)*(w+t*.021f),0,Mathf.Cos(a)*(d+t*.026f));
-                    int n=KitPoint(At((j+1f)/rows),Helm,ink);
-                    int m=KitPoint(At(j/(float)rows)-new Vector3(.006f*Mathf.Sin(a),0,.006f*Mathf.Cos(a)),Helm,ink);
+                    float a=1.39f+(Tau-2.78f)*i/segments;
+                    float s=Mathf.Sin(a),c=Mathf.Cos(a);
+                    Vector3 At(float t,float inset)
+                    {
+                        float flare=t*(.017f+.009f*t)-inset;
+                        float scallop=.016f*s*s-.006f*c;
+                        return Mid(1.61f-t*(length-scallop),-.007f)+
+                            new Vector3(s*(w+flare),0,c*(d+flare));
+                    }
+                    int n=KitPoint(At((j+1f)/rows,0),Helm,ink);
+                    int m=KitPoint(At(j/(float)rows-.043f,.006f),Helm,ink);
                     if(i>0)Panel(lo,n,m,hi);
-                    if(plates && i>0)
+                    if((plates || !Steppe && Desert && !heavy && !industrial && !modern) && i>0)
                     {
                         var end=points[n];var last=points[lo];
-                        Patch(Helm,j==rows-1?accent:trim,last-Vector3.up*.009f,end-Vector3.up*.009f,end,last);
+                        var edge=Vector3.down*.007f;
+                        Patch(Helm,j==rows-1?accent:trim,last+edge,end+edge,end,last);
                     }
                     lo=n;hi=m;
                 }
@@ -266,47 +383,66 @@ namespace Orbis.Flat
             for(int i=0;i<n;i++)
             {
                 float f=2f*i/(n-1)-1;
-                var root=Mid(1.619f,-.08f)+Vector3.right*(.078f*f);
-                var mid=root+new Vector3(f*.059f,.136f-.035f*Mathf.Abs(f),-.035f);
+                var root=Mid(1.619f,-.077f)+Vector3.right*(.078f*f);
+                var height=new Vector3(.093f*f,.205f-.051f*Mathf.Abs(f),-.073f);
+                var spread=new Vector3(1,-.43f*f,.21f*f);
                 var ink=i%2==1?accent:coat;
-                Rod(Helm,ink,root,mid,.007f,.022f,5);
-                Rod(Helm,i%3==2?Vermilion:Linen,mid,mid+(mid-root)*.48f,.021f,.002f,5);
+                int[] last=null;
+                for(int j=0;j<5;j++)
+                {
+                    float t=j*.25f;
+                    var centre=root+height*t+Vector3.forward*(.059f*t*(1-t));
+                    float w=j==0?.006f:j==4?.0015f:j==3?.017f:.021f;
+                    var vane=new int[4];
+                    var shade=j<3?ink:i%3==2?Vermilion:Linen;
+                    for(int k=0;k<4;k++)
+                    {
+                        var dir=k==0?spread:k==1?Vector3.forward*.4f:k==2?-spread:Vector3.back*.24f;
+                        vane[k]=KitPoint(centre+dir*w,Helm,shade.Finish(Fringe));
+                    }
+                    if(last!=null)Join(last,vane);
+                    last=vane;
+                }
+                Close(last,true);
             }
         }
+
         void Crest(Surface ink,bool longTail)
         {
-            // A continuous ridge with broad bristle planes gives the crest
-            // its characteristic arc from the side and a narrow spine above.
             var p=Mid(1.598f,-.009f);
             bool rome=culture==Culture.Roma;
             int count=rome?16:13;
+            // Consecutive tufts share the entire edge. The central ridge is
+            // taller than both cheeks of the plume and tapers at the ends.
+            Vector3 Fan(float t,int lane)
+            {
+                float angle=-(rome?.99f:.71f)+2.44f*t;
+                float sweep=Mathf.Sin(Mathf.PI*t);
+                int level=lane<=3?lane:6-lane;
+                float length=(rome?.220f:.208f)+.028f*sweep-.024f*t;
+                float r=level==0?.094f:level==1?.144f:level==2?length-.016f:length;
+                float x=(lane<3?-1:lane>3?1:0)*(level==0?.013f:level==1?.016f:.016f+.009f*sweep);
+                return p+new Vector3(x,Mathf.Cos(angle)*r,-Mathf.Sin(angle)*r);
+            }
             for(int i=0;i<count;i++)
             {
-                float t=(float)i/count;
-                float a=-(rome?.99f:.71f)+2.44f*t;
-                float b=a+2.449f/count;
-                Vector3 Fan(float angle,float radius,float x)=>p+
-                    new Vector3(x,Mathf.Cos(angle)*radius,-Mathf.Sin(angle)*radius);
-                float length=(rome?.235f:.223f)+.013f*Mathf.Sin(3f*t)-.021f*t;
-                float upper=length+((i%3)-1)*.004f;
-                var bristle=ink.Finish(Fringe).Tint(i%3==2?.787f:i%3==0?1.088f:.967f);
-                var trimInk=i%4==0?Bronze:Brass;
-                for(int side=-1;side<=1;side+=2)
+                float a=(float)i/count,b=(i+1f)/count;
+                var bristle=ink.Finish(Fringe).Tint(i%3==2?.907f:i%3==0?1.051f:.981f);
+                for(int k=0;k<6;k++)
                 {
-                    Patch(Helm,trimInk,Fan(a,.091f,.016f*side),Fan(b,.091f,.016f*side),
-                        Fan(b,.147f,.021f*side),Fan(a,.147f,.021f*side));
-                    Patch(Helm,bristle,Fan(a,.143f,.02f*side),Fan(b,.143f,.02f*side),
-                        Fan(b,upper,.027f*side),Fan(a,upper,.027f*side));
-                }
-                Patch(Helm,bristle,Fan(a,upper,-.027f),Fan(b,upper,-.027f),Fan(b,upper,.027f),Fan(a,upper,.027f));
-                if(i==0 || i==count-1)
-                {
-                    float angle=i==0?a:b;
-                    Patch(Helm,bristle,Fan(angle,.141f,-.021f),Fan(angle,upper,-.027f),
-                        Fan(angle,upper,.027f),Fan(angle,.141f,.021f));
+                    var dye=k==0 || k==5?Brass:bristle;
+                    Patch(Helm,dye,Fan(a,k),Fan(b,k),Fan(b,k+1),Fan(a,k+1));
                 }
             }
-            if(longTail)Rod(Helm,ink,Mid(1.682f,-.192f),Mid(1.391f,-.252f),.036f,.017f,9);
+            for(int t=0;t<=1;t++)
+            {
+                Patch(Helm,Brass,Fan(t,0),Fan(t,1),Fan(t,5),Fan(t,6));
+                Patch(Helm,ink,Fan(t,1),Fan(t,2),Fan(t,4),Fan(t,5));
+                Stitch(KitPoint(Fan(t,2),Helm,ink),KitPoint(Fan(t,3),Helm,ink),KitPoint(Fan(t,4),Helm,ink));
+            }
+            if(longTail)
+                HelmFold(ink.Finish(Fringe),Vector3.right*.024f,Vector3.back*.029f,
+                    Mid(1.637f,-.171f),Mid(1.583f,-.212f),Mid(1.48f,-.233f),Mid(1.386f,-.214f));
         }
     }
 }

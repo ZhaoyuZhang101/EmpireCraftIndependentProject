@@ -531,6 +531,15 @@ namespace Orbis.Flat
         /// <summary>Modern metropolis: glass towers, asphalt boulevards, expressways, metro & cars.</summary>
         internal bool IsModernMetropolis => ModernStage >= TownModernStage.Metropolis;
 
+        // Small settlements can keep their old buildings when the surrounding
+        // city industrialises. The clothes still follow the local technology.
+        internal int WardrobeEra => ModernStage switch
+        {
+            TownModernStage.Metropolis => 5,
+            TownModernStage.Industrial => Mathf.Max(4,AcceptedEra),
+            _ => AcceptedEra
+        };
+
         /// <summary>Industrial age or later: intercity railways reach the city.</summary>
         internal bool HasRailway => ModernStage >= TownModernStage.Industrial;
 

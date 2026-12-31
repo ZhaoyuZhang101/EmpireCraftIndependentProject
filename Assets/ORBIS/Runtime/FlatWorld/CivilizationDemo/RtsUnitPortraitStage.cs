@@ -28,6 +28,15 @@ namespace Orbis.Flat
         uint loadedRgb;
         float animTime;
         bool disposed;
+        bool framedClose;
+        Color appliedLivery;
+
+        internal Color Livery { get; set; }
+
+        // Galleries keep their full silhouettes. Only the small command desk
+        // requests a close-up, and only a human uniform has a helmet to inspect.
+        internal bool CloseUp { get; set; }
+        internal bool CanInspectUniform => unitRig != null && loadedOrder.HasValue;
 
         public RenderTexture Texture => renderTexture;
 
@@ -68,11 +77,25 @@ namespace Orbis.Flat
             string fam = string.IsNullOrEmpty(cultureFamily) ? "Huaxia" : cultureFamily;
             if (loadedArm != arm || loadedRgb != teamRgb || loadedCulture != fam || loadedOrder != spec?.Id)
                 RebuildPortrait(arm, teamRgb, fam, spec);
+            else if (CanInspectUniform && framedClose != CloseUp)
+            {
+                unitRig.Actor.SetEpochUniform(spec, freeHands: CloseUp);
+                FrameUniform();
+            }
 
             animTime += Mathf.Min(0.06f, Mathf.Max(0f, dt));
 
             if (unitRig?.Actor != null)
+            {
+                // Adjacent regiments can have identical standards and uniforms
+                // but different facings. Retain the actor when only its dye changes.
+                if (Livery != appliedLivery)
+                {
+                    unitRig.Actor.SetStudioLivery(Livery);
+                    appliedLivery = Livery;
+                }
                 unitRig.Actor.SetMotion(inCombat ? 0.32f : 0f, false);
+            }
 
             // Subtle living hero sway & breathing so the 3D portrait feels responsive and alive
             if (unitRig?.Root != null)
@@ -107,6 +130,7 @@ namespace Orbis.Flat
         void RebuildPortrait(RtsArmType arm, uint teamRgb, string cultureFamily, EeUnitSpec spec)
         {
             ClearContents();
+            appliedLivery = Color.clear;
             loadedArm = arm;
             loadedRgb = teamRgb;
             loadedCulture = cultureFamily;
@@ -141,23 +165,11 @@ namespace Orbis.Flat
                 cultureFamily, seed,
                 robeRgb: safeRgb, accentRgb: accent,
                 isFemale: false, isChild: false, isMonarch: false, isGuard: true, isScholar: false,
-                guardRole: role, layer: PortraitLayer, uniform: spec);
+                guardRole: role, layer: PortraitLayer, uniform: spec, freeHands: CloseUp);
             unitRig.Root.localPosition = Vector3.zero;
             if (spec != null)
             {
-                float top = unitRig.Actor.PoseMesh.bounds.max.y;
-                // Epoch portraits show the entire outfit, including the
-                // footwear. Keep the floor level fixed for mounted units.
-                var focus = StageOrigin + Vector3.up * (top * .5f);
-                stageCam.orthographic = true;
-                stageCam.orthographicSize = top * .548f + .025f;
-                stageCam.transform.position = focus + new Vector3(0f, .36f, -3.2f);
-                stageCam.transform.LookAt(focus, Vector3.up);
-                // The crest is at 2.36 m. In a taller portrait its gold
-                // rim used to appear suspended over a rider or a polearm.
-                float ceiling=top*.5f+stageCam.orthographicSize+.08f;
-                if(backdropGo && ceiling>2.36f)
-                    backdropGo.transform.localScale=new Vector3(1,ceiling/2.36f,1);
+                FrameUniform();
                 return;
             }
 
@@ -192,6 +204,25 @@ namespace Orbis.Flat
                     stageCam.transform.LookAt(StageOrigin + new Vector3(0.00f, 1.34f, 0.00f), Vector3.up);
                     break;
             }
+        }
+
+        void FrameUniform()
+        {
+            framedClose = CloseUp;
+            var actor = unitRig.Actor;
+            bool mounted = actor.GuardRole == TownGuardRole.Cavalry;
+            float top = actor.PoseMesh.bounds.max.y;
+            // A polearm can be taller than its bearer. Use the fitted brow
+            // and the saddle lift for the bust, the entire bounds for the kit.
+            float height = CloseUp ? actor.StudioHatHeight + (mounted ? .558f : .008f) : top * .5f;
+            var focus = StageOrigin + Vector3.up * height;
+            stageCam.orthographic = true;
+            stageCam.orthographicSize = CloseUp ? (mounted ? .475f : .433f) : top * .548f + .025f;
+            stageCam.transform.position = focus + new Vector3(0f, .36f, -3.2f);
+            stageCam.transform.LookAt(focus, Vector3.up);
+            // Keep the niche crest clear of the helmet in both directions.
+            float ceiling = height + stageCam.orthographicSize + .08f;
+            if (backdropGo) backdropGo.transform.localScale = new Vector3(1f, Mathf.Max(1f, ceiling / 2.36f), 1f);
         }
 
         void FrameMiniature(EeUnitSpec spec, uint team)

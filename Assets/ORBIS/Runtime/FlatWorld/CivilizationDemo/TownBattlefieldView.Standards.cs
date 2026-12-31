@@ -54,7 +54,7 @@ namespace Orbis.Flat
             // field and the arm emblem stay readable in a civil war.
             uint ink=unit.TeamRgb;
             var realm=new Color32((byte)(ink>>16),(byte)(ink>>8),(byte)ink,255);
-            var team=unit.Side==0 ? new Color32(37,92,166,255) : new Color32(171,51,32,255);
+            var team=BattleArtAtlas.StandardInk(unit.Side);
             const int steps=14;
             for(int j=0;j<=steps;j++)
             {

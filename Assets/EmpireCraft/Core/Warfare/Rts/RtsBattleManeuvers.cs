@@ -382,6 +382,12 @@ namespace EmpireCraft.Core
                 order=RtsTacticalOrder.Hold;
                 if(task==FieldTask.Brace && (u.IsFirearmInfantry || u.EeSpec!=null && u.EeSpec.Trajectory!=EeWeaponTrajectory.Melee))
                     return false;
+                // The held front should also be able to form a square.
+                // Never release a waiting mobile reserve just to face a rider.
+                if (task==FieldTask.Brace && u.Arm==RtsArmType.Infantry &&
+                    (u.EeSpec==null || u.EeSpec.AntiCavalryArmor) && FindChargingEnemyCavalry(u,6.2f)!=null)
+                    return false;
+                if (!u.IsFirearmInfantry && u.Formation==RtsFormation.Square)u.Formation=RtsFormation.Line;
                 var e=NearestSurfaceEnemy(u,16f);
                 if(e!=null)
                 {
@@ -414,6 +420,7 @@ namespace EmpireCraft.Core
             float forward=u.Side==0?1:-1;
             if((u.ObjectiveX-u.X)*forward<.8f)return false;
             u.TargetUnitId=target.UnitId;
+            if(u.Formation==RtsFormation.Square)u.Formation=RtsFormation.Line;
             u.Action=RtsUnitAction.Marching;
             StepMoveSteered(u,u.ObjectiveX,u.ObjectiveZ,u.Speed*(task==FieldTask.Pierce?1.04f:.94f),dt,.45f);
             return true;

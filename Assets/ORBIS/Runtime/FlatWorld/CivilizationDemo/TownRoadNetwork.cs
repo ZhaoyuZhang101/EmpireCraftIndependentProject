@@ -636,8 +636,14 @@ namespace Orbis.Flat
             var dir = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(ahead));
             float yaw = (float)Math.Atan2(dir.X, dir.Y) * Mathf.Rad2Deg;
 
-            // Dress road crew in contemporary workwear when either connected settlement is already a Modern Metropolis!
-            bool modernCrew = StageOf(link.A) >= TownModernStage.Metropolis || StageOf(link.B) >= TownModernStage.Metropolis;
+            // Either endpoint may supply the crew. Reliable even before a
+            // settlement has loaded or when a preview changes the local era.
+            int CrewEra(TownSite site, CityStreetAccess access)
+            {
+                var town = site == null ? null : SettlementOf?.Invoke(site);
+                return Math.Max(town?.WardrobeEra ?? -1, access?.Era ?? -1);
+            }
+            int era = Math.Max(CrewEra(link.A, link.AccessA), CrewEra(link.B, link.AccessB));
 
             // Place 3 articulated 3D workers around the advancing roadhead actively hammering/paving!
             for (int i = 0; i < link.Workers.Length; i++)
@@ -645,7 +651,7 @@ namespace Orbis.Flat
                 var w = link.Workers[i];
                 if (!w) continue;
                 if (!visible) { if (w.gameObject.activeSelf) w.gameObject.SetActive(false); continue; }
-                if (modernCrew) w.SetModernOutfit(2);
+                w.SetConstructionEra(era < 0 ? 2 : era);
                 float lat = (i - 1) * 0.78f;
                 var wLoc = i == 1 ? lead : flank;
                 if (!TownDemoView.Place(w.transform, nav, wLoc, workerScale)) continue;

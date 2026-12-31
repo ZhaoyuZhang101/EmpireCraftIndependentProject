@@ -126,15 +126,7 @@ namespace EmpireCraft.Core
                     EngageMeleeOrAdvance(u,closeThreat,order,dt);
                     return;
                 }
-                if (closeThreat != null && Distance(u, closeThreat) > 2.0f && order != RtsTacticalOrder.Hold && order != RtsTacticalOrder.Charge)
-                {
-                    float tdx = closeThreat.X - u.X, tdz = closeThreat.Z - u.Z;
-                    Normalize(ref tdx, ref tdz);
-                    u.Action = RtsUnitAction.Skirmishing;
-                    StepMoveSteered(u, ClampDomainX(u, u.X - tdx * 3.2f), ClampArenaZ(u.Z - tdz * 2.2f), u.Speed, dt, 0.25f);
-                    u.ReloadTimer = Math.Min(u.ReloadSeconds * 0.9f, u.ReloadTimer + dt * 0.65f);
-                    return;
-                }
+                if (TrySkirmish(u, order, closeThreat, dt, 1f)) return;
 
                 if (dist <= u.Range && (isTankOrCav || !HasEnemyWithin(u, 1.95f)))
                 {
@@ -175,14 +167,18 @@ namespace EmpireCraft.Core
                 var cavThreat = FindChargingEnemyCavalry(u, 6.2f);
                 if (cavThreat != null && !HasEnemyWithin(u, 2.0f) && u.Cohesion >= 48f)
                 {
+                    u.TargetUnitId = cavThreat.UnitId;
+                    u.ChargeMomentum = 0;
                     u.Formation = RtsFormation.Square;
                     u.Action = RtsUnitAction.Bracing;
                     u.FacingX = cavThreat.X - u.X; u.FacingZ = cavThreat.Z - u.Z;
                     Normalize(ref u.FacingX, ref u.FacingZ);
                     return;
                 }
+                // Keep the formed square through the last step of impact.
+                if (u.Formation == RtsFormation.Square && (cavThreat == null || u.Cohesion < 48f))
+                    u.Formation = RtsFormation.Line;
             }
-            if (u.Formation == RtsFormation.Square) u.Formation = RtsFormation.Line;
 
             if (order==RtsTacticalOrder.Hold && dist>1.90f)
             {

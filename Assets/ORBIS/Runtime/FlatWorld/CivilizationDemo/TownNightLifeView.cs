@@ -188,6 +188,7 @@ namespace Orbis.Flat
                     {
                         var north = s.Vendor.transform.forward;
                         s.Vendor.transform.rotation *= s.VendorYaw;
+                        s.Vendor.SetWardrobeEra(town.WardrobeEra);
                         s.Vendor.SetMotion(0f, running);
                         s.Vendor.SetMapFooting(nav.IsAtlas ? s.Radial : Vector3.zero, nav.IsAtlas ? north : Vector3.zero);
                         shadows?.DrawResident(ref s.VendorShadow, s.Vendor, s.Radial);
@@ -508,7 +509,8 @@ namespace Orbis.Flat
             // Live stall vendor standing behind the serving counter facing the street!
             var vendorPos = pos2D - toRoad * 0.42f;
             var vendor = HanTownVillager.Create(stallsRoot, 7600 + idx, site.Family, site.Key ^ (5171 + idx * 43));
-            vendor.SetLife(variant == 0 ? TownProfession.Cook : TownProfession.Merchant, 0);
+            vendor.SetLife(variant == 0 ? TownProfession.Cook : TownProfession.Merchant, 0, town.WardrobeEra);
+            if (builtModern) vendor.SetModernOutfit(HanTownVillager.ModernOutfitFor(vendor.Profession, 7600 + idx));
             vendor.name = $"夜市摊主_{idx + 1}";
 
             stalls.Add(new StallNode

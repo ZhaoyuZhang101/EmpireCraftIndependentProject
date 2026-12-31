@@ -12,6 +12,7 @@ Shader "ORBIS/Civilization/Han RT Studio"
         [PerRendererData] _HanFooting ("Geographic footing", Vector) = (0,0,0,0)
         [PerRendererData] _HanMapNorth ("Atlas north at the footing", Vector) = (0,0,0,0)
         [PerRendererData] _HanNightWatch ("Raised watch torch", Float) = 0
+        [PerRendererData] _HanLivery ("Regimental cloth dye", Vector) = (0,0,0,0)
         [PerRendererData] _StudioTint ("Optional faction/royal tunic tint (alpha=weight)", Color) = (0,0,0,0)
         _KeyDir ("Studio Key Light Dir", Vector) = (-0.36, 0.78, -0.52, 0)
         _KeyColor ("Studio Key Color", Color) = (1.15, 1.04, 0.88, 1)
@@ -38,6 +39,7 @@ Shader "ORBIS/Civilization/Han RT Studio"
         half4 _KeyColor, _RimColor, _SkyColor, _GroundColor, _LanternColor;
         float4 _LanternA, _LanternB, _SpeakerSpot;
         half4 _StudioTint;
+        half4 _HanLivery;
 
         struct StudioVaryings
         {
@@ -136,10 +138,11 @@ Shader "ORBIS/Civilization/Han RT Studio"
             float4 pigment = palette(row, 2);
             if(i.part.w>=24) pigment.rgb=hanResidentColour(i.part,p,i.look,pigment.rgb,palette(i.look.x,2).rgb);
             if(i.part.w>=40) pigment.a=(i.part.w==42 || i.part.w==43)?1:0;
+            pigment.rgb = hanRegimentalCloth(pigment.rgb, rawRow, i.part.w, p.y, _HanLivery);
             half3 albedo = GammaToLinearSpace(GongbiPigment(pigment.rgb));
 
             // Optional faction/royal/school robe tint on garment tunic row (row 6) preserving shading luminance!
-            if ((rawRow == 6 || i.part.w == 41) && _StudioTint.a > 0.01)
+            if (_HanLivery.a <= 0 && (rawRow == 6 || i.part.w == 41) && _StudioTint.a > 0.01)
             {
                 half lum = max(0.28h, dot(albedo, half3(0.299, 0.587, 0.114)) * 1.45h);
                 half3 tinted = GammaToLinearSpace(_StudioTint.rgb) * lum;
@@ -148,7 +151,7 @@ Shader "ORBIS/Civilization/Han RT Studio"
 
             // Fine woven cloth / leather / steel micro-grain at close studio distance
             float weave = sin(p.x * 95.0) * sin(p.y * 95.0) * 0.028;
-            if (i.part.w != 3) albedo *= (1.0 + weave);
+            if ((i.part.w < 24 && i.part.w != 3) || i.part.w >= 40) albedo *= (1.0 + weave);
 
             half3 viewDir = normalize(UnityWorldSpaceViewDir(i.worldPos));
             half3 keyDir = normalize(_KeyDir.xyz);
